@@ -3,18 +3,15 @@
 //! load and memory usage. Works for NVIDIA, AMD and Intel alike, as long as the
 //! driver reports the data (if Task Manager shows a GPU temperature, so do we).
 
-mod d3dkmt;
-mod pdh;
-
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
 };
 
-use self::d3dkmt::{Caps, KmtAdapter};
-use self::pdh::GpuCounters;
+use super::counters::GpuCounters;
+use super::d3dkmt::{Caps, KmtAdapter};
 use super::values::GpuValues;
 
-pub(crate) use self::pdh::LuidKey;
+pub(crate) use super::counters::LuidKey;
 
 /// PCI vendor id of NVIDIA, whose adapters NVML can also read.
 pub(crate) const NVIDIA_VENDOR_ID: u32 = 0x10DE;

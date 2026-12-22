@@ -64,14 +64,20 @@ impl Sensors {
     /// Copies the latest readings of every collector.
     ///
     /// Groups come in collector registration order, and within a collector in the order
-    /// it produced them. Diagnostics follow the same order: a collector's status (failed
-    /// discovery or panic) first, then the notes of its last `collect`.
+    /// it produced them. Extensions ([`Output::extend`]) are then appended to the group
+    /// with the same id and kind, whichever collector owns it. If several extensions add
+    /// the same new sensor id, the first in registration order wins.
+    ///
+    /// Diagnostics follow the same order: a collector's status (failed discovery or
+    /// panic) first, then the notes of its last `collect`.
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         let mut snapshot = Snapshot::default();
+        let mut extensions = Vec::new();
         for slot in &self.slots {
             let slot = lock(slot);
             snapshot.groups.extend_from_slice(&slot.groups);
+            extensions.extend_from_slice(&slot.extensions);
             let status = match &slot.status {
                 Status::Pending | Status::Active => None,
                 Status::Inactive(message) => Some(message.clone()),
@@ -85,7 +91,29 @@ impl Sensors {
                     message,
                 }));
         }
+        merge_extensions(&mut snapshot.groups, extensions);
         snapshot
+    }
+}
+
+/// Appends each extension's sensors to the group with the same id and kind.
+///
+/// An extension without such a group is dropped, and so is a sensor whose id the group
+/// already has: the collector that owns the group wins. Between extensions, the earlier
+/// one wins.
+fn merge_extensions(groups: &mut [Group], extensions: Vec<Group>) {
+    for extension in extensions {
+        let Some(group) = groups
+            .iter_mut()
+            .find(|g| g.id == extension.id && g.kind == extension.kind)
+        else {
+            continue;
+        };
+        for sensor in extension.sensors {
+            if group.sensor(&sensor.id).is_none() {
+                group.sensors.push(sensor);
+            }
+        }
     }
 }
 
@@ -142,6 +170,8 @@ struct Slot {
     name: &'static str,
     status: Status,
     groups: Vec<Group>,
+    /// Sensors added to other collectors' groups; see [`Output::extend`].
+    extensions: Vec<Group>,
     /// Notes of the last `collect`.
     notes: Vec<String>,
 }
@@ -165,6 +195,7 @@ impl Slot {
             name,
             status: Status::Pending,
             groups: Vec::new(),
+            extensions: Vec::new(),
             notes: Vec::new(),
         }
     }
@@ -173,6 +204,7 @@ impl Slot {
     fn reset(&mut self, status: Status) {
         self.status = status;
         self.groups.clear();
+        self.extensions.clear();
         self.notes.clear();
     }
 }
@@ -223,9 +255,10 @@ fn run(mut collector: Box<dyn Collector>, slot: &Mutex<Slot>, stop: &Receiver<In
             let mut out = Output::default();
             match guarded(|| collector.collect(&mut out)) {
                 Ok(()) => {
-                    let (groups, notes) = out.into_parts();
+                    let (groups, extensions, notes) = out.into_parts();
                     let mut slot = lock(slot);
                     slot.groups = groups;
+                    slot.extensions = extensions;
                     slot.notes = notes;
                 }
                 Err(message) => {
@@ -415,6 +448,118 @@ mod tests {
         });
         let sensors = Sensors::start(vec![a.boxed(), b.boxed()]);
         wait_until(&sensors, PATIENCE, |s| group_ids(s) == ["a", "b1", "b2"]);
+    }
+
+    /// Publishes group `id` of `kind` with one number sensor per `(sensor, value)` pair.
+    fn primary(
+        name: &'static str,
+        id: &'static str,
+        kind: GroupKind,
+        sensors: &'static [(&'static str, f64)],
+    ) -> Scripted {
+        Scripted::new(name, TICK, move |out| {
+            let group = out.group(id, kind, id);
+            for &(sensor, value) in sensors {
+                group.number(sensor, sensor, Kind::Count, Some(value));
+            }
+        })
+    }
+
+    /// Extends group `id` of `kind` with one number sensor per `(sensor, value)` pair.
+    fn secondary(
+        name: &'static str,
+        id: &'static str,
+        kind: GroupKind,
+        sensors: &'static [(&'static str, f64)],
+    ) -> Scripted {
+        Scripted::new(name, TICK, move |out| {
+            let group = out.extend(id, kind);
+            for &(sensor, value) in sensors {
+                group.number(sensor, sensor, Kind::Count, Some(value));
+            }
+        })
+    }
+
+    fn sensor_ids<'a>(snap: &'a Snapshot, group: &str) -> Vec<&'a str> {
+        snap.groups
+            .iter()
+            .filter(|g| g.id == group)
+            .flat_map(|g| g.sensors.iter().map(|s| s.id.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn extension_appends_to_primary_group() {
+        let a = primary("a", "disk:a", GroupKind::Disk, &[("read", 1.0)]);
+        let b = secondary("b", "disk:a", GroupKind::Disk, &[("temp", 2.0)]);
+        let sensors = Sensors::start(vec![a.boxed(), b.boxed()]);
+        let snap = wait_until(&sensors, PATIENCE, |s| {
+            sensor_ids(s, "disk:a") == ["read", "temp"]
+        });
+        assert_eq!(group_ids(&snap), ["disk:a"]);
+    }
+
+    #[test]
+    fn extension_merges_whatever_the_registration_order() {
+        let a = secondary("b", "disk:a", GroupKind::Disk, &[("temp", 2.0)]);
+        let b = primary("a", "disk:a", GroupKind::Disk, &[("read", 1.0)]);
+        let sensors = Sensors::start(vec![a.boxed(), b.boxed()]);
+        wait_until(&sensors, PATIENCE, |s| {
+            sensor_ids(s, "disk:a") == ["read", "temp"]
+        });
+    }
+
+    /// A group `id` of `kind` holding one number sensor per `(sensor, value)` pair.
+    fn group_with(id: &str, kind: GroupKind, sensors: &[(&str, f64)]) -> Group {
+        let mut group = Group::new(id, kind, "");
+        for &(sensor, value) in sensors {
+            group.number(sensor, sensor, Kind::Count, Some(value));
+        }
+        group
+    }
+
+    fn number(group: &Group, sensor: &str) -> Option<f64> {
+        match group.sensor(sensor)?.value {
+            Some(Value::Number(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn merge_drops_extension_without_primary_group() {
+        let mut groups = [group_with("disk:a", GroupKind::Disk, &[("read", 1.0)])];
+        let extension = group_with("disk:b", GroupKind::Disk, &[("temp", 2.0)]);
+        merge_extensions(&mut groups, vec![extension]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].sensors.len(), 1);
+    }
+
+    #[test]
+    fn merge_drops_extension_of_other_kind() {
+        let mut groups = [group_with("disk:a", GroupKind::Disk, &[("read", 1.0)])];
+        let extension = group_with("disk:a", GroupKind::Network, &[("temp", 2.0)]);
+        merge_extensions(&mut groups, vec![extension]);
+        assert_eq!(groups[0].sensors.len(), 1);
+    }
+
+    #[test]
+    fn merge_keeps_primary_sensor_on_id_clash() {
+        let mut groups = [group_with("disk:a", GroupKind::Disk, &[("temp", 1.0)])];
+        let extension = group_with("disk:a", GroupKind::Disk, &[("temp", 2.0)]);
+        merge_extensions(&mut groups, vec![extension]);
+        assert_eq!(groups[0].sensors.len(), 1);
+        assert_eq!(number(&groups[0], "temp"), Some(1.0));
+    }
+
+    #[test]
+    fn merge_first_extension_wins_on_new_sensor_clash() {
+        let mut groups = [group_with("disk:a", GroupKind::Disk, &[("read", 1.0)])];
+        let first = group_with("disk:a", GroupKind::Disk, &[("temp", 2.0)]);
+        let second = group_with("disk:a", GroupKind::Disk, &[("temp", 3.0), ("life", 4.0)]);
+        merge_extensions(&mut groups, vec![first, second]);
+        let ids: Vec<_> = groups[0].sensors.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["read", "temp", "life"]);
+        assert_eq!(number(&groups[0], "temp"), Some(2.0));
     }
 
     #[test]

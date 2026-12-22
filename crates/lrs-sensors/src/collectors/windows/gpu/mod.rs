@@ -2,9 +2,11 @@
 //! way Windows reads it (D3DKMT and performance counters), with NVML on top for
 //! NVIDIA cards when [`GpuCollector::with_power_watts`] asks for it.
 
+mod adapter;
+mod counters;
+mod d3dkmt;
 mod nvidia;
 mod values;
-mod windows;
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -12,9 +14,9 @@ use std::time::Duration;
 
 use crate::collector::{Collector, CollectorError, Output};
 use crate::model::{Group, GroupKind, Kind};
+use adapter::{LuidKey, WindowsGpu};
 use nvidia::NvidiaGpus;
 use values::{GpuValues, merge};
-use windows::{LuidKey, WindowsGpu};
 
 /// Reads every GPU through DXGI, D3DKMT and performance counters. NVIDIA GPUs are
 /// additionally read through NVML, whose values win where both report the same reading,
@@ -223,7 +225,7 @@ impl Collector for GpuCollector {
     fn discover(&mut self) -> Result<(), CollectorError> {
         // Listing LUIDs is cheap; reopening D3DKMT, the counters and NVML is not, and
         // would also reset the load counters. Keep everything while nothing changed.
-        let luids = windows::adapter_luids()
+        let luids = adapter::adapter_luids()
             .map_err(|err| CollectorError::with_source("cannot list the GPU adapters", err))?;
         if luids.is_empty() {
             self.adapters.clear();

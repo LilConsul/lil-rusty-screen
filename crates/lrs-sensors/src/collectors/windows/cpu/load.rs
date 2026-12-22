@@ -3,7 +3,7 @@
 
 use windows::core::w;
 
-use crate::pdh::{Counter, Format, Query};
+use crate::collectors::windows::pdh::{Counter, Format, Query};
 
 pub(super) struct CpuLoad {
     query: Query,

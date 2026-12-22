@@ -42,9 +42,9 @@ When there are several devices of one kind (GPUs, disks, volumes, network adapte
 - Latest stable Rust (currently 1.100.1; workspace sets `rust-version = "1.100"`), edition 2024, Windows. Every dependency at its latest version: `windows` is upgraded from 0.62 to 0.101 as the first step, before the architecture changes; new crates start at their latest versions (`serde` 1.0.229, `serde_json` 1.0.154, `realfft` 3.5.1).
 - Professional, idiomatic Rust: use the language and std fully (traits, iterators, generics, `?`, newtypes) where they make the code better, not a simplified subset. Comments explain *why* and non-obvious invariants, not what the code says; public items have rustdoc.
 - Code comments and in-code strings in English. Every `unsafe` block has a `SAFETY:` comment (`undocumented_unsafe_blocks` lint).
-- License GPL-3.0-or-later. New dependencies pass `cargo-deny`.
+- License GPL-3.0-or-later. New dependencies must have a compatible license.
 - Design specs and plans live in `docs/superpowers/`; the `lrs-sensors` crate-level doc comment summarizes the model, the collector trait and the dependency rule.
-- Admin rights are optional: without them some sensors are unavailable (CPU temperature and power via PawnIO, possibly SMART), and that is a normal state.
+- Admin rights are optional: without them some sensors may be unavailable (SMART / NVMe health on some machines), and that is a normal state.
 
 ## Approaches considered
 
@@ -118,7 +118,7 @@ pub trait Collector: Send {
 }
 ```
 
-- `Output` holds this collector's groups and diagnostic notes (e.g. "cpu: temperature unavailable — needs PawnIO and admin rights").
+- `Output` holds this collector's groups and diagnostic notes (e.g. "Samsung SSD 990 PRO: SMART data needs admin rights"). The runtime attributes them to the collector, so the text does not repeat its name.
 - `CollectorError` is our own type: a message string and an optional source (`Box<dyn Error + Send + Sync>`). Third-party errors are converted into it inside the collector.
 - If `discover` fails, the collector is inactive and the error shows in diagnostics. It is retried after `discover_interval` (e.g. the driver got installed or restarted).
 - The interval is per collector. A device with fast and slow data gets two collectors (`disk-io` every 1 s, `disk-health` every 60 s).
@@ -136,12 +136,12 @@ let snap: Snapshot = sensors.snapshot(); // groups: Vec<Group>, diagnostics: Vec
 - `discover` and `collect` are wrapped in `catch_unwind`. After a panic the collector is marked failed with the panic message in diagnostics and is not called again.
 - `Diagnostic { collector: &'static str, message: String }` covers `discover` failures, notes from `collect`, and panics.
 - Dropping `Sensors` stops the threads (stop flag + `join`).
-- `Options` for the built-in collectors: currently only `ping_target: Option<String>`. The ping collector is registered only when a target is set.
+- `Options` for the built-in collectors: `ping_target: Option<String>` (the ping collector is registered only when a target is set) and `gpu_power_watts: bool` (loads NVML for the GPU power in watts; off by default because it costs about 20 MB of memory).
 
 ## Dependency policy
 
-1. **Rust crates** are compiled in. Their types never leave their collector; licenses are checked by `cargo-deny`.
-2. **Components on the user's system** (`nvml.dll` shipped with the NVIDIA driver, the PawnIO driver) are loaded at runtime. If missing, a clear reason goes to diagnostics, and a fallback path is used where one exists (NVML → D3DKMT).
+1. **Rust crates** are compiled in. Their types never leave their collector; their licenses must be compatible with the GPL.
+2. **Components on the user's system** (such as `nvml.dll`, shipped with the NVIDIA driver) are loaded at runtime. If missing, a clear reason goes to diagnostics, and a fallback path is used where one exists (NVML → D3DKMT).
 3. **Windows APIs** (PDH, D3DKMT, DXGI, IP Helper, WLAN, WASAPI, SMTC, storage IOCTLs) are the primary path and preferred first.
 4. Third-party programs are never used as a data source.
 
@@ -151,16 +151,16 @@ Intervals are indicative. Sources are suggestions; the builder may pick another 
 
 | Collector | Interval | Groups | Sensors | Source |
 |---|---|---|---|---|
-| `cpu` | 1 s | `cpu` | model (Text), cores/threads (Count), total and per-logical-core load, effective clock, package and per-core temperature (Intel), package power (Intel RAPL) | sysinfo / PDH; existing `CpuClock`; PawnIO `IntelMSR` (MSR 0x1A2, 0x1B1, 0x19C; RAPL 0x606, 0x611) |
+| `cpu` | 1 s | `cpu` | model (Text), cores/threads (Count), total and per-logical-core load, effective clock. No temperature or power: Windows offers them only through a kernel driver | Registry (model), `GetLogicalProcessorInformationEx` (cores), PDH `Processor Information` (load, clock) |
 | `memory` | 1 s | `memory` | used / available / total, commit and commit limit, cache, paged/non-paged pool, page file; speed, DDR type, module count | `GetPerformanceInfo`, `GlobalMemoryStatusEx`, existing SMBIOS parser |
-| `gpu` | 1 s | `gpu0`, `gpu1`… (all hardware adapters, integrated included) | everything in today's `GpuReading` + per-engine load (3D, Copy, VideoDecode, VideoEncode…), shared memory | The Windows path (D3DKMT + PDH: engines, shared memory, VRAM) for every adapter. For NVIDIA, NVML on top: its values win where both sources report the same thing (power, clocks, temperature). NVML ↔ DXGI matched by PCI address (D3DKMT `KMTQAITYPE_ADAPTERADDRESS` ↔ NVML `pci_info`); if matching fails, Windows path only plus a diagnostic note |
+| `gpu` | 1 s | `gpu0`, `gpu1`… (all hardware adapters, integrated included) | everything in today's `GpuReading` + per-engine load (3D, Copy, VideoDecode, VideoEncode…), shared memory | The Windows path (D3DKMT + PDH: engines, shared memory, VRAM) for every adapter. For NVIDIA, with `gpu_power_watts` set, NVML on top: its values win where both sources report the same thing (power, clocks, temperature). NVML ↔ DXGI matched by PCI address (D3DKMT `KMTQAITYPE_ADAPTERADDRESS` ↔ NVML `pci_info`); if matching fails, Windows path only plus a diagnostic note |
 | `disk-io` | 1 s | `disk:<id>` per physical disk | model, active time %, read/write bytes/s, average response time | PDH `PhysicalDisk(*)` |
-| `volume` | 10 s | `vol:<letter>` | label, file system, used/total, free | `GetDiskFreeSpaceExW`, `GetVolumeInformationW` (or sysinfo) |
+| `volume` | 10 s | `vol:<letter>` | label, file system, used/total, free | `GetDiskFreeSpaceExW`, `GetVolumeInformationW` |
 | `disk-health` | 60 s | the same `disk:<id>` as `disk-io` | temperature, wear % (NVMe), bytes written, overall status | `IOCTL_STORAGE_QUERY_PROPERTY` (temperature, NVMe health log) |
 | `network` | 1 s | `net:<guid>` per active adapter (loopback excluded) | name, receive/send bytes/s, total received/sent, link speed, IPv4/IPv6 | `GetIfTable2`, `GetAdaptersAddresses` |
 | `wifi` | 5 s | the same `net:<guid>` for Wi-Fi adapters | SSID, signal % | WLAN API (`wlanapi`) |
 | `system` | 5 s | `system` | computer name, OS version, uptime, processes/threads/handles, battery % and state (if present) | Win32, PDH `System`, `GetSystemPowerStatus` |
-| `processes` | 2 s | `processes` | top 5 by CPU and top 5 by RAM: `top_cpu/1/name`, `top_cpu/1/load`, `top_ram/1/name`, `top_ram/1/used` … | sysinfo (processes) |
+| `processes` | 2 s | `processes` | top 5 by CPU and top 5 by RAM: `top_cpu/1/name`, `top_cpu/1/load`, `top_ram/1/name`, `top_ram/1/used` … RAM is the private working set, without the "Memory Compression" system process | `NtQuerySystemInformation` (`SystemProcessInformation`) |
 | `ping` | 5 s | `ping` | target (Text), latency, loss over the last N attempts | `IcmpSendEcho` (no admin needed) |
 | `media` | 1 s | `media` | app, artist, title, playback state, position/duration, system volume | SMTC (`GlobalSystemMediaTransportControlsSessionManager`), `IAudioEndpointVolume` |
 | `audio-spectrum` | ~33 ms | `audio` | `bands` (Spectrum, 32 log-spaced bands), level (Ratio) | WASAPI loopback on the default output device + FFT (`realfft` or similar) |
@@ -173,16 +173,17 @@ Notes:
 ## `main`
 
 - Default: a live table refreshed once per second — groups as headings, sensors below as `name  value unit`, and an "Unavailable" block with diagnostics at the bottom. Redraw the whole screen (clear + cursor home), since the number of lines can change. The spectrum is shown as a row of `▁▂▃▄▅▆▇█`.
-- `--list`: after ~2 s of warm-up, prints every full id with its kind and current value once, then exits.
+- `--list`: after 3 s of warm-up (two samples of every rate, `processes` included), prints every full id with its kind and current value once, then exits.
 - `--json`: prints one snapshot as JSON and exits. Debug only for now: serde's default layout, not a contract; a stable versioned format comes with themes. The model derives `serde::Serialize` behind a `serde` feature of `lrs-sensors`; `serde_json` is a dependency of `main` only.
-- `--ping <host>` enables the ping collector.
+- `--ping <host>` enables the ping collector; `--gpu-power` sets `gpu_power_watts`.
 - Arguments are parsed by hand, no clap.
 - Value formatting by `Kind` (bytes → GB, bytes/s → MB/s, MHz → GHz) is a function in `main` with unit tests, like today's `format_status`.
 
 ## Migration from the current code
 
 - `Cpu`, `Gpu`, `Memory` and their `*Reading` structs become the `cpu`, `gpu`, `memory` collectors. The public typed structs are removed.
-- Internal modules are reused as they are: `pdh`, `pawnio`, `cpu/clock`, `cpu/intel_temp`, `gpu/nvidia`, `gpu/windows/{d3dkmt,pdh}`, `memory/smbios`.
+- Internal modules are reused as they are: `pdh`, `cpu/clock`, `gpu/nvidia`, `gpu/{d3dkmt,counters}`, `memory/smbios`.
+- Layout: the collectors that use Windows, with their shared helpers (`pdh`, `registry`, `storage`), are under `collectors/windows/`; the model, the collector trait, the runtime and `collectors::fake` are platform-independent.
 - `GpuError` and other errors carrying third-party types leave the public API.
 - `examples/gpu_backends.rs` is rewritten (comparing GPU backends through the collector) or removed.
 - The `lib.rs` doc comment describes the model, the collector trait and the dependency rule.
@@ -190,9 +191,8 @@ Notes:
 
 ## Left to the builder
 
-- Exact PDH counter names, and PDH vs sysinfo where either works.
+- Exact PDH counter names.
 - How to match an NVML device to a DXGI adapter (PCI bus id, or name/order as a fallback).
-- Verify that the `IntelMSR` module allows reading the RAPL MSRs (0x606, 0x611) and per-core 0x19C. If not, those sensors are absent and a diagnostic note says why.
 - Store layout (one shared `RwLock` or a slot per collector), the shape of `Output`, exact sensor ids and labels.
 - FFT crate, window size, smoothing and band normalization.
 - Whether the storage temperature / SMART IOCTLs need admin rights. Without them: a diagnostic note.

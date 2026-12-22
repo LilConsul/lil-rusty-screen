@@ -8,8 +8,10 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-nvml-wrapper.workspace = true
 serde = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+nvml-wrapper.workspace = true
 windows.workspace = true
 
 [features]
