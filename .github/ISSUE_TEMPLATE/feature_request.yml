@@ -1,0 +1,16 @@
+name: Feature request
+description: A new sensor, display or other improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is missing
+      description: What you are trying to do and why it is not possible now.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: For hardware support, include the exact model and any links to its protocol or API.

@@ -1,0 +1,38 @@
+name: Bug report
+description: Something crashes, shows a wrong value or does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: list-output
+    attributes:
+      label: Sensor list
+      description: >-
+        Output of `cargo run -- --list`, including the "Unavailable" section.
+        Leave empty if the problem is not about sensors.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Commit hash (`git rev-parse --short HEAD`) or release version.
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 25H2
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      description: CPU, GPU and driver version, display model if it is involved.

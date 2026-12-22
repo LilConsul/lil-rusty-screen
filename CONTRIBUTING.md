@@ -1,0 +1,63 @@
+# Contributing
+
+Development needs Windows and the newest stable Rust (`winget install Rustlang.Rustup`).
+
+## Setup
+
+```powershell
+winget install Casey.Just
+cargo install --locked prek
+just setup
+```
+
+`just setup` installs the [prek](https://github.com/j178/prek) hooks, which run formatting and clippy
+on every commit, and turns on the commit message template. The recipes need PowerShell 7 (`pwsh`).
+Run `just` to see all commands.
+
+## Before opening a pull request
+
+```powershell
+just check
+```
+
+CI runs the same recipes. No display or particular GPU is needed: tests handle missing hardware,
+and `cargo run -- --fake` shows simulated sensors.
+
+## Conventions
+
+- Code, comments and commit messages are in English. Comments explain why, not what.
+- Every `unsafe` block has a `// SAFETY:` comment; clippy enforces it.
+- Dependency versions are set once, in the root `Cargo.toml`.
+- One pull request covers one topic.
+
+### Commit messages
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
+
+```text
+<type>(<scope>): <imperative summary>
+
+<why the change is needed, if the summary does not say it all>
+
+<footer: Closes #123, BREAKING CHANGE: ...>
+```
+
+For example, `feat(sensors): read CPU load without sysinfo`. The summary is lowercase, has no final
+period, and the first line stays within 72 characters.
+
+| Type | Use for |
+|---|---|
+| `feat` | New behavior for the user |
+| `fix` | A bug fix |
+| `perf` | Less CPU, memory or time for the same behavior |
+| `refactor` | Code changes that do not change behavior |
+| `docs`, `test` | Only documentation or only tests |
+| `build`, `ci` | Dependencies and Cargo settings; GitHub workflows |
+| `chore` | Other maintenance |
+| `revert` | Undoing an earlier commit |
+
+The scope is optional: `sensors` (`lrs-sensors`), `lcd` (`lrs-lcd`), `cli` (`lil-rusty-screen`) or
+`deps`. Mark a breaking change with `!` before the colon, as in `feat(cli)!: rename --list`, and
+explain it in a `BREAKING CHANGE:` footer.
+
+Contributions are licensed under [GPL-3.0-or-later](LICENSE), like the rest of the project.

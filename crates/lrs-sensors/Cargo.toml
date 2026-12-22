@@ -1,0 +1,23 @@
+[package]
+name = "lrs-sensors"
+description = "Hardware sensors for lil-rusty-screen: extensible hardware sensor catalog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nvml-wrapper.workspace = true
+serde = { workspace = true, optional = true }
+windows.workspace = true
+
+[features]
+# Derives `serde::Serialize` for the data model.
+serde = ["dep:serde"]
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

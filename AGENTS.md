@@ -1,0 +1,47 @@
+# AGENTS.md
+
+lil-rusty-screen is a small, fast system monitor for Turing Smart Screen 3.5" and similar USB
+displays, written in Rust for Windows. Sensors work and print to the console; drawing on the
+display and themes come next.
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for the commit format. This file covers the rest.
+
+## Commands
+
+- `just check`: formatting, clippy and tests, the same as CI. Run it before calling work done.
+- `just fmt`: format the code.
+- `just run --list`: print every sensor once and exit. Add `--fake` to work without real hardware.
+- `cargo test -p lrs-sensors <name>`: run part of the tests.
+
+`just run` without `--list` or `--json` is a live view that never exits; do not wait for it.
+
+## Layout
+
+- `crates/lil-rusty-screen`: the program (arguments, console output).
+- `crates/lrs-sensors`: sensor catalog. The model and rules are in the `src/lib.rs` docs; each
+  source is a `Collector` in `src/collectors/`, registered in `default_collectors`.
+- `crates/lrs-lcd`: serial protocol of the display.
+- `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
+  `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.
+
+Add a crate only when there is real code for it.
+
+## Sensor rules
+
+- A sensor the device can never provide is absent, with an `Output::note` saying why. A sensor
+  with no value right now stays present with `None`.
+- Missing hardware, drivers or DLLs become diagnostics, never panics or hard errors.
+- Sensor ids are a public interface (`cpu/load/total`): do not rename them casually, and do not
+  make one id a prefix of another (`load` next to `load/total`).
+- Types from `windows` and `nvml-wrapper` stay out of the public API of `lrs-sensors`.
+- A low memory footprint is a goal. NVML costs about 20 MB, so it stays opt-in (`--gpu-power`).
+  Anything else that costly must be opt-in too.
+- Tests must pass on a machine without a GPU or display, because CI has neither.
+
+## Code
+
+- Use the newest stable Rust and the latest crate versions. Versions are set once, in the root
+  `Cargo.toml`. Prefer the standard library or the Windows API to a new dependency.
+- Write idiomatic Rust. Code, comments and documentation are in English; comments explain why.
+- Public items in `lrs-sensors` need rustdoc. Every `unsafe` block needs a `// SAFETY:` comment.
+- Keep the README short; the owner extends it.
