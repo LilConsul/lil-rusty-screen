@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use windows::core::w;
 
-use crate::pdh::{Counter, Format, Query};
+use crate::collectors::windows::pdh::{Counter, Format, Query};
 
 /// An adapter LUID as `(high, low)`, the way counter instance names spell it.
 pub(crate) type LuidKey = (u32, u32);

@@ -14,8 +14,9 @@ use lrs_sensors::{Collector, Options, Sensors, default_collectors};
 
 use args::Mode;
 
-/// Collectors need a couple of samples before rates and loads are meaningful.
-const WARM_UP: Duration = Duration::from_secs(2);
+/// Rates and loads need two samples. The slowest collector with such values, `processes`,
+/// samples every 2 s, so its second sample is ready only after a little more than that.
+const WARM_UP: Duration = Duration::from_secs(3);
 const REFRESH: Duration = Duration::from_secs(1);
 /// Frames between working-set trims in the live view.
 const TRIM_EVERY: u32 = 30;
@@ -34,6 +35,7 @@ fn main() -> ExitCode {
     } else {
         let mut options = Options::default();
         options.gpu_power_watts = args.gpu_power;
+        options.ping_target = args.ping.clone();
         default_collectors(&options)
     };
     let sensors = Sensors::start(collectors);

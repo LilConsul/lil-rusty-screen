@@ -14,6 +14,9 @@ use crate::model::{Group, GroupKind};
 /// every [`interval`](Collector::interval), and repeats `discover` every
 /// [`discover_interval`](Collector::discover_interval) when that is `Some`.
 ///
+/// A collector may also extend groups owned by another collector, see
+/// [`Output::extend`].
+///
 /// The groups a collector publishes keep a stable shape: a sensor a device can never
 /// provide is absent, and a sensor that has no value this sample is present with
 /// `value: None`.
@@ -52,11 +55,18 @@ pub trait Collector: Send {
     fn collect(&mut self, out: &mut Output);
 }
 
-/// What one [`Collector::collect`] call produced: sensor groups and
-/// human-readable diagnostics.
+/// What one [`Collector::collect`] call produced: sensor groups, extensions to
+/// other collectors' groups, and human-readable diagnostics.
+///
+/// A *primary* collector owns a group and publishes it with [`group`](Output::group).
+/// A *secondary* collector adds sensors to a group it does not own with
+/// [`extend`](Output::extend); the runtime merges them in [`Sensors::snapshot`].
+///
+/// [`Sensors::snapshot`]: crate::Sensors::snapshot
 #[derive(Debug, Default)]
 pub struct Output {
     groups: Vec<Group>,
+    extensions: Vec<Group>,
     notes: Vec<String>,
 }
 
@@ -74,6 +84,20 @@ impl Output {
             .expect("a group was pushed just above")
     }
 
+    /// Starts an extension of the group `id` of `kind` that another (primary) collector
+    /// publishes, and returns it so sensors can be added to it.
+    ///
+    /// Only the `id`, `kind` and `sensors` of the returned group matter; its name is empty.
+    /// In the snapshot the sensors are appended to the group with the same `id` **and**
+    /// `kind`. If no such group exists, the extension is dropped; a sensor whose id the
+    /// group already has is dropped too, so the primary collector wins.
+    pub fn extend(&mut self, id: impl Into<String>, kind: GroupKind) -> &mut Group {
+        self.extensions.push(Group::new(id, kind, ""));
+        self.extensions
+            .last_mut()
+            .expect("an extension was pushed just above")
+    }
+
     /// Records a diagnostic, for example why a sensor has no value.
     pub fn note(&mut self, message: impl Into<String>) {
         self.notes.push(message.into());
@@ -85,6 +109,12 @@ impl Output {
         &self.groups
     }
 
+    /// The extensions started with [`extend`](Output::extend) so far, in insertion order.
+    #[must_use]
+    pub fn extensions(&self) -> &[Group] {
+        &self.extensions
+    }
+
     /// The diagnostics recorded so far, in insertion order.
     #[must_use]
     pub fn notes(&self) -> &[String] {
@@ -92,8 +122,8 @@ impl Output {
     }
 
     /// Splits the output so the runtime can take ownership without cloning.
-    pub(crate) fn into_parts(self) -> (Vec<Group>, Vec<String>) {
-        (self.groups, self.notes)
+    pub(crate) fn into_parts(self) -> (Vec<Group>, Vec<Group>, Vec<String>) {
+        (self.groups, self.extensions, self.notes)
     }
 }
 
@@ -158,6 +188,17 @@ mod tests {
         assert_eq!(out.groups().len(), 2);
         assert_eq!(out.groups()[0].sensors.len(), 1);
         assert_eq!(out.notes(), ["fan unavailable"]);
+    }
+
+    #[test]
+    fn extend_is_kept_apart_from_groups() {
+        let mut out = Output::default();
+        out.group("disk:a", GroupKind::Disk, "A");
+        out.extend("disk:a", GroupKind::Disk)
+            .number("temp", "Temp", Kind::Temperature, Some(40.0));
+        assert_eq!(out.groups().len(), 1);
+        assert_eq!(out.extensions().len(), 1);
+        assert_eq!(out.extensions()[0].sensors.len(), 1);
     }
 
     #[test]

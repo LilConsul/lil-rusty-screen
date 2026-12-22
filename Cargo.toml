@@ -18,14 +18,22 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 windows = { version = "0.101", features = [
     "Wdk_Graphics_Direct3D",
+    "Wdk_System_SystemInformation",
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_IO",
+    "Win32_System_Ioctl",
     "Win32_System_Performance",
-    "Win32_System_Registry",
+    "Win32_System_Power",
     "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }
@@ -39,7 +47,6 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
 
 [profile.dev]
 # Line tables are enough for backtraces and make dev builds faster.

@@ -19,7 +19,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the commit format. This file covers 
 
 - `crates/lil-rusty-screen`: the program (arguments, console output).
 - `crates/lrs-sensors`: sensor catalog. The model and rules are in the `src/lib.rs` docs; each
-  source is a `Collector` in `src/collectors/`, registered in `default_collectors`.
+  Windows source is a `Collector` in `src/collectors/windows/`, registered in `default_collectors`.
 - `crates/lrs-lcd`: serial protocol of the display.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
   `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.

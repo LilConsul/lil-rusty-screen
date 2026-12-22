@@ -12,8 +12,8 @@ use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTAT
 use windows::core::w;
 
 use crate::collector::{Collector, CollectorError, Output};
+use crate::collectors::windows::pdh::{Counter, Format, Query};
 use crate::model::{GroupKind, Kind};
-use crate::pdh::{Counter, Format, Query};
 use smbios::SmbiosMemory;
 
 /// Reads system memory through the Win32 memory APIs, a performance counter and the

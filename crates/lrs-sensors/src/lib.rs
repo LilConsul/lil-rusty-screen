@@ -26,6 +26,12 @@
 //! collectors. [`collectors::fake::Fake`] is a hardware-free implementation covering
 //! every kind.
 //!
+//! A group has one *primary* collector, the one that publishes it with
+//! [`Output::group`]. A *secondary* collector can add sensors to it with
+//! [`Output::extend`] (for example disk health next to disk throughput): the runtime
+//! appends them to the group with the same id and kind. Nothing is added if the primary
+//! does not publish that group, and the primary wins on a sensor id clash.
+//!
 //! # Runtime
 //!
 //! [`Sensors::start`] takes a list of collectors, runs each on its own thread at its
@@ -33,6 +39,9 @@
 //! a [`Snapshot`]. Problems (a collector that cannot discover its hardware, a missing
 //! optional driver) surface as [`Diagnostic`]s in the snapshot. [`default_collectors`]
 //! builds the standard set from [`Options`].
+//!
+//! The collectors that read hardware live in `collectors::windows`, which exists only on
+//! Windows; the model, the collector trait and the runtime are platform-independent.
 //!
 //! # Dependency rule
 //!
@@ -53,7 +62,6 @@ pub mod collectors;
 
 mod collector;
 mod model;
-mod pdh;
 mod runtime;
 
 pub use collector::*;
@@ -62,7 +70,7 @@ pub use runtime::{Diagnostic, Sensors, Snapshot};
 
 /// Settings for [`default_collectors`].
 ///
-/// Options such as the ping target will be added as the matching collectors arrive.
+/// Each option enables or tunes one collector; the defaults give the standard set.
 ///
 /// Non-exhaustive so options can be added without breaking callers: start from
 /// [`Options::default`].
@@ -73,15 +81,58 @@ pub struct Options {
     /// NVML costs about 20 MB of memory (the Windows data has the power only as a
     /// percentage of the limit). Has no effect without an NVIDIA GPU.
     pub gpu_power_watts: bool,
+    /// Host name or IP address to measure latency to; adds the `ping` collector when set.
+    pub ping_target: Option<String>,
 }
 
 /// Builds the standard set of collectors for this machine, ready for
 /// [`Sensors::start`].
+///
+/// The list is empty on systems other than Windows.
 #[must_use]
+#[cfg_attr(not(windows), allow(unused_mut, unused_variables))]
 pub fn default_collectors(options: &Options) -> Vec<Box<dyn Collector>> {
-    vec![
-        Box::new(collectors::cpu::CpuCollector::new()),
-        Box::new(collectors::memory::MemoryCollector::new()),
-        Box::new(collectors::gpu::GpuCollector::new().with_power_watts(options.gpu_power_watts)),
-    ]
+    let mut list: Vec<Box<dyn Collector>> = Vec::new();
+    #[cfg(windows)]
+    {
+        use collectors::windows::*;
+
+        list.extend([
+            Box::new(cpu::CpuCollector::new()) as Box<dyn Collector>,
+            Box::new(memory::MemoryCollector::new()),
+            Box::new(gpu::GpuCollector::new().with_power_watts(options.gpu_power_watts)),
+            Box::new(disk_io::DiskIoCollector::new()),
+            Box::new(disk_health::DiskHealthCollector::new()),
+            Box::new(volume::VolumeCollector::new()),
+            Box::new(network::NetworkCollector::new()),
+            Box::new(wifi::WifiCollector::new()),
+            Box::new(system::SystemCollector::new()),
+            Box::new(processes::ProcessesCollector::new()),
+        ]);
+        if let Some(target) = &options.ping_target {
+            list.push(Box::new(ping::PingCollector::new(target.clone())));
+        }
+    }
+    list
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_collectors_adds_ping_only_with_a_target() {
+        let names = |options: &Options| -> Vec<&'static str> {
+            default_collectors(options)
+                .iter()
+                .map(|c| c.name())
+                .collect()
+        };
+        assert!(!names(&Options::default()).contains(&"ping"));
+        let options = Options {
+            ping_target: Some("127.0.0.1".into()),
+            ..Options::default()
+        };
+        assert_eq!(names(&options).last(), Some(&"ping"));
+    }
 }
