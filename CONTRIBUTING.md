@@ -20,7 +20,8 @@ Run `just` to see all commands.
 just check
 ```
 
-CI runs the same recipes. No display or particular GPU is needed: tests handle missing hardware,
+CI runs `just lint` on every push to a branch, and `just test` on `main`
+and on pull requests into it. No display or particular GPU is needed: tests handle missing hardware,
 and `cargo run -- --fake` shows simulated sensors.
 
 ## Conventions
