@@ -8,6 +8,7 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+lrs-lcd.workspace = true
 lrs-sensors = { workspace = true, features = ["serde"] }
 lrs-theme.workspace = true
 serde_json.workspace = true

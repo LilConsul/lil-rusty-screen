@@ -1,3 +1,7 @@
+use std::path::PathBuf;
+
+const DEFAULT_BRIGHTNESS: u8 = 20;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Live,
@@ -12,22 +16,44 @@ pub struct Args {
     /// Loads NVML, about 20 MB.
     pub gpu_power: bool,
     pub ping: Option<String>,
+    pub display: Option<DisplayArgs>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayArgs {
+    pub theme: PathBuf,
+    // Read by the display loop, which does not exist yet.
+    #[allow(dead_code)]
+    pub port: Option<String>,
+    #[allow(dead_code)]
+    pub brightness: u8,
+    pub preview: Option<PathBuf>,
 }
 
 pub const USAGE: &str = "\
 Usage: lil-rusty-screen [--list | --json] [--fake] [--gpu-power] [--ping <host>]
+       lil-rusty-screen --theme <folder> [--port <COMx>] [--brightness <0-100>]
+                        [--preview <file.png>] [--fake] [--gpu-power] [--ping <host>]
 
-  --list         print every sensor with its full id once and exit
-  --json         print one snapshot as JSON and exit
-  --fake         use simulated sensors instead of real hardware
-  --gpu-power    also read the NVIDIA GPU power in watts (loads NVML, ~20 MB more memory)
-  --ping <host>  also measure latency to <host>";
+  --list                print every sensor with its full id once and exit
+  --json                print one snapshot as JSON and exit
+  --fake                use simulated sensors instead of real hardware
+  --gpu-power           also read the NVIDIA GPU power in watts (loads NVML, ~20 MB more memory)
+  --ping <host>         also measure latency to <host>
+  --theme <folder>      show a theme on the display
+  --port <COMx>         the display's serial port, found by itself if not given
+  --brightness <0-100>  display brightness, 20 by default
+  --preview <file.png>  write one frame of the theme to a file and exit; needs no display";
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut mode = None;
     let mut fake = false;
     let mut gpu_power = false;
     let mut ping = None;
+    let mut theme = None;
+    let mut port = None;
+    let mut brightness = None;
+    let mut preview = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let requested = match arg.as_str() {
@@ -42,14 +68,23 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 continue;
             }
             "--ping" => {
-                // A flag here means the host was forgotten; no host name starts with `--`.
-                let host = args
-                    .next()
-                    .filter(|host| !host.starts_with("--"))
-                    .ok_or("--ping needs a host")?;
-                if ping.replace(host).is_some() {
-                    return Err("--ping given twice".into());
-                }
+                set(&mut ping, &arg, args.next(), "a host")?;
+                continue;
+            }
+            "--theme" => {
+                set(&mut theme, &arg, args.next(), "a folder")?;
+                continue;
+            }
+            "--port" => {
+                set(&mut port, &arg, args.next(), "a port name")?;
+                continue;
+            }
+            "--brightness" => {
+                set(&mut brightness, &arg, args.next(), "a number")?;
+                continue;
+            }
+            "--preview" => {
+                set(&mut preview, &arg, args.next(), "a file name")?;
                 continue;
             }
             _ => return Err(format!("unknown argument: {arg}")),
@@ -58,12 +93,61 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             return Err("--list and --json cannot be combined".into());
         }
     }
+    let brightness = brightness
+        .map(|text| match text.parse() {
+            Ok(percent @ 0..=100) => Ok(percent),
+            _ => Err(format!(
+                "--brightness needs a number from 0 to 100, not {text}"
+            )),
+        })
+        .transpose()?;
+    let display = match theme {
+        Some(_) if mode.is_some() => {
+            return Err("--theme cannot be combined with --list or --json".into());
+        }
+        Some(theme) => Some(DisplayArgs {
+            theme: theme.into(),
+            port,
+            brightness: brightness.unwrap_or(DEFAULT_BRIGHTNESS),
+            preview: preview.map(PathBuf::from),
+        }),
+        None => {
+            let orphan = [
+                ("--port", port.is_some()),
+                ("--brightness", brightness.is_some()),
+                ("--preview", preview.is_some()),
+            ]
+            .into_iter()
+            .find(|&(_, given)| given);
+            if let Some((flag, _)) = orphan {
+                return Err(format!("{flag} needs --theme"));
+            }
+            None
+        }
+    };
     Ok(Args {
         mode: mode.unwrap_or(Mode::Live),
         fake,
         gpu_power,
         ping,
+        display,
     })
+}
+
+fn set(
+    slot: &mut Option<String>,
+    flag: &str,
+    value: Option<String>,
+    what: &str,
+) -> Result<(), String> {
+    // A flag here means the value was forgotten; no expected value starts with `--`.
+    let value = value
+        .filter(|value| !value.starts_with("--"))
+        .ok_or_else(|| format!("{flag} needs {what}"))?;
+    match slot.replace(value) {
+        Some(_) => Err(format!("{flag} given twice")),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -79,6 +163,7 @@ mod tests {
                 fake: false,
                 gpu_power: false,
                 ping: None,
+                display: None,
             }
         );
     }
@@ -92,6 +177,7 @@ mod tests {
                 fake: true,
                 gpu_power: false,
                 ping: None,
+                display: None,
             }
         );
     }
@@ -136,5 +222,84 @@ mod tests {
     fn ping_twice_is_an_error() {
         let args = ["--ping", "a", "--ping", "b"].map(String::from);
         assert_eq!(parse(args).unwrap_err(), "--ping given twice");
+    }
+
+    fn parsed(args: &[&str]) -> Result<Args, String> {
+        parse(args.iter().map(|&arg| arg.to_owned()))
+    }
+
+    #[test]
+    fn theme_has_defaults() {
+        assert_eq!(
+            parsed(&["--theme", "x"]).unwrap().display,
+            Some(DisplayArgs {
+                theme: "x".into(),
+                port: None,
+                brightness: 20,
+                preview: None,
+            })
+        );
+    }
+
+    #[test]
+    fn every_display_flag_is_parsed() {
+        let args = parsed(&[
+            "--port",
+            "COM7",
+            "--brightness",
+            "100",
+            "--preview",
+            "a.png",
+            "--theme",
+            "x",
+        ]);
+        assert_eq!(
+            args.unwrap().display,
+            Some(DisplayArgs {
+                theme: "x".into(),
+                port: Some("COM7".into()),
+                brightness: 100,
+                preview: Some("a.png".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn theme_excludes_the_console_modes() {
+        for mode in ["--list", "--json"] {
+            let error = parsed(&["--theme", "x", mode]).unwrap_err();
+            assert_eq!(error, "--theme cannot be combined with --list or --json");
+        }
+    }
+
+    #[test]
+    fn display_flags_need_a_theme() {
+        for (flag, value) in [
+            ("--port", "COM7"),
+            ("--brightness", "5"),
+            ("--preview", "a"),
+        ] {
+            let error = parsed(&[flag, value]).unwrap_err();
+            assert_eq!(error, format!("{flag} needs --theme"));
+        }
+    }
+
+    #[test]
+    fn repeated_or_incomplete_display_flags_are_errors() {
+        for flag in ["--theme", "--port", "--brightness", "--preview"] {
+            let error = parsed(&[flag, "1", flag, "1"]).unwrap_err();
+            assert_eq!(error, format!("{flag} given twice"));
+            for args in [&[flag][..], &[flag, "--fake"]] {
+                let error = parsed(args).unwrap_err();
+                assert!(error.starts_with(&format!("{flag} needs")), "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn brightness_is_a_percentage() {
+        for value in ["101", "x", "-1"] {
+            assert!(parsed(&["--theme", "x", "--brightness", value]).is_err());
+        }
     }
 }

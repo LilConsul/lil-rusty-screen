@@ -3,19 +3,24 @@ mod console;
 mod format;
 
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use lrs_lcd::{Model, Size};
 use lrs_sensors::collectors::fake::Fake;
-use lrs_sensors::{Collector, Options, Sensors, default_collectors};
+use lrs_sensors::{Collector, Options, Sensors, default_collectors, only_for};
+use lrs_theme::{Scene, Theme};
 
-use args::Mode;
+use args::{Args, DisplayArgs, Mode};
 
 /// Rates need two samples, and the slowest such collector (`processes`) samples every 2 s.
 const WARM_UP: Duration = Duration::from_secs(3);
 const REFRESH: Duration = Duration::from_secs(1);
 const TRIM_EVERY: u32 = 30;
+/// Long enough for every bar to reach its value.
+const SETTLE: Duration = Duration::from_millis(400);
 
 fn main() -> ExitCode {
     let args = match args::parse(std::env::args().skip(1)) {
@@ -26,25 +31,100 @@ fn main() -> ExitCode {
         }
     };
 
-    let collectors: Vec<Box<dyn Collector>> = if args.fake {
-        vec![Box::new(Fake::new())]
-    } else {
-        let mut options = Options::default();
-        options.gpu_power_watts = args.gpu_power;
-        options.ping_target = args.ping.clone();
-        default_collectors(&options)
+    let result = match &args.display {
+        Some(display) => show_theme(&args, display),
+        None => match run(&Sensors::start(collectors(&args, None)), args.mode) {
+            // A closed pipe (`| head`) is a normal way to stop.
+            Err(err) if err.kind() != io::ErrorKind::BrokenPipe => Err(err.to_string()),
+            _ => Ok(()),
+        },
     };
-    let sensors = Sensors::start(collectors);
-
-    match run(&sensors, args.mode) {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
-        // A closed pipe (`| head`) is a normal way to stop.
-        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(err) => {
-            eprintln!("error: {err}");
+        Err(message) => {
+            eprintln!("error: {message}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn show_theme(args: &Args, display: &DisplayArgs) -> Result<(), String> {
+    let Some(file) = &display.preview else {
+        return Err("showing a theme on the display is not available yet".into());
+    };
+    let (_model, scene) = load_scene(&display.theme)?;
+    let sensors = Sensors::start(collectors(args, Some(&scene)));
+    preview(&sensors, scene, file).map_err(|err| format!("{}: {err}", file.display()))
+}
+
+/// With a theme, only the collectors it needs.
+fn collectors(args: &Args, scene: Option<&Scene>) -> Vec<Box<dyn Collector>> {
+    if args.fake {
+        return vec![Box::new(Fake::new())];
+    }
+    let mut options = Options::default();
+    options.gpu_power_watts = args.gpu_power;
+    options.ping_target = args.ping.clone();
+    let all = default_collectors(&options);
+    match scene {
+        Some(scene) => only_for(all, scene.sensors()),
+        None => all,
+    }
+}
+
+fn load_scene(folder: &Path) -> Result<(&'static Model, Scene), String> {
+    let theme = Theme::load(folder, &system_fonts()).map_err(|err| err.to_string())?;
+    let model = choose(
+        lrs_lcd::models(),
+        theme.size,
+        |model| model.info.size,
+        |model| matches!(model.find(), Ok(Some(_))),
+    )?;
+    let scene = Scene::new(theme, model.info).map_err(|err| err.to_string())?;
+    Ok((model, scene))
+}
+
+fn system_fonts() -> PathBuf {
+    let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+    Path::new(&windows).join("Fonts")
+}
+
+/// The first connected model that the theme fits, else the first that it fits.
+fn choose<T>(
+    models: &[T],
+    theme: Size,
+    size: impl Fn(&T) -> Size,
+    connected: impl Fn(&T) -> bool,
+) -> Result<&T, String> {
+    let turned = Size {
+        width: theme.height,
+        height: theme.width,
+    };
+    let mut fitting = models
+        .iter()
+        .filter(|model| [theme, turned].contains(&size(model)));
+    let first = fitting.clone().next();
+    fitting
+        .find(|model| connected(model))
+        .or(first)
+        .ok_or_else(|| {
+            let name = |size: Size| format!("{}x{}", size.width, size.height);
+            let mut supported: Vec<_> = models.iter().map(|model| name(size(model))).collect();
+            supported.dedup();
+            format!(
+                "the theme is {}, but the supported displays are {}",
+                name(theme),
+                supported.join(", ")
+            )
+        })
+}
+
+fn preview(sensors: &Sensors, mut scene: Scene, file: &Path) -> io::Result<()> {
+    thread::sleep(WARM_UP);
+    let now = Instant::now();
+    scene.set_values(&sensors.snapshot(), now);
+    scene.render(now + SETTLE);
+    scene.frame().write_png(file)
 }
 
 fn run(sensors: &Sensors, mode: Mode) -> io::Result<()> {
@@ -98,4 +178,50 @@ fn draw(lines: &[String]) -> io::Result<()> {
     }
     write!(out, "\x1b[J")?;
     out.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn default_theme() -> Scene {
+        let theme = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes/default");
+        let theme = Theme::load(&theme, &system_fonts()).unwrap();
+        Scene::new(theme, lrs_lcd::models()[0].info).unwrap()
+    }
+
+    #[test]
+    fn default_theme_loads() {
+        assert!(!default_theme().landscape());
+    }
+
+    #[test]
+    fn default_theme_needs_three_collectors() {
+        let collectors = default_collectors(&Options::default());
+        let names: Vec<_> = only_for(collectors, default_theme().sensors())
+            .iter()
+            .map(|collector| collector.name())
+            .collect();
+        assert_eq!(names, ["cpu", "memory", "gpu"]);
+    }
+
+    #[test]
+    fn model_choice() {
+        let size = |width, height| Size { width, height };
+        let models = [
+            (size(100, 200), true),
+            (size(320, 480), false),
+            (size(320, 480), true),
+        ];
+        let chosen = |models: &[(Size, bool)], theme| {
+            choose(models, theme, |model| model.0, |model| model.1).copied()
+        };
+        assert_eq!(chosen(&models, size(320, 480)), Ok(models[2]));
+        assert_eq!(chosen(&models, size(480, 320)), Ok(models[2]));
+        assert_eq!(chosen(&models[..2], size(320, 480)), Ok(models[1]));
+        assert_eq!(
+            chosen(&models, size(10, 20)).unwrap_err(),
+            "the theme is 10x20, but the supported displays are 100x200, 320x480"
+        );
+    }
 }
