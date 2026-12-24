@@ -215,9 +215,12 @@ impl Show<'_> {
                         let sent = dimmed
                             .and_then(|()| send(screen.as_mut(), &scene.render(now), interrupted));
                         match sent {
-                            Ok(()) => {
+                            Ok(is_complete) => {
                                 proven = true;
                                 logged.clear();
+                                if !is_complete {
+                                    scene.invalidate();
+                                }
                             }
                             Err(error) => {
                                 display = None;
@@ -279,18 +282,19 @@ impl Show<'_> {
     }
 }
 
+/// Returns whether all `patches` were sent.
 fn send(
     display: &mut dyn Display,
     patches: &[Patch],
     interrupted: impl Fn() -> bool,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     for patch in patches {
         if interrupted() {
-            break;
+            return Ok(false);
         }
         display.draw(patch.rect, &patch.rgb)?;
     }
-    Ok(())
+    Ok(true)
 }
 
 pub fn describe(error: &io::Error) -> String {
@@ -484,6 +488,8 @@ mod tests {
         stop: Arc<AtomicBool>,
         dark: Arc<Dark>,
         record: Arc<Mutex<Record>>,
+        /// Whether the dark ends as soon as the loop reports its health.
+        ends_dark: AtomicBool,
     }
 
     /// Stops the loop even when a check panics, so that a failure is not a hang.
@@ -506,6 +512,7 @@ mod tests {
                 stop: Arc::default(),
                 dark: Arc::new(Dark::new()),
                 record: Arc::default(),
+                ends_dark: AtomicBool::new(false),
             }
         }
 
@@ -584,7 +591,12 @@ mod tests {
                 let mut record = self.record.lock().unwrap();
                 record.messages.push((message.to_owned(), Instant::now()));
             };
-            let mut report = |health| self.record.lock().unwrap().health.push(health);
+            let mut report = |health| {
+                self.record.lock().unwrap().health.push(health);
+                if self.ends_dark.load(Ordering::Acquire) {
+                    self.set_dark(false);
+                }
+            };
             thread::scope(|scope| {
                 scope.spawn(|| {
                     let _stop = StopOnDrop(self);
@@ -1179,6 +1191,23 @@ mod tests {
             rig.wait_for("a bar in its place", |record| record.fill_end() == middle);
             rig.want(with_shift(Some(NEVER)));
             rig.wait_for("a moved bar", start);
+        });
+        assert_eq!(rig.record().connects().len(), 1);
+    }
+
+    #[test]
+    fn a_flash_of_dark_during_a_frame_loses_no_pixels() {
+        let rig = Rig::new(0.0);
+        rig.ends_dark.store(true, Ordering::Release);
+        let dark = Arc::clone(&rig.dark);
+        let darkens = move |index| {
+            if index == 1 {
+                dark.set(Reason::Locked, true);
+            }
+            Ok(())
+        };
+        rig.run(SENSOR, NEVER, works, darkens, || {
+            rig.wait_for("full frame", Record::is_covered);
         });
         assert_eq!(rig.record().connects().len(), 1);
     }
