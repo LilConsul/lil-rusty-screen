@@ -1,8 +1,5 @@
-//! Revision A protocol.
-//!
-//! Every command is 6 bytes: four 10-bit coordinates (x, y, end x, end y)
-//! packed into 5 bytes, then the command code. Bitmaps follow a
-//! `DisplayBitmap` command as raw RGB565 little-endian pixels.
+//! Revision A commands are 6 bytes: x, y, end x and end y as 10 bits each,
+//! then the command code.
 
 use std::io::{self, Write};
 
@@ -10,16 +7,11 @@ use std::io::{self, Write};
 use crate::serial::UsbId;
 use crate::{Display, Info, PixelFormat, Rect, Size, Update};
 
-/// Native width in portrait orientation.
 pub const WIDTH: u16 = 320;
-/// Native height in portrait orientation.
 pub const HEIGHT: u16 = 480;
 
-/// USB vendor id used to find the display among serial ports.
 pub const USB_VID: u16 = 0x1A86;
-/// USB product id used to find the display among serial ports.
 pub const USB_PID: u16 = 0x5722;
-/// USB serial number used to find the display among serial ports.
 pub const USB_SERIAL_NUMBER: &str = "USB35INCHIPSV2";
 
 // The serial number is preferred over the vendor and product ids.
@@ -36,27 +28,19 @@ pub(crate) fn pick(ports: &[(UsbId, String)]) -> Option<&str> {
         .map(|(_, name)| name.as_str())
 }
 
-/// Command codes, the last byte of every command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Command {
-    /// Restarts the display.
     Reset = 101,
-    /// Blanks the screen.
     Clear = 102,
-    /// Turns the screen off.
     ScreenOff = 108,
-    /// Turns the screen on.
     ScreenOn = 109,
-    /// Sets the backlight; 0 is brightest.
     SetBrightness = 110,
-    /// Selects portrait or landscape.
     SetOrientation = 121,
-    /// Announces the pixels of a rectangle.
     DisplayBitmap = 197,
 }
 
-/// Packs a command and a rectangle `(x, y)..=(end_x, end_y)` into the 6-byte wire format.
+/// The end coordinates are inclusive.
 pub fn encode_command(command: Command, x: u16, y: u16, end_x: u16, end_y: u16) -> [u8; 6] {
     [
         (x >> 2) as u8,
@@ -68,7 +52,6 @@ pub fn encode_command(command: Command, x: u16, y: u16, end_x: u16, end_y: u16) 
     ]
 }
 
-/// Converts tightly packed RGB888 pixels to RGB565 little-endian, as the display expects.
 pub fn rgb888_to_rgb565_le(rgb: &[u8]) -> Vec<u8> {
     let (pixels, _partial) = rgb.as_chunks::<3>();
     pixels
@@ -80,15 +63,12 @@ pub fn rgb888_to_rgb565_le(rgb: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// A revision A display behind a serial port.
 pub struct RevA<W: Write> {
     port: W,
-    /// Size in the orientation that was sent, which bounds what can be drawn.
     screen: Size,
 }
 
 impl<W: Write> RevA<W> {
-    /// What every revision A display can do.
     pub const INFO: Info = Info {
         size: Size {
             width: WIDTH,
@@ -101,8 +81,6 @@ impl<W: Write> RevA<W> {
         },
     };
 
-    /// Takes over `port` and sends the orientation.
-    ///
     /// `port` must not buffer: each write has to reach the display on its own.
     pub fn new(mut port: W, landscape: bool) -> io::Result<Self> {
         let (orientation, width, height) = if landscape {
@@ -155,7 +133,6 @@ impl<W: Write> Display for RevA<W> {
             width,
             height,
         } = rect;
-        // Widened so that a far off rectangle cannot overflow.
         let inside = u32::from(x) + u32::from(width) <= u32::from(self.screen.width)
             && u32::from(y) + u32::from(height) <= u32::from(self.screen.height);
         let bytes = usize::from(width) * usize::from(height) * 3;
@@ -184,7 +161,6 @@ mod tests {
     use crate::serial::UsbId;
     use crate::{Display, PixelFormat, Rect};
 
-    /// Keeps every `write` call apart, as the display is sensitive to their boundaries.
     #[derive(Clone, Default)]
     struct Recorder(Rc<RefCell<Vec<Vec<u8>>>>);
 
@@ -205,7 +181,6 @@ mod tests {
         (display, recorder)
     }
 
-    /// The writes made after the orientation was sent.
     fn sent(recorder: &Recorder) -> Vec<Vec<u8>> {
         recorder.0.borrow()[1..].to_vec()
     }
