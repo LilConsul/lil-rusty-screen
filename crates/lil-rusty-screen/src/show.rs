@@ -54,7 +54,10 @@ impl Show<'_> {
                         scene.invalidate();
                         values_changed = true;
                     }
-                    Err(error) => problem = Some(error),
+                    Err(error) => {
+                        retry_at = Instant::now() + retry;
+                        problem = Some(error);
+                    }
                 }
             }
             if let Some(screen) = &mut display {
@@ -81,7 +84,6 @@ impl Show<'_> {
                 }
             }
             if let Some(error) = problem {
-                retry_at = Instant::now() + retry;
                 let message = describe(&error);
                 if !logged.contains(&message) {
                     log(&message);
@@ -539,6 +541,26 @@ mod tests {
             });
         });
         assert!(rig.record().messages().is_empty());
+    }
+
+    #[test]
+    fn failed_first_send_after_a_reconnect_is_logged_once() {
+        let rig = Rig::new(0.0);
+        let fails_after_the_full_frame = |index| match index {
+            STRIPS..7 => Err(io::ErrorKind::TimedOut.into()),
+            _ => Ok(()),
+        };
+        rig.run(SENSOR, SOON, works, fails_after_the_full_frame, || {
+            rig.wait_for("full frame", Record::is_covered);
+            rig.set(Some(100.0));
+            rig.wait_for("recovery", |record| {
+                record.connects().len() == 4 && record.is_covered()
+            });
+        });
+        assert_eq!(
+            rig.record().messages(),
+            ["the display stopped responding: unplug it and plug it in again"]
+        );
     }
 
     #[test]
