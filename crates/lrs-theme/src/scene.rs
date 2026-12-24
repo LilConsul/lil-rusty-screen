@@ -1,19 +1,15 @@
-use std::collections::HashMap;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use ab_glyph::{FontArc, FontVec};
 use lrs_lcd::{Info, PixelFormat, Rect, Size, Update};
-use lrs_sensors::{Snapshot, Value};
+use lrs_sensors::Snapshot;
 
+use crate::assets::Assets;
 use crate::diff::changed_rects;
-use crate::element::Limit;
-use crate::frame::{Frame, Picture, clip};
+use crate::element::Element;
+use crate::frame::Frame;
 use crate::template::find;
-use crate::text::Text;
-use crate::theme::{self, Background, Direction, Element, Theme, ThemeError};
+use crate::theme::{Background, ElementSpec, Theme, ThemeError};
 
 pub const ANIMATION: Duration = Duration::from_millis(400);
 // Two Windows timer ticks of 15.6 ms; waiting 33 ms would take three.
@@ -34,7 +30,7 @@ pub struct Scene {
     /// The background and the static elements below the first changing one.
     base: Frame,
     /// The elements above `base`.
-    layers: Vec<Layer>,
+    layers: Vec<Box<dyn Element>>,
     shown: Frame,
     display_is_known: bool,
     last_render: Option<Instant>,
@@ -63,15 +59,15 @@ impl Scene {
 
         let mut sensors: Vec<String> = Vec::new();
         let mut layers = Vec::new();
-        for element in theme.elements {
-            let ids = element_sensors(&element);
-            let is_static = ids.is_empty();
-            for id in ids {
-                if !sensors.contains(&id) {
-                    sensors.push(id);
+        for ElementSpec { kind, values } in &theme.elements {
+            let mut is_static = true;
+            for id in values.sensors() {
+                is_static = false;
+                if !sensors.iter().any(|known| known == id) {
+                    sensors.push(id.to_owned());
                 }
             }
-            let layer = Layer::new(element, &mut assets, size)?;
+            let layer = (kind.build)(values, &mut assets, size)?;
             if is_static && layers.is_empty() {
                 layer.draw(&mut base, whole(size));
             } else {
@@ -109,22 +105,14 @@ impl Scene {
     }
 
     pub fn set_values(&mut self, snapshot: &Snapshot, now: Instant) {
-        let screen = self.shown.size();
         for layer in &mut self.layers {
-            match layer {
-                Layer::Text(text) => text.set_values(snapshot, screen),
-                Layer::Bar(bar) => bar.set_values(snapshot, now),
-                Layer::Image(_) => {}
-            }
+            layer.set_values(snapshot, now);
         }
     }
 
     /// When to render again, or `None` when nothing moves.
     pub fn next_frame(&self) -> Option<Instant> {
-        let started = self.layers.iter().filter_map(|layer| match layer {
-            Layer::Bar(bar) => bar.started,
-            _ => None,
-        });
+        let started = self.layers.iter().filter_map(|layer| layer.moving_since());
         let first = started.min()?;
         Some(self.last_render.map_or(first, |last| last + FRAME_INTERVAL))
     }
@@ -136,7 +124,7 @@ impl Scene {
         let dirty: Vec<Rect> = self
             .layers
             .iter_mut()
-            .filter_map(|layer| layer.advance(now, screen))
+            .filter_map(|layer| layer.advance(now))
             .collect();
 
         let changed = if self.display_is_known {
@@ -197,210 +185,6 @@ impl Scene {
     }
 }
 
-fn element_sensors(element: &Element) -> Vec<String> {
-    match element {
-        Element::Text(text) => text.template.sensors().map(str::to_owned).collect(),
-        Element::Bar(bar) => {
-            let limits = bar.range.iter().filter_map(|limit| match limit {
-                Limit::Number(_) => None,
-                Limit::Sensor(id) => Some(id.clone()),
-            });
-            std::iter::once(bar.sensor.clone()).chain(limits).collect()
-        }
-        Element::Image(_) => Vec::new(),
-    }
-}
-
-#[derive(Default)]
-struct Assets {
-    fonts: HashMap<PathBuf, FontArc>,
-    /// Weak, so that a picture is freed once it is part of the base.
-    pictures: HashMap<PathBuf, Weak<Picture>>,
-}
-
-impl Assets {
-    fn font(&mut self, path: &Path) -> Result<FontArc, ThemeError> {
-        if let Some(font) = self.fonts.get(path) {
-            return Ok(font.clone());
-        }
-        let data = fs::read(path).map_err(|err| ThemeError::new(path, err))?;
-        let font = FontVec::try_from_vec(data)
-            .map_err(|_| ThemeError::new(path, "broken or not a TrueType or OpenType font"))?;
-        let font = FontArc::new(font);
-        self.fonts.insert(path.to_owned(), font.clone());
-        Ok(font)
-    }
-
-    fn picture(&mut self, path: &Path) -> Result<Arc<Picture>, ThemeError> {
-        if let Some(picture) = self.pictures.get(path).and_then(Weak::upgrade) {
-            return Ok(picture);
-        }
-        let picture = Picture::load(path).map_err(|err| ThemeError::new(path, err))?;
-        let picture = Arc::new(picture);
-        self.pictures
-            .insert(path.to_owned(), Arc::downgrade(&picture));
-        Ok(picture)
-    }
-}
-
-enum Layer {
-    Text(Text),
-    Bar(Bar),
-    Image(Image),
-}
-
-impl Layer {
-    fn new(element: Element, assets: &mut Assets, screen: Size) -> Result<Self, ThemeError> {
-        Ok(match element {
-            Element::Text(spec) => {
-                let font = assets.font(&spec.font)?;
-                Self::Text(Text::new(spec, font, screen))
-            }
-            Element::Bar(spec) => Self::Bar(Bar::new(spec)),
-            Element::Image(spec) => Self::Image(Image {
-                picture: assets.picture(&spec.path)?,
-                at: spec.at,
-            }),
-        })
-    }
-
-    /// Moves to `now` and returns the area that may look different since the last call.
-    fn advance(&mut self, now: Instant, screen: Size) -> Option<Rect> {
-        match self {
-            Self::Text(text) => text.take_dirty(),
-            Self::Bar(bar) => bar.advance(now, screen),
-            Self::Image(_) => None,
-        }
-    }
-
-    /// Draws the part inside `area` into `target`, a frame of just that area.
-    fn draw(&self, target: &mut Frame, area: Rect) {
-        match self {
-            Self::Text(text) => text.draw(target, area),
-            Self::Bar(bar) => bar.draw(target, area),
-            Self::Image(image) => {
-                let [x, y] = relative(image.at, area);
-                target.draw(x, y, &image.picture);
-            }
-        }
-    }
-}
-
-struct Image {
-    picture: Arc<Picture>,
-    at: [i32; 2],
-}
-
-struct Bar {
-    spec: theme::Bar,
-    from: f64,
-    target: f64,
-    /// When the bar left `from`, or `None` at rest.
-    started: Option<Instant>,
-    filled: u16,
-}
-
-impl Bar {
-    fn new(spec: theme::Bar) -> Self {
-        Self {
-            spec,
-            from: 0.0,
-            target: 0.0,
-            started: None,
-            filled: 0,
-        }
-    }
-
-    fn set_values(&mut self, snapshot: &Snapshot, now: Instant) {
-        match self.fraction(snapshot) {
-            None => {
-                self.target = 0.0;
-                self.started = None;
-            }
-            Some(target) if target != self.target => {
-                self.from = self.position(now);
-                self.target = target;
-                self.started = Some(now);
-            }
-            Some(_) => {}
-        }
-    }
-
-    fn fraction(&self, snapshot: &Snapshot) -> Option<f64> {
-        let number = |id: &str| match find(snapshot, id)?.value {
-            Some(Value::Number(number)) => Some(number),
-            _ => None,
-        };
-        let limit = |limit: &Limit| match limit {
-            Limit::Number(limit) => Some(*limit),
-            Limit::Sensor(id) => number(id),
-        };
-        let value = number(&self.spec.sensor)?;
-        let [min, max] = &self.spec.range;
-        let (min, max) = (limit(min)?, limit(max)?);
-        let fraction = (value - min) / (max - min);
-        (min < max && !fraction.is_nan()).then(|| fraction.clamp(0.0, 1.0))
-    }
-
-    fn position(&self, now: Instant) -> f64 {
-        let Some(started) = self.started else {
-            return self.target;
-        };
-        let elapsed = now.saturating_duration_since(started);
-        let left = 1.0 - elapsed.div_duration_f64(ANIMATION).min(1.0);
-        self.target + (self.from - self.target) * left.powi(3)
-    }
-
-    fn advance(&mut self, now: Instant, screen: Size) -> Option<Rect> {
-        let before = self.filled;
-        self.filled = self.pixels(self.position(now));
-        // The rest of the way would not be visible.
-        if self.filled == self.pixels(self.target) {
-            self.started = None;
-        }
-        let (at, size) = self.strip(before.min(self.filled), before.max(self.filled));
-        on_screen(at, size, screen)
-    }
-
-    fn pixels(&self, fraction: f64) -> u16 {
-        let Size { width, height } = self.spec.size;
-        let length = match self.spec.direction {
-            Direction::Right | Direction::Left => width,
-            Direction::Up | Direction::Down => height,
-        };
-        (fraction * f64::from(length)).round() as u16
-    }
-
-    /// The part between `from` and `to` pixels along the bar's direction.
-    fn strip(&self, from: u16, to: u16) -> ([i32; 2], Size) {
-        let Size { width, height } = self.spec.size;
-        let [x, y] = self.spec.at;
-        let length = to - from;
-        let across = Size {
-            width: length,
-            height,
-        };
-        let along = Size {
-            width,
-            height: length,
-        };
-        match self.spec.direction {
-            Direction::Right => ([x.saturating_add(from.into()), y], across),
-            Direction::Left => ([x.saturating_add((width - to).into()), y], across),
-            Direction::Down => ([x, y.saturating_add(from.into())], along),
-            Direction::Up => ([x, y.saturating_add((height - to).into())], along),
-        }
-    }
-
-    fn draw(&self, target: &mut Frame, area: Rect) {
-        let [x, y] = relative(self.spec.at, area);
-        target.fill(x, y, self.spec.size, self.spec.track);
-        let (at, size) = self.strip(0, self.filled);
-        let [x, y] = relative(at, area);
-        target.fill(x, y, size, self.spec.color);
-    }
-}
-
 fn whole(size: Size) -> Rect {
     Rect {
         x: 0,
@@ -408,24 +192,6 @@ fn whole(size: Size) -> Rect {
         width: size.width,
         height: size.height,
     }
-}
-
-pub(crate) fn relative([x, y]: [i32; 2], area: Rect) -> [i32; 2] {
-    [
-        x.saturating_sub(area.x.into()),
-        y.saturating_sub(area.y.into()),
-    ]
-}
-
-pub(crate) fn on_screen([x, y]: [i32; 2], size: Size, screen: Size) -> Option<Rect> {
-    let columns = clip(x, size.width, screen.width);
-    let rows = clip(y, size.height, screen.height);
-    (!columns.is_empty() && !rows.is_empty()).then(|| Rect {
-        x: columns.start as u16,
-        y: rows.start as u16,
-        width: columns.len() as u16,
-        height: rows.len() as u16,
-    })
 }
 
 fn strips(rect: Rect, max_pixels: u32) -> impl Iterator<Item = Rect> {
@@ -451,17 +217,15 @@ pub(crate) mod tests {
     use lrs_sensors::{Group, GroupKind, Kind};
 
     use super::*;
-    use crate::template::Template;
-    use crate::theme::{Align, Direction};
 
     const SCREEN: Size = Size {
         width: 120,
         height: 160,
     };
     const MAX_PIXELS: u32 = 1000;
-    const WHITE: [u8; 4] = [255; 4];
-    const RED: [u8; 4] = [255, 0, 0, 255];
-    const BLUE: [u8; 4] = [0, 0, 255, 255];
+    const WHITE: &str = "#ffffff";
+    const RED: &str = "#ff0000";
+    const BLUE: &str = "#0000ff";
 
     fn info(update: Update) -> Info {
         Info {
@@ -478,52 +242,44 @@ pub(crate) mod tests {
         })
     }
 
-    fn theme(elements: Vec<Element>) -> Theme {
-        Theme {
-            name: "T".into(),
-            size: SCREEN,
-            background: Background::Color([12, 14, 20, 255]),
-            elements,
-        }
+    fn theme(elements: Vec<String>) -> Theme {
+        theme_in(Path::new(""), "#0c0e14", elements)
     }
 
-    fn scene(elements: Vec<Element>) -> Scene {
+    fn theme_in(dir: &Path, background: &str, elements: Vec<String>) -> Theme {
+        let head = format!("name = \"T\"\nsize = [120, 160]\nbackground = \"{background}\"\n");
+        Theme::parse(&(head + &elements.concat()), dir, &fonts()).unwrap()
+    }
+
+    fn scene(elements: Vec<String>) -> Scene {
         Scene::new(theme(elements), rects()).unwrap()
     }
 
-    pub(crate) fn arial() -> PathBuf {
+    pub(crate) fn fonts() -> PathBuf {
         let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
-        Path::new(&windows).join("Fonts").join("arial.ttf")
+        Path::new(&windows).join("Fonts")
     }
 
-    fn text(template: &str, at: [i32; 2], align: Align, color: [u8; 4]) -> Element {
-        Element::Text(theme::Text {
-            template: Template::parse(template).unwrap(),
-            at,
-            align,
-            font: arial(),
-            font_size: 30.0,
-            color,
-        })
+    pub(crate) fn text(template: &str, at: [i32; 2], align: &str, color: &str) -> String {
+        format!(
+            "[[element]]\ntype = \"text\"\ntext = \"{template}\"\nat = {at:?}\nalign = \"{align}\"\n\
+             font = \"arial.ttf\"\nfont_size = 30\ncolor = \"{color}\"\n"
+        )
     }
 
-    fn bar(sensor: &str, at: [i32; 2], color: [u8; 4]) -> theme::Bar {
-        theme::Bar {
-            sensor: sensor.into(),
-            at,
-            size: Size {
-                width: 100,
-                height: 10,
-            },
-            range: [Limit::Number(0.0), Limit::Number(100.0)],
-            color,
-            track: [0; 4],
-            direction: Direction::Right,
-        }
+    fn bar(sensor: &str, at: [i32; 2], size: [u16; 2], color: &str, more: &str) -> String {
+        format!(
+            "[[element]]\ntype = \"bar\"\nsensor = \"{sensor}\"\nat = {at:?}\nsize = {size:?}\n\
+             color = \"{color}\"\n{more}\n"
+        )
     }
 
-    fn red_bar() -> Element {
-        Element::Bar(bar("a/x", [10, 20], RED))
+    fn image(path: &str, at: [i32; 2]) -> String {
+        format!("[[element]]\ntype = \"image\"\npath = \"{path}\"\nat = {at:?}\n")
+    }
+
+    fn red_bar() -> String {
+        bar("a/x", [10, 20], [100, 10], RED, "")
     }
 
     fn values(values: &[(&'static str, Option<f64>)]) -> Snapshot {
@@ -545,7 +301,7 @@ pub(crate) mod tests {
         Duration::from_millis(millis)
     }
 
-    fn at_rest(elements: Vec<Element>, snapshot: &Snapshot) -> Scene {
+    fn at_rest(elements: Vec<String>, snapshot: &Snapshot) -> Scene {
         let mut scene = scene(elements);
         let now = Instant::now();
         scene.set_values(snapshot, now);
@@ -608,29 +364,17 @@ pub(crate) mod tests {
         }
     }
 
-    fn overlapping() -> Vec<Element> {
-        let vertical = theme::Bar {
-            size: Size {
-                width: 30,
-                height: 120,
-            },
-            direction: Direction::Up,
-            track: [80, 80, 0, 90],
-            ..bar("a/y", [50, 10], [0, 200, 90, 120])
-        };
-        let leftward = theme::Bar {
-            direction: Direction::Left,
-            range: [Limit::Number(0.0), Limit::Sensor("a/z".into())],
-            ..bar("a/x", [-20, 45], [90, 0, 200, 60])
-        };
+    fn overlapping() -> Vec<String> {
+        let up = "direction = \"up\"\ntrack = \"#5050005a\"";
+        let left = "direction = \"left\"\nrange = [0, \"a/z\"]";
         vec![
-            text("under", [5, 40], Align::Left, WHITE),
-            Element::Bar(bar("a/x", [10, 30], [255, 0, 0, 100])),
-            text("{a/x|0}%", [110, 50], Align::Right, [255, 255, 255, 130]),
-            Element::Bar(vertical),
-            text("fixed", [60, 60], Align::Center, [0, 255, 255, 140]),
-            Element::Bar(leftward),
-            text("{a/y|1} {a/z}", [60, 70], Align::Center, [200, 90, 10, 200]),
+            text("under", [5, 40], "left", WHITE),
+            bar("a/x", [10, 30], [100, 10], "#ff000064", ""),
+            text("{a/x|0}%", [110, 50], "right", "#ffffff82"),
+            bar("a/y", [50, 10], [30, 120], "#00c85a78", up),
+            text("fixed", [60, 60], "center", "#00ffff8c"),
+            bar("a/x", [-20, 45], [100, 10], "#5a00c83c", left),
+            text("{a/y|1} {a/z}", [60, 70], "center", "#c85a0ac8"),
         ]
     }
 
@@ -706,14 +450,7 @@ pub(crate) mod tests {
 
     #[test]
     fn shorter_text_leaves_nothing_behind() {
-        let label = || {
-            vec![text(
-                "{a/x|0}%",
-                [100, 60],
-                Align::Right,
-                [255, 255, 255, 150],
-            )]
-        };
+        let label = || vec![text("{a/x|0}%", [100, 60], "right", "#ffffff96")];
         let mut scene = scene(label());
         let mut screen = Screen::new();
         let now = Instant::now();
@@ -726,7 +463,7 @@ pub(crate) mod tests {
 
     #[test]
     fn values_skipped_between_renders_leave_nothing_behind() {
-        let label = || vec![text("{a/x|0}%", [100, 60], Align::Right, WHITE)];
+        let label = || vec![text("{a/x|0}%", [100, 60], "right", WHITE)];
         let mut scene = at_rest(label(), &x(100.0));
         let now = Instant::now();
         scene.set_values(&x(7.0), now);
@@ -809,19 +546,13 @@ pub(crate) mod tests {
     #[test]
     fn bars_grow_in_their_direction() {
         for (direction, rect) in [
-            (Direction::Right, [10, 20, 5, 40]),
-            (Direction::Left, [25, 20, 5, 40]),
-            (Direction::Down, [10, 20, 20, 10]),
-            (Direction::Up, [10, 50, 20, 10]),
+            ("right", [10, 20, 5, 40]),
+            ("left", [25, 20, 5, 40]),
+            ("down", [10, 20, 20, 10]),
+            ("up", [10, 50, 20, 10]),
         ] {
-            let element = Element::Bar(theme::Bar {
-                size: Size {
-                    width: 20,
-                    height: 40,
-                },
-                direction,
-                ..bar("a/x", [10, 20], RED)
-            });
+            let direction_line = format!("direction = \"{direction}\"");
+            let element = bar("a/x", [10, 20], [20, 40], RED, &direction_line);
             let scene = at_rest(vec![element], &x(25.0));
             let [left, top, width, height] = rect;
             for y in 0..SCREEN.height {
@@ -829,7 +560,7 @@ pub(crate) mod tests {
                     let inside =
                         (left..left + width).contains(&x) && (top..top + height).contains(&y);
                     let red = scene.frame().pixel(x, y) == [255, 0, 0];
-                    assert_eq!(red, inside, "{direction:?} ({x}, {y})");
+                    assert_eq!(red, inside, "{direction} ({x}, {y})");
                 }
             }
         }
@@ -837,7 +568,7 @@ pub(crate) mod tests {
 
     #[test]
     fn static_element_above_a_bar_stays_on_top() {
-        let elements = || vec![red_bar(), text("HHHH", [10, 40], Align::Left, BLUE)];
+        let elements = || vec![red_bar(), text("HHHH", [10, 40], "left", BLUE)];
         let mut scene = scene(elements());
         let now = Instant::now();
         scene.set_values(&x(100.0), now);
@@ -923,18 +654,11 @@ pub(crate) mod tests {
             [-5, 5],
             [115, 155],
         ] {
-            for align in [Align::Left, Align::Center, Align::Right] {
+            for align in ["left", "center", "right"] {
                 let mut elements = vec![text("static", at, align, WHITE)];
-                for direction in [
-                    Direction::Right,
-                    Direction::Left,
-                    Direction::Up,
-                    Direction::Down,
-                ] {
-                    elements.push(Element::Bar(theme::Bar {
-                        direction,
-                        ..bar("a/x", at, RED)
-                    }));
+                for direction in ["right", "left", "up", "down"] {
+                    let line = format!("direction = \"{direction}\"");
+                    elements.push(bar("a/x", at, [100, 10], RED, &line));
                 }
                 elements.push(text("{a/x|0}%", at, align, WHITE));
                 elements.push(text("static", at, align, WHITE));
@@ -953,25 +677,14 @@ pub(crate) mod tests {
 
     #[test]
     fn unknown_characters_do_not_panic() {
-        let scene = at_rest(
-            vec![text("🎧 Наушники", [5, 50], Align::Left, WHITE)],
-            &x(0.0),
-        );
+        let scene = at_rest(vec![text("🎧 Наушники", [5, 50], "left", WHITE)], &x(0.0));
         assert!(scene.frame() != at_rest(vec![], &x(0.0)).frame());
     }
 
     #[test]
     fn glyphs_reaching_outside_their_advance_are_redrawn_whole() {
-        let label = |at| {
-            let Element::Text(text) = text("{a/x|0}", at, Align::Left, WHITE) else {
-                unreachable!()
-            };
-            Element::Text(theme::Text {
-                template: Template::parse("j{a/x|0}j").unwrap(),
-                font_size: 90.0,
-                ..text
-            })
-        };
+        let label =
+            |at| text("j{a/x|0}j", at, "left", WHITE).replace("font_size = 30", "font_size = 90");
         let mut scene = at_rest(vec![label([10, 100])], &x(1.0));
         let drawn = |scene: &Scene, columns: std::ops::Range<u16>, rows: std::ops::Range<u16>| {
             columns.into_iter().any(|x| {
@@ -989,29 +702,26 @@ pub(crate) mod tests {
 
     #[test]
     fn bar_fill_is_clamped() {
-        let number = Limit::Number;
         for (value, range, expected) in [
-            (150.0, [number(0.0), number(100.0)], 100),
-            (-5.0, [number(0.0), number(100.0)], 0),
-            (f64::NAN, [number(0.0), number(100.0)], 0),
-            (5.0, [number(5.0), number(5.0)], 0),
-            (5.0, [number(10.0), number(0.0)], 0),
-            (5.0, [number(0.0), Limit::Sensor("a/none".into())], 0),
-            (5.0, [Limit::Sensor("a/x".into()), number(10.0)], 0),
-            (15.0, [number(10.0), number(20.0)], 50),
+            (150.0, "[0, 100]", 100),
+            (-5.0, "[0, 100]", 0),
+            (f64::NAN, "[0, 100]", 0),
+            (5.0, "[5, 5]", 0),
+            (5.0, "[10, 0]", 0),
+            (5.0, "[0, \"a/none\"]", 0),
+            (5.0, "[\"a/x\", 10]", 0),
+            (15.0, "[10, 20]", 50),
         ] {
-            let element = Element::Bar(theme::Bar {
-                range: range.clone(),
-                ..bar("a/x", [10, 20], RED)
-            });
+            let range_line = format!("range = {range}");
+            let element = bar("a/x", [10, 20], [100, 10], RED, &range_line);
             let scene = at_rest(vec![element], &x(value));
-            assert_eq!(filled(&scene), expected, "{value} in {range:?}");
+            assert_eq!(filled(&scene), expected, "{value} in {range}");
         }
     }
 
     #[test]
     fn no_value() {
-        let label = |template| text(template, [10, 100], Align::Left, WHITE);
+        let label = |template| text(template, [10, 100], "left", WHITE);
         let mut scene = at_rest(vec![red_bar(), label("{a/x|0}")], &x(80.0));
         let now = Instant::now() + ms(5000);
         scene.set_values(&values(&[("x", None)]), now);
@@ -1022,17 +732,11 @@ pub(crate) mod tests {
 
     #[test]
     fn sensors_and_missing_ones_are_listed_once() {
-        let limited = theme::Bar {
-            range: [
-                Limit::Sensor("a/low".into()),
-                Limit::Sensor("a/high".into()),
-            ],
-            ..bar("a/x", [0, 0], RED)
-        };
+        let range = "range = [\"a/low\", \"a/high\"]";
         let scene = scene(vec![
-            text("{a/x} {a/y}", [0, 50], Align::Left, WHITE),
-            Element::Bar(limited),
-            text("{b/z}", [0, 50], Align::Left, WHITE),
+            text("{a/x} {a/y}", [0, 50], "left", WHITE),
+            bar("a/x", [0, 0], [100, 10], RED, range),
+            text("{b/z}", [0, 50], "left", WHITE),
         ]);
         assert!(scene.sensors().eq(["a/x", "a/y", "a/low", "a/high", "b/z"]));
         let snapshot = values(&[("x", None), ("high", Some(1.0))]);
@@ -1065,21 +769,13 @@ pub(crate) mod tests {
             height: 10,
         };
         Frame::new(green, [0, 255, 0]).write_png(&path).unwrap();
-        let image = |at| {
-            Element::Image(theme::Image {
-                path: path.clone(),
-                at,
-            })
-        };
-        let theme = Theme {
-            background: Background::Image(path.clone()),
-            ..theme(vec![
-                image([5, 20]),
-                red_bar(),
-                image([50, 20]),
-                image([80, 20]),
-            ])
-        };
+        let elements = vec![
+            image("a.png", [5, 20]),
+            red_bar(),
+            image("a.png", [50, 20]),
+            image("a.png", [80, 20]),
+        ];
+        let theme = theme_in(&folder.0, "a.png", elements);
         let mut scene = Scene::new(theme, rects()).unwrap();
         let now = Instant::now();
         scene.set_values(&x(100.0), now);
@@ -1101,24 +797,14 @@ pub(crate) mod tests {
     #[test]
     fn broken_assets_name_the_file() {
         let folder = Folder::new("broken");
-        let path = folder.0.join("broken.bin");
-        std::fs::write(&path, "nothing useful").unwrap();
-        let Element::Text(label) = text("a", [0, 0], Align::Left, WHITE) else {
-            unreachable!()
-        };
-        let font = Element::Text(theme::Text {
-            font: path.clone(),
-            ..label
-        });
-        let image = Element::Image(theme::Image {
-            path: path.clone(),
-            at: [0, 0],
-        });
-        let background = Theme {
-            background: Background::Image(path),
-            ..theme(vec![])
-        };
-        for theme in [theme(vec![font]), theme(vec![image]), background] {
+        std::fs::write(folder.0.join("broken.bin"), "nothing useful").unwrap();
+        let font = text("a", [0, 0], "left", WHITE).replace("arial.ttf", "broken.bin");
+        for (background, elements) in [
+            ("#000000", vec![font]),
+            ("#000000", vec![image("broken.bin", [0, 0])]),
+            ("broken.bin", vec![]),
+        ] {
+            let theme = theme_in(&folder.0, background, elements);
             let error = Scene::new(theme, rects()).err().unwrap().to_string();
             assert!(error.contains("broken.bin: "), "{error}");
         }

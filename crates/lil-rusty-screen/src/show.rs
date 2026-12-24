@@ -151,13 +151,14 @@ pub fn describe(error: &io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::path::Path;
     use std::rc::Rc;
     use std::sync::{Arc, Mutex};
     use std::thread;
 
     use lrs_lcd::{Info, PixelFormat, Rect, Size, Update};
     use lrs_sensors::{Collector, CollectorError, GroupKind, Kind, Output};
-    use lrs_theme::{Background, Bar, Direction, Element, Limit, Theme};
+    use lrs_theme::Theme;
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
 
@@ -294,27 +295,15 @@ mod tests {
         }
     }
 
+    /// One bar along the top, filled with `COLOR` over `TRACK`.
     fn scene(sensor: &str) -> Scene {
-        let opaque = |[r, g, b]: [u8; 3]| [r, g, b, 255];
-        let bar = Bar {
-            sensor: sensor.into(),
-            at: [0, 0],
-            size: Size {
-                width: SIDE,
-                height: 4,
-            },
-            range: [Limit::Number(0.0), Limit::Number(100.0)],
-            color: opaque(COLOR),
-            track: opaque(TRACK),
-            direction: Direction::Right,
-        };
-        let theme = Theme {
-            name: "Test".into(),
-            size: INFO.size,
-            background: Background::Color([0, 0, 0, 255]),
-            elements: vec![Element::Bar(bar)],
-        };
-        Scene::new(theme, INFO).unwrap()
+        let toml = format!(
+            "name = \"Test\"\nsize = [{SIDE}, {SIDE}]\nbackground = \"#000000\"\n\
+             [[element]]\ntype = \"bar\"\nsensor = \"{sensor}\"\nat = [0, 0]\n\
+             size = [{SIDE}, 4]\ncolor = \"#ffffff\"\ntrack = \"#0000ff\"\n"
+        );
+        let nowhere = Path::new("");
+        Scene::new(Theme::parse(&toml, nowhere, nowhere).unwrap(), INFO).unwrap()
     }
 
     struct Rig {

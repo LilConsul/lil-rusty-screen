@@ -8,16 +8,22 @@ use serde::Deserialize;
 use toml::Spanned;
 
 use crate::element::property::{Folders, color, find_file, non_zero};
-use crate::element::{ElementKind, Limit, Values, element_kinds};
-use crate::template::Template;
+use crate::element::{ElementKind, Values, element_kinds};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Theme {
     pub name: String,
     pub size: Size,
     pub background: Background,
     /// In drawing order: later ones go on top.
-    pub elements: Vec<Element>,
+    pub elements: Vec<ElementSpec>,
+}
+
+/// An element as the theme describes it.
+#[derive(Debug, Clone)]
+pub struct ElementSpec {
+    pub kind: &'static ElementKind,
+    pub values: Values,
 }
 
 /// Colors are RGBA.
@@ -25,58 +31,6 @@ pub struct Theme {
 pub enum Background {
     Color([u8; 4]),
     Image(PathBuf),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Element {
-    Text(Text),
-    Bar(Bar),
-    Image(Image),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Text {
-    pub template: Template,
-    /// The baseline, and the edge or center given by `align`.
-    pub at: [i32; 2],
-    pub align: Align,
-    pub font: PathBuf,
-    /// Pixels per em.
-    pub font_size: f32,
-    pub color: [u8; 4],
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Bar {
-    pub sensor: String,
-    pub at: [i32; 2],
-    pub size: Size,
-    pub range: [Limit; 2],
-    pub color: [u8; 4],
-    pub track: [u8; 4],
-    /// The way the bar grows.
-    pub direction: Direction,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Image {
-    pub path: PathBuf,
-    pub at: [i32; 2],
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Align {
-    Left,
-    Center,
-    Right,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    Right,
-    Left,
-    Up,
-    Down,
 }
 
 #[derive(Debug)]
@@ -168,7 +122,7 @@ impl Theme {
     }
 }
 
-fn resolve_element(element: toml::Value, folders: Folders<'_>) -> Result<Element, String> {
+fn resolve_element(element: toml::Value, folders: Folders<'_>) -> Result<ElementSpec, String> {
     let toml::Value::Table(mut table) = element else {
         return Err("an element must be a table".into());
     };
@@ -180,38 +134,7 @@ fn resolve_element(element: toml::Value, folders: Folders<'_>) -> Result<Element
         .find(|kind| kind.key == key)
         .ok_or_else(|| format!("unknown `type` {key:?}: expected {}", list(kinds)))?;
     let values = Values::read(kind.properties, table, folders)?;
-    Ok(match kind.key {
-        "text" => Element::Text(Text {
-            template: values.template("text").clone(),
-            at: values.position("at"),
-            align: match values.choice("align") {
-                "center" => Align::Center,
-                "right" => Align::Right,
-                _ => Align::Left,
-            },
-            font: values.file("font").to_owned(),
-            font_size: values.number("font_size") as f32,
-            color: values.color("color"),
-        }),
-        "bar" => Element::Bar(Bar {
-            sensor: values.sensor("sensor").to_owned(),
-            at: values.position("at"),
-            size: values.size("size"),
-            range: values.range("range").clone(),
-            color: values.color("color"),
-            track: values.color("track"),
-            direction: match values.choice("direction") {
-                "left" => Direction::Left,
-                "up" => Direction::Up,
-                "down" => Direction::Down,
-                _ => Direction::Right,
-            },
-        }),
-        _ => Element::Image(Image {
-            path: values.file("path").to_owned(),
-            at: values.position("at"),
-        }),
-    })
+    Ok(ElementSpec { kind, values })
 }
 
 /// `"a", "b" or "c"`
@@ -239,6 +162,8 @@ mod tests {
     use lrs_lcd::Size;
 
     use super::*;
+    use crate::element::Limit;
+    use crate::template::Template;
 
     const SPEC_EXAMPLE: &str = r##"name = "Default"
 size = [320, 480]            # wider than tall means landscape
@@ -325,10 +250,7 @@ track = "#222734"
     }
 
     fn font_of(theme: &Theme) -> &Path {
-        match &theme.elements[0] {
-            Element::Text(text) => &text.font,
-            other => panic!("not text: {other:?}"),
-        }
+        theme.elements[0].values.file("font")
     }
 
     #[test]
@@ -346,32 +268,28 @@ track = "#222734"
         );
         assert_eq!(theme.background, Background::Color([0x0c, 0x0e, 0x14, 255]));
         assert_eq!(theme.elements.len(), 3);
-        let Element::Text(value) = &theme.elements[1] else {
-            panic!("not text");
+        let kinds: Vec<_> = theme.elements.iter().map(|e| e.kind.key).collect();
+        assert_eq!(kinds, ["text", "text", "bar"]);
+        let text = &theme.elements[1].values;
+        let template = Template::parse("{cpu/load/total|0}%").unwrap();
+        assert_eq!(text.template("text"), &template);
+        assert_eq!(text.position("at"), [300, 114]);
+        assert_eq!(text.choice("align"), "right");
+        assert_eq!(text.number("font_size"), 40.0);
+        assert_eq!(text.color("color"), [0xeb, 0xee, 0xf5, 255]);
+        let bar = &theme.elements[2].values;
+        assert_eq!(bar.sensor("sensor"), "cpu/load/total");
+        assert_eq!(bar.position("at"), [20, 130]);
+        let size = Size {
+            width: 280,
+            height: 18,
         };
-        assert_eq!(
-            value.template,
-            Template::parse("{cpu/load/total|0}%").unwrap()
-        );
-        assert_eq!(value.at, [300, 114]);
-        assert_eq!(value.align, Align::Right);
-        assert!((value.font_size - 40.0).abs() < f32::EPSILON);
-        assert_eq!(value.color, [0xeb, 0xee, 0xf5, 255]);
-        assert_eq!(
-            theme.elements[2],
-            Element::Bar(Bar {
-                sensor: "cpu/load/total".into(),
-                at: [20, 130],
-                size: Size {
-                    width: 280,
-                    height: 18
-                },
-                range: [Limit::Number(0.0), Limit::Number(100.0)],
-                color: [0x46, 0xa0, 0xff, 255],
-                track: [0x22, 0x27, 0x34, 255],
-                direction: Direction::Right,
-            })
-        );
+        assert_eq!(bar.size("size"), size);
+        let range = [Limit::Number(0.0), Limit::Number(100.0)];
+        assert_eq!(bar.range("range"), &range);
+        assert_eq!(bar.color("color"), [0x46, 0xa0, 0xff, 255]);
+        assert_eq!(bar.color("track"), [0x22, 0x27, 0x34, 255]);
+        assert_eq!(bar.choice("direction"), "right");
     }
 
     #[test]
@@ -379,31 +297,20 @@ track = "#222734"
         let folder = Folder::new("defaults");
         folder.file("fonts/a.ttf", "");
         let theme = folder.load(&text("a.ttf")).unwrap();
-        let Element::Text(text) = &theme.elements[0] else {
-            panic!("not text");
-        };
-        assert_eq!(text.align, Align::Left);
+        assert_eq!(theme.elements[0].values.choice("align"), "left");
         let theme = folder
             .load(&format!(
                 "{HEAD}[[element]]\ntype = \"bar\"\nsensor = \"a/b\"\nat = [-5, 0]\n\
                  size = [1, 1]\ncolor = \"#01020304\"\n"
             ))
             .unwrap();
-        assert_eq!(
-            theme.elements[0],
-            Element::Bar(Bar {
-                sensor: "a/b".into(),
-                at: [-5, 0],
-                size: Size {
-                    width: 1,
-                    height: 1
-                },
-                range: [Limit::Number(0.0), Limit::Number(100.0)],
-                color: [1, 2, 3, 4],
-                track: [0; 4],
-                direction: Direction::Right,
-            })
-        );
+        let bar = &theme.elements[0].values;
+        assert_eq!(bar.position("at"), [-5, 0]);
+        let range = [Limit::Number(0.0), Limit::Number(100.0)];
+        assert_eq!(bar.range("range"), &range);
+        assert_eq!(bar.color("color"), [1, 2, 3, 4]);
+        assert_eq!(bar.color("track"), [0; 4]);
+        assert_eq!(bar.choice("direction"), "right");
         assert!(folder.load(HEAD).unwrap().elements.is_empty());
     }
 
@@ -417,14 +324,11 @@ track = "#222734"
                  direction = \"up\"\n"
             ))
             .unwrap();
-        let Element::Bar(bar) = &theme.elements[0] else {
-            panic!("not a bar");
-        };
-        assert_eq!(
-            bar.range,
-            [Limit::Number(1.5), Limit::Sensor("memory/total".into())]
-        );
-        assert_eq!(bar.direction, Direction::Up);
+        let bar = &theme.elements[0].values;
+        let range = [Limit::Number(1.5), Limit::Sensor("memory/total".into())];
+        assert_eq!(bar.range("range"), &range);
+        assert_eq!(bar.choice("direction"), "up");
+        assert_eq!(bar.color("color"), [255; 4]);
     }
 
     #[test]
@@ -436,10 +340,9 @@ track = "#222734"
             .unwrap();
         let path = folder.dir().join("a.png");
         assert_eq!(theme.background, Background::Image(path.clone()));
-        assert_eq!(
-            theme.elements[0],
-            Element::Image(Image { path, at: [0, 0] })
-        );
+        assert_eq!(theme.elements[0].kind.key, "image");
+        assert_eq!(theme.elements[0].values.file("path"), path);
+        assert_eq!(theme.elements[0].values.position("at"), [0, 0]);
     }
 
     #[test]
