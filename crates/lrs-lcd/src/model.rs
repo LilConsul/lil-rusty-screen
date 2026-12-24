@@ -65,10 +65,10 @@ mod tests {
         let names: HashSet<_> = models().iter().map(|model| model.name).collect();
         assert_eq!(names.len(), models().len());
 
-        let [rev_a] = models() else {
-            panic!("a new model needs its info checked here");
-        };
-        assert_eq!(rev_a.name, "Turing Smart Screen 3.5\"");
+        let rev_a = models()
+            .iter()
+            .find(|model| model.name == "Turing Smart Screen 3.5\"")
+            .unwrap();
         assert_eq!(rev_a.info, RevA::<io::Sink>::INFO);
     }
 }

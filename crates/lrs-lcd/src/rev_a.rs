@@ -14,7 +14,6 @@ pub const USB_VID: u16 = 0x1A86;
 pub const USB_PID: u16 = 0x5722;
 pub const USB_SERIAL_NUMBER: &str = "USB35INCHIPSV2";
 
-// The serial number is preferred over the vendor and product ids.
 #[cfg(windows)]
 pub(crate) fn pick(ports: &[(UsbId, String)]) -> Option<&str> {
     ports

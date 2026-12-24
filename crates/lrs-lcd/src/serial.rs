@@ -68,16 +68,20 @@ impl Write for SerialPort {
         let mut written = 0;
         // SAFETY: a synchronous handle; `buf` and `written` outlive the call.
         unsafe { WriteFile(*self.handle, Some(buf), Some(&mut written), None) }?;
-        // Windows reports a timed out write as a short one, not as an error.
-        if written == 0 && !buf.is_empty() {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
-        Ok(written as usize)
+        whole(written as usize, buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+// Windows reports a timed out write as a short one, not as an error.
+fn whole(written: usize, asked: usize) -> io::Result<usize> {
+    if written < asked {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    Ok(written)
 }
 
 // Matches the `serialport` crate, which the display was measured with.
@@ -225,6 +229,16 @@ mod tests {
         assert!(usb_id(r"USB\ROOT_HUB30\4&1&0&0").is_none());
         assert!(usb_id(r"USB\VID_1A86&PID_5722").is_none());
         assert!(usb_id("").is_none());
+    }
+
+    #[test]
+    fn a_short_write_is_a_timeout() {
+        assert_eq!(whole(6, 6).unwrap(), 6);
+        assert_eq!(whole(0, 0).unwrap(), 0);
+        for written in [0, 5] {
+            let error = whole(written, 6).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        }
     }
 
     #[test]
