@@ -2,6 +2,7 @@
 
 mod bar;
 mod image;
+mod meter;
 pub(crate) mod property;
 mod shapes;
 mod text;
@@ -127,6 +128,27 @@ pub(crate) fn on_screen([x, y]: [i32; 2], size: Size, screen: Size) -> Option<Re
         width: columns.len() as u16,
         height: rows.len() as u16,
     })
+}
+
+/// Blends into `target`, a frame of just `area`, what `color` gives for the center of each pixel in
+/// `bounds`.
+pub(crate) fn blend_each(
+    target: &mut Frame,
+    area: Rect,
+    bounds: Area,
+    color: impl Fn([f64; 2]) -> [u8; 4],
+) {
+    let [x, y] = relative(bounds.at, area);
+    let size = target.size();
+    for row in clip(y, bounds.size.height, size.height) {
+        for column in clip(x, bounds.size.width, size.width) {
+            let point = [
+                f64::from(area.x) + column as f64 + 0.5,
+                f64::from(area.y) + row as f64 + 0.5,
+            ];
+            target.blend(column as i32, row as i32, color(point));
+        }
+    }
 }
 
 #[cfg(test)]
