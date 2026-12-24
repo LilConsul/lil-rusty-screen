@@ -14,7 +14,7 @@
 
 - Newest stable Rust, latest crate versions, set once in the root `Cargo.toml`. No other new dependencies.
 - `just check` passes after every task, on a machine without a display or GPU.
-- Code, comments and messages in English. Comments explain why. Every `unsafe` block has a `// SAFETY:` comment. Public items in `lrs-lcd` and `lrs-theme` have rustdoc.
+- Code, comments and messages in English. Few comments: the code describes itself through names and types. Comment only what is hard or surprising (a hardware quirk, a non-obvious algorithm or invariant), in one or two lines. No comments that restate code, no section banners, no comments on tests whose name says it. Rustdoc only where a name and signature are not enough, usually one line. Every `unsafe` block keeps a short `// SAFETY:` comment, because clippy requires it.
 - `windows` types stay out of public APIs. `lrs-theme` contains no Windows code.
 - The 6-byte command and the pixels are always separate writes. `Reset` (101) is never sent.
 - Animation 400 ms, at most 30 frames/s, computed from the clock. Default brightness 20. Reconnect every 2 s. Write timeout 5 s.
