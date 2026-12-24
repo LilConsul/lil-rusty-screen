@@ -1,6 +1,7 @@
 mod args;
 mod console;
 mod format;
+mod refresh;
 mod show;
 mod stop;
 
@@ -15,7 +16,7 @@ use lrs_sensors::collectors::fake::Fake;
 use lrs_sensors::{Collector, Options, Sensors, Snapshot, default_collectors, only_for};
 use lrs_theme::{ANIMATION, Scene, Theme};
 
-use args::{Args, DisplayArgs, Mode};
+use args::{Args, DisplayArgs, Mode, Task};
 use show::Show;
 
 /// Rates need two samples, and the slowest such collector (`processes`) samples every 2 s.
@@ -34,7 +35,12 @@ fn main() -> ExitCode {
     };
 
     let result = match &args.display {
-        Some(display) => show_theme(&args, display),
+        Some(display) => match &display.task {
+            Task::Theme { folder, preview } => {
+                show_theme(&args, display, folder, preview.as_deref())
+            }
+            Task::Refresh(duration) => refresh_display(display, *duration),
+        },
         None => match run(&Sensors::start(collectors(&args, None)), args.mode) {
             // A closed pipe (`| head`) is a normal way to stop.
             Err(err) if err.kind() != io::ErrorKind::BrokenPipe => Err(err.to_string()),
@@ -50,10 +56,15 @@ fn main() -> ExitCode {
     }
 }
 
-fn show_theme(args: &Args, display: &DisplayArgs) -> Result<(), String> {
-    let (model, scene) = load_scene(&display.theme)?;
+fn show_theme(
+    args: &Args,
+    display: &DisplayArgs,
+    folder: &Path,
+    preview_file: Option<&Path>,
+) -> Result<(), String> {
+    let (model, scene) = load_scene(folder)?;
     let sensors = Sensors::start(collectors(args, Some(&scene)));
-    if let Some(file) = &display.preview {
+    if let Some(file) = preview_file {
         return preview(&sensors, scene, file).map_err(|err| format!("{}: {err}", file.display()));
     }
 
@@ -69,6 +80,31 @@ fn show_theme(args: &Args, display: &DisplayArgs) -> Result<(), String> {
     .run();
     stop::finished();
     Ok(())
+}
+
+fn refresh_display(args: &DisplayArgs, duration: Duration) -> Result<(), String> {
+    let models = lrs_lcd::models();
+    let model = models
+        .iter()
+        .find(|model| matches!(model.find(), Ok(Some(_))))
+        .unwrap_or(&models[0]);
+    let mut display = connect(model, args, false).map_err(|err| match err.kind() {
+        io::ErrorKind::NotFound => "display not found: is it plugged in?".into(),
+        _ => show::describe(&err),
+    })?;
+    // Without collectors, only a stop ends a wait early.
+    let sensors = Sensors::start(Vec::new());
+    let stop = stop::install(sensors.waker());
+    log(&format!(
+        "cycling colors for {} min, press Ctrl+C to stop",
+        duration.as_secs() / 60
+    ));
+    let result = refresh::run(display.as_mut(), duration, stop, |time| {
+        let _ = sensors.wait(0, Some(time));
+    });
+    drop(display);
+    stop::finished();
+    result.map_err(|err| show::describe(&err))
 }
 
 /// Unlike `eprintln!`, does not panic when stderr is closed.

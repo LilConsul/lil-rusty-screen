@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 const DEFAULT_BRIGHTNESS: u8 = 20;
 
@@ -21,16 +22,25 @@ pub struct Args {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayArgs {
-    pub theme: PathBuf,
+    pub task: Task,
     pub port: Option<String>,
     pub brightness: u8,
-    pub preview: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Task {
+    Theme {
+        folder: PathBuf,
+        preview: Option<PathBuf>,
+    },
+    Refresh(Duration),
 }
 
 pub const USAGE: &str = "\
 Usage: lil-rusty-screen [--list | --json] [--fake] [--gpu-power] [--ping <host>]
        lil-rusty-screen --theme <folder> [--port <COMx>] [--brightness <0-100>]
                         [--preview <file.png>] [--fake] [--gpu-power] [--ping <host>]
+       lil-rusty-screen --refresh <minutes> [--port <COMx>] [--brightness <0-100>]
 
   --list                print every sensor with its full id once and exit
   --json                print one snapshot as JSON and exit
@@ -40,7 +50,8 @@ Usage: lil-rusty-screen [--list | --json] [--fake] [--gpu-power] [--ping <host>]
   --theme <folder>      show a theme on the display
   --port <COMx>         the display's serial port, found by itself if not given
   --brightness <0-100>  display brightness, 20 by default
-  --preview <file.png>  write one frame of the theme to a file and exit; needs no display";
+  --preview <file.png>  write one frame of the theme to a file and exit; needs no display
+  --refresh <minutes>   cycle colors on the display to fade traces of an old picture";
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut mode = None;
@@ -51,6 +62,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut port = None;
     let mut brightness = None;
     let mut preview = None;
+    let mut refresh = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let requested = match arg.as_str() {
@@ -84,6 +96,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 set(&mut preview, &arg, args.next(), "a file name")?;
                 continue;
             }
+            "--refresh" => {
+                set(&mut refresh, &arg, args.next(), "a number of minutes")?;
+                continue;
+            }
             _ => return Err(format!("unknown argument: {arg}")),
         };
         if mode.replace(requested).is_some() {
@@ -98,15 +114,34 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             )),
         })
         .transpose()?;
-    let display = match theme {
-        Some(_) if mode.is_some() => {
+    let refresh = refresh
+        .map(|text| match text.parse() {
+            Ok(minutes @ 1..=1440) => Ok(Duration::from_secs(minutes * 60)),
+            _ => Err(format!(
+                "--refresh needs a number of minutes from 1 to 1440, not {text}"
+            )),
+        })
+        .transpose()?;
+    let task = match (theme, refresh) {
+        (Some(_), Some(_)) => return Err("--refresh cannot be combined with --theme".into()),
+        (Some(_), None) if mode.is_some() => {
             return Err("--theme cannot be combined with --list or --json".into());
         }
-        Some(theme) => Some(DisplayArgs {
-            theme: theme.into(),
+        (None, Some(_)) if mode.is_some() || preview.is_some() => {
+            return Err("--refresh cannot be combined with --list, --json or --preview".into());
+        }
+        (Some(folder), None) => Some(Task::Theme {
+            folder: folder.into(),
+            preview: preview.clone().map(PathBuf::from),
+        }),
+        (None, Some(duration)) => Some(Task::Refresh(duration)),
+        (None, None) => None,
+    };
+    let display = match task {
+        Some(task) => Some(DisplayArgs {
+            task,
             port,
             brightness: brightness.unwrap_or(DEFAULT_BRIGHTNESS),
-            preview: preview.map(PathBuf::from),
         }),
         None => {
             let orphan = [
@@ -230,10 +265,12 @@ mod tests {
         assert_eq!(
             parsed(&["--theme", "x"]).unwrap().display,
             Some(DisplayArgs {
-                theme: "x".into(),
+                task: Task::Theme {
+                    folder: "x".into(),
+                    preview: None,
+                },
                 port: None,
                 brightness: 20,
-                preview: None,
             })
         );
     }
@@ -253,10 +290,12 @@ mod tests {
         assert_eq!(
             args.unwrap().display,
             Some(DisplayArgs {
-                theme: "x".into(),
+                task: Task::Theme {
+                    folder: "x".into(),
+                    preview: Some("a.png".into()),
+                },
                 port: Some("COM7".into()),
                 brightness: 100,
-                preview: Some("a.png".into()),
             })
         );
     }
@@ -283,13 +322,46 @@ mod tests {
 
     #[test]
     fn repeated_or_incomplete_display_flags_are_errors() {
-        for flag in ["--theme", "--port", "--brightness", "--preview"] {
+        for flag in [
+            "--theme",
+            "--port",
+            "--brightness",
+            "--preview",
+            "--refresh",
+        ] {
             let error = parsed(&[flag, "1", flag, "1"]).unwrap_err();
             assert_eq!(error, format!("{flag} given twice"));
             for args in [&[flag][..], &[flag, "--fake"]] {
                 let error = parsed(args).unwrap_err();
                 assert!(error.starts_with(&format!("{flag} needs")), "{error}");
             }
+        }
+    }
+
+    #[test]
+    fn refresh_takes_minutes() {
+        let args = parsed(&["--refresh", "30", "--port", "COM7"]).unwrap();
+        let expected = DisplayArgs {
+            task: Task::Refresh(Duration::from_secs(1800)),
+            port: Some("COM7".into()),
+            brightness: 20,
+        };
+        assert_eq!(args.display, Some(expected));
+        for value in ["0", "1441", "-1", "x"] {
+            assert!(parsed(&["--refresh", value]).is_err());
+        }
+    }
+
+    #[test]
+    fn refresh_excludes_the_other_modes() {
+        for other in [
+            &["--theme", "x"][..],
+            &["--preview", "a.png"],
+            &["--list"],
+            &["--json"],
+        ] {
+            let error = parsed(&[&["--refresh", "1"], other].concat()).unwrap_err();
+            assert!(error.starts_with("--refresh cannot"), "{error}");
         }
     }
 

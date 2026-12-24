@@ -16,8 +16,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the commit format. This file covers 
 - `cargo test -p lrs-sensors <name>`: run part of the tests.
 
 `just run` without `--list` or `--json` is a live view that never exits; do not wait for it.
-`--theme` without `--preview` opens the display's serial port and never exits, so ask the owner
-before you run it.
+`--theme` without `--preview` opens the display's serial port and never exits, and `--refresh`
+opens it too, so ask the owner before you run them.
 
 ## Layout
 

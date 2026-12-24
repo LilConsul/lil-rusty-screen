@@ -120,7 +120,7 @@ fn send(display: &mut dyn Display, patches: &[Patch], stop: &AtomicBool) -> io::
     Ok(())
 }
 
-fn describe(error: &io::Error) -> String {
+pub fn describe(error: &io::Error) -> String {
     match error.kind() {
         io::ErrorKind::NotFound => "display not found, waiting for it".into(),
         io::ErrorKind::TimedOut => {

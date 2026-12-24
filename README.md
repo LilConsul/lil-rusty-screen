@@ -12,6 +12,8 @@ cargo run
 cargo run --release -- --theme themes/default
 # A preview of a theme, no display needed
 cargo run --release -- --theme themes/default --preview target/preview.png
+# Cycle colors for 30 minutes to fade traces of an old picture
+cargo run --release -- --refresh 30
 ```
 
 A theme is a folder with a `theme.toml`; editing it needs no rebuild.
