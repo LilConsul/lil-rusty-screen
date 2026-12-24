@@ -9,10 +9,11 @@ use lrs_lcd::{Info, PixelFormat, Rect, Size, Update};
 use lrs_sensors::{Snapshot, Value};
 
 use crate::diff::changed_rects;
+use crate::element::Limit;
 use crate::frame::{Frame, Picture, clip};
 use crate::template::find;
 use crate::text::Text;
-use crate::theme::{self, Background, Direction, Element, Limit, Theme, ThemeError};
+use crate::theme::{self, Background, Direction, Element, Theme, ThemeError};
 
 pub const ANIMATION: Duration = Duration::from_millis(400);
 // Two Windows timer ticks of 15.6 ms; waiting 33 ms would take three.

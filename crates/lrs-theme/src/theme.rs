@@ -1,17 +1,15 @@
 use std::fmt;
 use std::fs;
 use std::ops::Range;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use lrs_lcd::Size;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use toml::Spanned;
 
-use crate::template::{Template, check_id};
-
-/// Bigger glyphs would take many megabytes to draw.
-const MAX_FONT_SIZE: f32 = 1000.0;
+use crate::element::property::{Folders, color, find_file, non_zero};
+use crate::element::{ElementKind, Limit, Values, element_kinds};
+use crate::template::Template;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
@@ -66,30 +64,19 @@ pub struct Image {
     pub at: [i32; 2],
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
-    #[default]
     Left,
     Center,
     Right,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
-    #[default]
     Right,
     Left,
     Up,
     Down,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(untagged, expecting = "a number or a sensor id")]
-pub enum Limit {
-    Number(f64),
-    Sensor(String),
 }
 
 #[derive(Debug)]
@@ -132,38 +119,6 @@ struct RawTheme {
     element: Vec<Spanned<toml::Value>>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawText {
-    text: String,
-    at: [i32; 2],
-    #[serde(default)]
-    align: Align,
-    font: String,
-    font_size: f32,
-    color: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawBar {
-    sensor: String,
-    at: [i32; 2],
-    size: [u16; 2],
-    range: Option<[Limit; 2]>,
-    color: String,
-    track: Option<String>,
-    #[serde(default)]
-    direction: Direction,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawImage {
-    path: String,
-    at: [i32; 2],
-}
-
 impl Theme {
     pub fn load(dir: &Path, system_fonts: &Path) -> Result<Self, ThemeError> {
         let file = dir.join("theme.toml");
@@ -186,18 +141,21 @@ impl Theme {
         let size_span = raw.size.span();
         let size = <[u16; 2]>::try_from(raw.size.into_inner())
             .map_err(|_| "`size` must be [width, height]".to_owned())
-            .and_then(non_zero)
+            .and_then(|size| non_zero("size", size))
             .map_err(|e| error(Some(size_span), e))?;
         let background_span = raw.background.span();
         let background = background(dir, raw.background.get_ref())
             .map_err(|e| error(Some(background_span), e))?;
+        let folders = Folders {
+            theme: dir,
+            fonts: system_fonts,
+        };
         let elements = raw
             .element
             .into_iter()
             .map(|element| {
                 let span = element.span();
-                resolve_element(element.into_inner(), dir, system_fonts)
-                    .map_err(|e| error(Some(span), e))
+                resolve_element(element.into_inner(), folders).map_err(|e| error(Some(span), e))
             })
             .collect::<Result<_, _>>()?;
 
@@ -210,109 +168,59 @@ impl Theme {
     }
 }
 
-// Not a tagged enum: serde buffers those, and errors then lose the key they are about.
-fn resolve_element(
-    element: toml::Value,
-    dir: &Path,
-    system_fonts: &Path,
-) -> Result<Element, String> {
+fn resolve_element(element: toml::Value, folders: Folders<'_>) -> Result<Element, String> {
     let toml::Value::Table(mut table) = element else {
         return Err("an element must be a table".into());
     };
-    let kind = table.remove("type").ok_or("missing `type`")?;
-    match kind.as_str() {
-        Some("text") => fields::<RawText>(table)?
-            .resolve(dir, system_fonts)
-            .map(Element::Text),
-        Some("bar") => fields::<RawBar>(table)?.resolve().map(Element::Bar),
-        Some("image") => fields::<RawImage>(table)?.resolve(dir).map(Element::Image),
-        Some(other) => Err(format!(
-            "unknown `type` {other:?}: expected \"text\", \"bar\" or \"image\""
-        )),
-        None => Err("`type` must be a string".into()),
-    }
+    let key = table.remove("type").ok_or("missing `type`")?;
+    let key = key.as_str().ok_or("`type` must be a string")?;
+    let kinds = element_kinds();
+    let kind = kinds
+        .iter()
+        .find(|kind| kind.key == key)
+        .ok_or_else(|| format!("unknown `type` {key:?}: expected {}", list(kinds)))?;
+    let values = Values::read(kind.properties, table, folders)?;
+    Ok(match kind.key {
+        "text" => Element::Text(Text {
+            template: values.template("text").clone(),
+            at: values.position("at"),
+            align: match values.choice("align") {
+                "center" => Align::Center,
+                "right" => Align::Right,
+                _ => Align::Left,
+            },
+            font: values.file("font").to_owned(),
+            font_size: values.number("font_size") as f32,
+            color: values.color("color"),
+        }),
+        "bar" => Element::Bar(Bar {
+            sensor: values.sensor("sensor").to_owned(),
+            at: values.position("at"),
+            size: values.size("size"),
+            range: values.range("range").clone(),
+            color: values.color("color"),
+            track: values.color("track"),
+            direction: match values.choice("direction") {
+                "left" => Direction::Left,
+                "up" => Direction::Up,
+                "down" => Direction::Down,
+                _ => Direction::Right,
+            },
+        }),
+        _ => Element::Image(Image {
+            path: values.file("path").to_owned(),
+            at: values.position("at"),
+        }),
+    })
 }
 
-fn fields<T: DeserializeOwned>(table: toml::Table) -> Result<T, String> {
-    toml::Value::Table(table)
-        .try_into()
-        // Unlike `message`, the full text names the key, on a line of its own.
-        .map_err(|err: toml::de::Error| err.to_string().trim_end().replace('\n', " "))
-}
-
-impl RawText {
-    fn resolve(self, dir: &Path, system_fonts: &Path) -> Result<Text, String> {
-        if !(self.font_size > 0.0 && self.font_size <= MAX_FONT_SIZE) {
-            return Err(format!(
-                "`font_size` must be above 0 and at most {MAX_FONT_SIZE}"
-            ));
-        }
-        Ok(Text {
-            template: Template::parse(&self.text)?,
-            at: self.at,
-            align: self.align,
-            font: find_font(dir, system_fonts, &self.font)?,
-            font_size: self.font_size,
-            color: color(&self.color)?,
-        })
+/// `"a", "b" or "c"`
+fn list(kinds: &[ElementKind]) -> String {
+    let keys: Vec<_> = kinds.iter().map(|kind| format!("{:?}", kind.key)).collect();
+    match &keys[..] {
+        [first @ .., last] if !first.is_empty() => format!("{} or {last}", first.join(", ")),
+        _ => keys.concat(),
     }
-}
-
-impl RawBar {
-    fn resolve(self) -> Result<Bar, String> {
-        check_id(&self.sensor)?;
-        let range = self
-            .range
-            .unwrap_or([Limit::Number(0.0), Limit::Number(100.0)]);
-        for limit in &range {
-            match limit {
-                Limit::Number(n) if !n.is_finite() => {
-                    return Err("`range` limits must be finite".into());
-                }
-                Limit::Number(_) => {}
-                Limit::Sensor(id) => check_id(id)?,
-            }
-        }
-        Ok(Bar {
-            sensor: self.sensor,
-            at: self.at,
-            size: non_zero(self.size)?,
-            range,
-            color: color(&self.color)?,
-            track: self.track.map_or(Ok([0; 4]), |hex| color(&hex))?,
-            direction: self.direction,
-        })
-    }
-}
-
-impl RawImage {
-    fn resolve(self, dir: &Path) -> Result<Image, String> {
-        Ok(Image {
-            path: find_file(dir, &self.path)?,
-            at: self.at,
-        })
-    }
-}
-
-fn non_zero([width, height]: [u16; 2]) -> Result<Size, String> {
-    if width == 0 || height == 0 {
-        return Err("`size` must not be zero".into());
-    }
-    Ok(Size { width, height })
-}
-
-fn color(text: &str) -> Result<[u8; 4], String> {
-    let bad = || format!("bad color {text:?}: expected #rrggbb or #rrggbbaa");
-    let digits = text.strip_prefix('#').ok_or_else(bad)?;
-    // `from_str_radix` alone would accept a sign.
-    if !matches!(digits.len(), 6 | 8) || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(bad());
-    }
-    let mut rgba = [255; 4];
-    for (channel, at) in rgba.iter_mut().zip((0..digits.len()).step_by(2)) {
-        *channel = u8::from_str_radix(&digits[at..at + 2], 16).map_err(|_| bad())?;
-    }
-    Ok(rgba)
 }
 
 fn background(dir: &Path, value: &str) -> Result<Background, String> {
@@ -321,39 +229,6 @@ fn background(dir: &Path, value: &str) -> Result<Background, String> {
     } else {
         find_file(dir, value).map(Background::Image)
     }
-}
-
-fn inside(name: &str) -> Result<&Path, String> {
-    let path = Path::new(name);
-    let stays = path
-        .components()
-        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-    if stays {
-        Ok(path)
-    } else {
-        Err(format!("{name:?} is outside the theme folder"))
-    }
-}
-
-fn find_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
-    let path = dir.join(inside(name)?);
-    if path.is_file() {
-        Ok(path)
-    } else {
-        Err(format!("file {name:?} not found"))
-    }
-}
-
-fn find_font(dir: &Path, system_fonts: &Path, name: &str) -> Result<PathBuf, String> {
-    find_file(dir, name).or_else(|error| {
-        let path = Path::new(name);
-        let system = system_fonts.join(path);
-        if path.file_name() == Some(path.as_os_str()) && system.is_file() {
-            Ok(system)
-        } else {
-            Err(error)
-        }
-    })
 }
 
 #[cfg(test)]
