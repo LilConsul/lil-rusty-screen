@@ -28,6 +28,7 @@ pub(in crate::element) const KIND: ElementKind = ElementKind {
         ROTATION,
     ],
     build,
+    check: None,
     group: Some(&SHAPES),
 };
 

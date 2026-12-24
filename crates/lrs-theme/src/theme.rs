@@ -161,6 +161,9 @@ fn resolve_element(
     // A key or a value may hold a line break, but a message is one line.
     let values = Values::read(kind.properties, table, folders)
         .map_err(|message| message.replace('\n', " "))?;
+    if let Some(check) = kind.check {
+        check(&values)?;
+    }
     Ok(ElementSpec { kind, values })
 }
 
@@ -472,6 +475,8 @@ track = "#222734"
         "type = \"bar\"\nsensor = \"a/b\"\nat = [0, 0]\nsize = [1, 1]\ncolor = \"#000000\"";
     const TEXT: &str = "type = \"text\"\ntext = \"a\"\nat = [0, 0]\nfont = \"a.ttf\"\nfont_size = 1\n\
                         color = \"#000000\"";
+    const RING: &str = "type = \"ring\"\nsensor = \"a/b\"\nat = [0, 0]\ndiameter = 9\n\
+                        thickness = 2\ncolor = \"#000000\"";
     const IMAGE: &str = "type = \"image\"\npath = \"none.png\"\nat = [0, 0]";
 
     #[test]
@@ -499,7 +504,15 @@ track = "#222734"
             (BAR.replace("\"bar\"", "5"), "`type` must be a string"),
             (
                 BAR.replace("\"bar\"", "\"dial\""),
-                "unknown `type` \"dial\": expected \"text\", \"bar\", \"image\", \"rectangle\", \"ellipse\", \"line\" or \"triangle\"",
+                "unknown `type` \"dial\": expected \"text\", \"bar\", \"ring\", \"image\", \"rectangle\", \"ellipse\", \"line\" or \"triangle\"",
+            ),
+            (
+                add(RING, "start = 90\nend = 90"),
+                "`start` and `end` must differ, by at most 360",
+            ),
+            (
+                add(RING, "start = 270\nend = -135"),
+                "`start` and `end` must differ, by at most 360",
             ),
             (
                 BAR.replace("#000000", "#12"),

@@ -1,33 +1,24 @@
 use std::time::Instant;
 
 use lrs_lcd::{Rect, Size};
-use lrs_sensors::{Snapshot, Value};
+use lrs_sensors::Snapshot;
 
+use super::meter::{COLOR, METERS, Meter, RANGE, SENSOR, TRACK};
 use super::property::ROTATION;
 use super::{
-    Area, Control, Element, ElementKind, Limit, Property, Role, Selection, Values, on_screen,
-    relative,
+    Area, Control, Element, ElementKind, Property, Role, Selection, Values, on_screen, relative,
 };
 use crate::assets::Assets;
 use crate::frame::Frame;
 use crate::placement::Placement;
-use crate::scene::ANIMATION;
 use crate::smooth::{Edges, Paint};
-use crate::template::find;
 use crate::theme::ThemeError;
 
 pub(super) const KIND: ElementKind = ElementKind {
     key: "bar",
     name: "Bar",
     properties: &[
-        Property {
-            key: "sensor",
-            name: "Sensor",
-            control: Control::Sensor,
-            role: Role::Plain,
-            default: None,
-            initial: Some(r#""cpu/load/total""#),
-        },
+        SENSOR,
         Property {
             key: "at",
             name: "Position",
@@ -44,30 +35,9 @@ pub(super) const KIND: ElementKind = ElementKind {
             default: None,
             initial: Some("[200, 18]"),
         },
-        Property {
-            key: "range",
-            name: "Range",
-            control: Control::Range,
-            role: Role::Plain,
-            default: Some("[0, 100]"),
-            initial: None,
-        },
-        Property {
-            key: "color",
-            name: "Color",
-            control: Control::Color,
-            role: Role::Plain,
-            default: None,
-            initial: Some(r##""#46a0ff""##),
-        },
-        Property {
-            key: "track",
-            name: "Track",
-            control: Control::Color,
-            role: Role::Plain,
-            default: Some(r##""#00000000""##),
-            initial: Some(r##""#222734""##),
-        },
+        RANGE,
+        COLOR,
+        TRACK,
         Property {
             key: "direction",
             name: "Direction",
@@ -84,7 +54,8 @@ pub(super) const KIND: ElementKind = ElementKind {
         ROTATION,
     ],
     build,
-    group: None,
+    check: None,
+    group: Some(&METERS),
 };
 
 /// The way the bar grows.
@@ -96,57 +67,17 @@ enum Direction {
 }
 
 struct Bar {
-    sensor: String,
+    meter: Meter,
     at: [i32; 2],
     size: Size,
-    range: [Limit; 2],
     color: [u8; 4],
     track: [u8; 4],
     direction: Direction,
     placement: Placement,
     screen: Size,
-    from: f64,
-    target: f64,
-    /// When the bar left `from`, or `None` at rest.
-    started: Option<Instant>,
-    filled: u16,
 }
 
 impl Bar {
-    fn fraction(&self, snapshot: &Snapshot) -> Option<f64> {
-        let number = |id: &str| match find(snapshot, id)?.value {
-            Some(Value::Number(number)) => Some(number),
-            _ => None,
-        };
-        let limit = |limit: &Limit| match limit {
-            Limit::Number(limit) => Some(*limit),
-            Limit::Sensor(id) => number(id),
-        };
-        let value = number(&self.sensor)?;
-        let [min, max] = &self.range;
-        let (min, max) = (limit(min)?, limit(max)?);
-        let fraction = (value - min) / (max - min);
-        (min < max && !fraction.is_nan()).then(|| fraction.clamp(0.0, 1.0))
-    }
-
-    fn position(&self, now: Instant) -> f64 {
-        let Some(started) = self.started else {
-            return self.target;
-        };
-        let elapsed = now.saturating_duration_since(started);
-        let left = 1.0 - elapsed.div_duration_f64(ANIMATION).min(1.0);
-        self.target + (self.from - self.target) * left.powi(3)
-    }
-
-    fn pixels(&self, fraction: f64) -> u16 {
-        let Size { width, height } = self.size;
-        let length = match self.direction {
-            Direction::Right | Direction::Left => width,
-            Direction::Up | Direction::Down => height,
-        };
-        (fraction * f64::from(length)).round() as u16
-    }
-
     /// The part between `from` and `to` pixels along the bar's direction, from the top left of the
     /// bar before turning.
     fn span(&self, from: u16, to: u16) -> ([u16; 2], Size) {
@@ -193,13 +124,13 @@ impl Bar {
     fn depth(&self, [x, y]: [f64; 2]) -> f32 {
         let Size { width, height } = self.size;
         // The end of an empty or a full bar would be smoothed along the edge of the box.
-        if self.filled == 0 {
+        if self.meter.filled() == 0 {
             return f32::NEG_INFINITY;
         }
-        if self.filled == self.pixels(1.0) {
+        if self.meter.filled() == self.meter.steps() {
             return f32::INFINITY;
         }
-        let filled = f64::from(self.filled);
+        let filled = f64::from(self.meter.filled());
         let depth = match self.direction {
             Direction::Right => filled - x,
             Direction::Left => x - (f64::from(width) - filled),
@@ -216,56 +147,36 @@ fn build(
     screen: Size,
 ) -> Result<Box<dyn Element>, ThemeError> {
     let (at, size) = (values.position("at"), values.size("size"));
+    let direction = match values.choice("direction") {
+        "right" => Direction::Right,
+        "left" => Direction::Left,
+        "up" => Direction::Up,
+        "down" => Direction::Down,
+        other => unreachable!("{other} is not described"),
+    };
+    let length = match direction {
+        Direction::Right | Direction::Left => size.width,
+        Direction::Up | Direction::Down => size.height,
+    };
     Ok(Box::new(Bar {
-        sensor: values.sensor("sensor").to_owned(),
+        meter: Meter::new(values, length),
         at,
         size,
-        range: values.range("range").clone(),
         color: values.color("color"),
         track: values.color("track"),
-        direction: match values.choice("direction") {
-            "right" => Direction::Right,
-            "left" => Direction::Left,
-            "up" => Direction::Up,
-            "down" => Direction::Down,
-            other => unreachable!("{other} is not described"),
-        },
+        direction,
         placement: Placement::new(at, size, values.number("rotation")),
         screen,
-        from: 0.0,
-        target: 0.0,
-        started: None,
-        filled: 0,
     }))
 }
 
 impl Element for Bar {
     fn set_values(&mut self, snapshot: &Snapshot, now: Instant) {
-        match self.fraction(snapshot) {
-            None => {
-                self.target = 0.0;
-                self.started = None;
-            }
-            Some(target) if target != self.target => {
-                self.from = self.position(now);
-                self.target = target;
-                self.started = Some(now);
-            }
-            Some(_) => {}
-        }
+        self.meter.set_values(snapshot, now);
     }
 
     fn advance(&mut self, now: Instant) -> Option<Rect> {
-        let before = self.filled;
-        self.filled = self.pixels(self.position(now));
-        // The rest of the way would not be visible.
-        if self.filled == self.pixels(self.target) {
-            self.started = None;
-        }
-        let (from, to) = (before.min(self.filled), before.max(self.filled));
-        if from == to {
-            return None;
-        }
+        let [from, to] = self.meter.advance(now)?;
         let (at, size) = if self.placement.is_upright() {
             self.strip(from, to)
         } else {
@@ -276,7 +187,7 @@ impl Element for Bar {
     }
 
     fn moving_since(&self) -> Option<Instant> {
-        self.started
+        self.meter.moving_since()
     }
 
     fn bounds(&self) -> Option<Area> {
@@ -287,7 +198,7 @@ impl Element for Bar {
         if self.placement.is_upright() {
             let [x, y] = relative(self.at, area);
             target.fill(x, y, self.size, self.track);
-            let (at, size) = self.strip(0, self.filled);
+            let (at, size) = self.strip(0, self.meter.filled());
             let [x, y] = relative(at, area);
             target.fill(x, y, size, self.color);
             return;
@@ -312,11 +223,9 @@ impl Element for Bar {
 
 #[cfg(test)]
 mod tests {
-    use lrs_sensors::{Group, GroupKind, Kind};
-
     use super::*;
     use crate::element::tests::{
-        SCREEN, assert_leaves_no_marks, assert_parts_equal_the_whole, build, draw,
+        SCREEN, assert_leaves_no_marks, assert_parts_equal_the_whole, build, draw, show,
     };
 
     const DIRECTIONS: [&str; 4] = ["right", "down", "left", "up"];
@@ -334,19 +243,6 @@ mod tests {
         ));
         show(&mut *bar, value);
         bar
-    }
-
-    /// Takes the bar all the way to `value` and returns what it reports as changed.
-    fn show(bar: &mut dyn Element, value: f64) -> Option<Rect> {
-        let mut group = Group::new("a", GroupKind::Cpu, "A");
-        group.number("x", "x", Kind::Load, Some(value));
-        let snapshot = Snapshot {
-            groups: vec![group],
-            diagnostics: vec![],
-        };
-        let now = Instant::now();
-        bar.set_values(&snapshot, now);
-        bar.advance(now + ANIMATION)
     }
 
     #[test]

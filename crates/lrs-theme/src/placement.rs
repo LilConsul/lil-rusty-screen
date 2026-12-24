@@ -2,8 +2,8 @@
 
 use lrs_lcd::{Rect, Size};
 
-use crate::element::{Area, Selection, relative};
-use crate::frame::{Frame, clip};
+use crate::element::{Area, Selection, blend_each};
+use crate::frame::Frame;
 
 /// A turn around `[0, 0]`, in degrees clockwise on the screen.
 #[derive(Debug, Clone, Copy)]
@@ -133,18 +133,9 @@ impl Placement {
     /// Blends into `target`, a frame of just `area`, what `color` gives for the centers of pixels in
     /// the box.
     pub fn draw(&self, target: &mut Frame, area: Rect, color: impl Fn([f64; 2]) -> [u8; 4]) {
-        let bounds = self.bounds();
-        let [x, y] = relative(bounds.at, area);
-        let size = target.size();
-        for row in clip(y, bounds.size.height, size.height) {
-            for column in clip(x, bounds.size.width, size.width) {
-                let point = self.to_box(
-                    f64::from(area.x) + column as f64 + 0.5,
-                    f64::from(area.y) + row as f64 + 0.5,
-                );
-                target.blend(column as i32, row as i32, color(point));
-            }
-        }
+        blend_each(target, area, self.bounds(), |[x, y]| {
+            color(self.to_box(x, y))
+        });
     }
 }
 

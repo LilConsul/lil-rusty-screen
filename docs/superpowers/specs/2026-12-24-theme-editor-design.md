@@ -28,7 +28,8 @@ Below, **monitor** is that light background program and **editor** is the new on
 ## Non-goals (this round)
 
 - Editing themes with AI. The owner wants it later; see "Room for later".
-- Gauges, line graphs and spectrum elements. Shapes are designed in `2026-12-24-shapes-design.md`.
+- Line graphs and spectrum elements. Shapes are designed in `2026-12-24-shapes-design.md`, the ring in
+  `2026-12-24-ring-design.md`.
 - New display drivers; scaling a theme to another display size.
 - A layer list, grouping, multiple selection.
 - An installer, updates, sharing themes. Some sensor ids name one particular disk or network card,
@@ -225,7 +226,7 @@ two halves of the window stay as approved **(call)**.
 
 - **Right, top:** element kinds, then every sensor grouped by device, with live values and a search
   field. The list comes from the sensor catalog.
-- **Groups:** kinds of one group, such as *Shapes*, share one button that opens a submenu with them. It
+- **Groups:** kinds of one group, such as *Shapes* or *Meters*, share one button that opens a submenu with them. It
   stands where the first kind of the group is in the list. Kinds without a group have their own button.
 - **Dropping a sensor** creates a text with its value. *Turn into a bar* converts it when the sensor
   is a number, and likewise for later kinds that show one sensor.
@@ -238,6 +239,8 @@ two halves of the window stay as approved **(call)**.
 - **Moving** snaps to the edges and centers of the screen and of other elements, showing the line it
   snapped to; Alt turns that off. An element cannot be dragged completely off the screen **(call)**.
 - **Resizing** uses a corner handle: width and height of bars, images and shapes, font size of text.
+- **An arc** has a handle at each end for its angle and one on the inner edge for its thickness. Shift keeps to
+  steps of 15°.
 - **Rounding** uses round handles, drawn where the element says its corners are. Dragging one changes all
   corners; with Alt only that one, if the element has a radius for each. In the panel, one field sets all
   corners and a button opens four.
@@ -306,7 +309,7 @@ pub struct Property {
     pub name: &'static str,                 // "Color"
     pub control: Control,                   // Color, Sensor, Number { min, max }, Choice(..), ...
     pub default: Option<&'static str>,      // `None`: the user must give it
-    pub role: Role,                         // Plain, Move, Resize, Round (the corners), Rotate
+    pub role: Role,                         // Plain, Move, Resize, Round (the corners), Rotate, Start, End, Thickness
 }
 
 /// One element on the screen: used only by `Scene`.
@@ -348,7 +351,7 @@ same list. They cannot disagree, because there is no second list.
 | A new sort of control, such as a gradient | That one control, then every kind can use it |
 
 Controls in the first version: text with sensors, number, color, choice, switch, sensor, number or
-sensor, image file, font, position, size, corners. A control the editor does not know is shown as a
+sensor, image file, font, position, size, corners, count. A control the editor does not know is shown as a
 plain text field **(call)**, so an unusual element can still be edited before it gets a proper one.
 
 **Limits.** Kinds are compiled in: the monitor and the editor are built and shipped together, and a new

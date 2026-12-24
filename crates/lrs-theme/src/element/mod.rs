@@ -2,7 +2,9 @@
 
 mod bar;
 mod image;
+mod meter;
 pub(crate) mod property;
+mod ring;
 mod shapes;
 mod text;
 
@@ -21,6 +23,10 @@ use crate::theme::ThemeError;
 /// Makes an element for a screen of the given size.
 pub type Build = fn(&Values, &mut Assets, Size) -> Result<Box<dyn Element>, ThemeError>;
 
+/// Looks at values that are right alone but may not fit each other. The message has no place in it: the
+/// loader adds the file and the line.
+pub type Check = fn(&Values) -> Result<(), String>;
+
 /// What an element kind is: read by the theme loader, and by an editor to offer it.
 #[derive(Debug)]
 pub struct ElementKind {
@@ -29,6 +35,7 @@ pub struct ElementKind {
     pub name: &'static str,
     pub properties: &'static [Property],
     pub build: Build,
+    pub check: Option<Check>,
     pub group: Option<&'static KindGroup>,
 }
 
@@ -53,6 +60,7 @@ pub fn element_kinds() -> &'static [ElementKind] {
     &[
         text::KIND,
         bar::KIND,
+        ring::KIND,
         image::KIND,
         shapes::rectangle::KIND,
         shapes::ellipse::KIND,
@@ -129,6 +137,27 @@ pub(crate) fn on_screen([x, y]: [i32; 2], size: Size, screen: Size) -> Option<Re
     })
 }
 
+/// Blends into `target`, a frame of just `area`, what `color` gives for the center of each pixel in
+/// `bounds`.
+pub(crate) fn blend_each(
+    target: &mut Frame,
+    area: Rect,
+    bounds: Area,
+    color: impl Fn([f64; 2]) -> [u8; 4],
+) {
+    let [x, y] = relative(bounds.at, area);
+    let size = target.size();
+    for row in clip(y, bounds.size.height, size.height) {
+        for column in clip(x, bounds.size.width, size.width) {
+            let point = [
+                f64::from(area.x) + column as f64 + 0.5,
+                f64::from(area.y) + row as f64 + 0.5,
+            ];
+            target.blend(column as i32, row as i32, color(point));
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::HashSet;
@@ -177,6 +206,19 @@ pub(crate) mod tests {
         let mut frame = Frame::new(size, [0; 3]);
         element.draw(&mut frame, area);
         frame
+    }
+
+    /// Takes an element all the way to `value` of the sensor `a/x` and returns what it reports as changed.
+    pub(crate) fn show(element: &mut dyn Element, value: f64) -> Option<Rect> {
+        let mut group = Group::new("a", GroupKind::Cpu, "A");
+        group.number("x", "x", Kind::Load, Some(value));
+        let snapshot = Snapshot {
+            groups: vec![group],
+            diagnostics: vec![],
+        };
+        let now = Instant::now();
+        element.set_values(&snapshot, now);
+        element.advance(now + ANIMATION)
     }
 
     /// Draws tiles of 7x11 and compares each with the same part of the whole.
@@ -270,7 +312,16 @@ pub(crate) mod tests {
             },
         ],
         build: build_stripes,
+        check: Some(check_stripes),
     };
+
+    fn check_stripes(values: &Values) -> Result<(), String> {
+        if values.number("gap") < f64::from(values.size("size").width) {
+            Ok(())
+        } else {
+            Err("`gap` must be less than the width".into())
+        }
+    }
 
     const fn property(
         key: &'static str,
@@ -401,6 +452,22 @@ pub(crate) mod tests {
         assert!(message.ends_with(expected), "{message}");
     }
 
+    #[test]
+    fn kinds_check_their_values_together() {
+        let load = |gap: u8| {
+            let dir = Path::new("");
+            let toml = format!(
+                "{HEAD}\n[[element]]\ntype = \"stripes\"\nsensor = \"a/x\"\nat = [10, 20]\n\
+                 size = [30, 9]\ncolor = \"#ff0000\"\ngap = {gap}"
+            );
+            Theme::parse_with(&[STRIPES], &toml, dir, dir)
+        };
+        assert!(load(29).is_ok());
+        let message = load(30).unwrap_err().to_string();
+        let expected = "theme.toml:5: `gap` must be less than the width";
+        assert!(message.ends_with(expected), "{message}");
+    }
+
     fn every_kind() -> impl Iterator<Item = &'static ElementKind> {
         element_kinds().iter().chain(const { &[STRIPES] })
     }
@@ -489,8 +556,14 @@ pub(crate) mod tests {
                 }
 
                 if turn.is_none() {
-                    let [left, top] = [left, top].map(f64::from);
-                    let [width, height] = [size.width, size.height].map(f64::from);
+                    // A ring's frame is the whole circle, also around a part of it.
+                    let ([left, top], [width, height]) = if key == "ring" {
+                        let at = values.position("at").map(f64::from);
+                        (at, [values.number("diameter"); 2])
+                    } else {
+                        let size = [size.width, size.height].map(f64::from);
+                        ([left, top].map(f64::from), size)
+                    };
                     let [right, bottom] = [left + width, top + height];
                     // Text turns around its `at`, the other kinds around their center.
                     let pivot = if key == "text" {
@@ -536,6 +609,15 @@ pub(crate) mod tests {
             );
             let turned: Vec<_> = with_role(Role::Rotate).map(|p| p.control).collect();
             assert!(matches!(turned[..], [] | [Control::Number { .. }]), "{key}");
+            let [start, end, _] = [Role::Start, Role::End, Role::Thickness].map(|role| {
+                let controls: Vec<_> = with_role(role).map(|p| p.control).collect();
+                assert!(
+                    matches!(controls[..], [] | [Control::Number { .. }]),
+                    "{key}: {role:?}"
+                );
+                controls.len()
+            });
+            assert_eq!(start, end, "{key} has only one end");
             if let Some(group) = kind.group {
                 assert!(!group.key.is_empty() && !group.name.is_empty(), "{key}");
                 match groups.iter().find(|known| known.key == group.key) {
