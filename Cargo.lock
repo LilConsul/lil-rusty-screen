@@ -162,6 +162,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lrs-control"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "lrs-lcd"
 version = "0.1.0"
 dependencies = [

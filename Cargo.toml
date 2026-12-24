@@ -11,6 +11,7 @@ rust-version = "1.100"
 
 # Versions are pinned here once; crates refer to them with `workspace = true`.
 [workspace.dependencies]
+lrs-control = { path = "crates/lrs-control" }
 lrs-lcd = { path = "crates/lrs-lcd" }
 lrs-sensors = { path = "crates/lrs-sensors" }
 lrs-theme = { path = "crates/lrs-theme" }
