@@ -11,7 +11,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the commit format. This file covers 
 - `just check`: formatting, clippy and tests, the same as CI. Run it before calling work done.
 - `just fmt`: format the code.
 - `just run --list`: print every sensor once and exit. Add `--fake` to work without real hardware.
-- `just run --theme themes/default --preview preview.png`: write one frame of a theme to a file.
+- `just run --theme themes/default --preview target/preview.png`: write one frame of a theme to a file.
   It needs no display.
 - `cargo test -p lrs-sensors <name>`: run part of the tests.
 

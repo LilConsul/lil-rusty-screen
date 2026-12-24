@@ -11,7 +11,7 @@ cargo run
 # A theme on the display
 cargo run --release -- --theme themes/default
 # A preview of a theme, no display needed
-cargo run --release -- --theme themes/default --preview preview.png
+cargo run --release -- --theme themes/default --preview target/preview.png
 ```
 
 A theme is a folder with a `theme.toml`; editing it needs no rebuild.

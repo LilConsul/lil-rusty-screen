@@ -178,7 +178,7 @@ considered when gauges are added.
 One thread draws and sends. It sleeps until one of these happens:
 
 - a collector publishes values;
-- the next animation frame is due, at most 30 per second;
+- the next animation frame is due, about 30 per second (30 ms between frames, two Windows timer ticks);
 - a reconnect attempt is due;
 - the program is asked to stop.
 
