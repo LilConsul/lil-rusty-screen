@@ -5,6 +5,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lrs_control::{ClientId, Command, DisplayStatus, Handler, Problem, Publisher, Status};
 use lrs_sensors::Waker;
+use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
+use windows::Win32::System::SystemServices::HEAP_OPTIMIZE_RESOURCES_INFORMATION;
 
 use crate::dark::Dark;
 use crate::monitor::Monitor;
@@ -144,7 +146,25 @@ impl Handler for Control {
 
     fn gone(&self, client: ClientId) {
         self.want(|monitor| monitor.gone(client));
+        give_memory_back();
     }
+}
+
+/// Drafts leave free memory behind that Windows would keep for this process.
+fn give_memory_back() {
+    let options = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+        Version: 1,
+        Flags: 0,
+    };
+    // SAFETY: the pointer and the size are those of `options`. Without a heap it means all heaps.
+    let _ = unsafe {
+        HeapSetInformation(
+            None,
+            HeapOptimizeResources,
+            Some((&raw const options).cast()),
+            size_of_val(&options),
+        )
+    };
 }
 
 #[cfg(test)]
