@@ -12,6 +12,10 @@ run *args:
 monitor *args:
     cargo run --bin lil-rusty-screen-monitor -- {{args}}
 
+# Send a command to the running monitor, for example: just channel redraw
+channel *args:
+    cargo run --quiet -p lrs-control --example channel -- {{args}}
+
 # Run every check that CI runs
 check: lint test
 

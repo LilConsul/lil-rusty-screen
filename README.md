@@ -32,7 +32,8 @@ target\release\lil-rusty-screen-monitor.exe
 ```
 
 Its files are in `%APPDATA%\lil-rusty-screen`: `config.toml`, `monitor.log` and a folder for each
-theme in `themes`. Saved changes apply at once. Every setting is optional; these are the defaults:
+theme in `themes`. Saved changes apply at once. Only programs of the same Windows user on this PC can
+send it commands. Every setting is optional; these are the defaults:
 
 ```toml
 theme = "default"            # a folder in themes

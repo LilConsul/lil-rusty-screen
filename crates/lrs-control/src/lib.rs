@@ -1,10 +1,19 @@
-//! The user's files: where they are, and `config.toml`.
+//! The user's files: where they are, `config.toml`, and the channel to the monitor.
 
+mod client;
 mod config;
+mod message;
 mod paths;
+mod pipe;
+mod server;
 
+pub use client::{Client, Event, RequestError};
 pub use config::{Config, ConfigError, Loaded, OffWhen};
+pub use message::{
+    Command, DarkReason, DisplayStatus, MAX_MESSAGE, PROTOCOL, Problem, Source, Status, Welcome,
+};
 pub use paths::Paths;
+pub use server::{ClientId, Handler, Publisher, Server};
 
 #[cfg(test)]
 pub(crate) mod tests {

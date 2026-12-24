@@ -4,7 +4,7 @@ use std::sync::{OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use lrs_control::OffWhen;
+use lrs_control::{DarkReason, OffWhen};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{POWERBROADCAST_SETTING, RegisterPowerSettingNotification};
@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
-use crate::dark::{Dark, Reason};
+use crate::dark::Dark;
 use crate::{log, stop, tray};
 
 /// Windows suspends after about 2 s, whether we are ready or not.
@@ -49,7 +49,7 @@ pub fn window() -> Option<isize> {
 }
 
 pub(crate) fn is_turned_off() -> bool {
-    DARK.has(Reason::TurnedOff)
+    DARK.has(DarkReason::TurnedOff)
 }
 
 /// Returns the window's handle as a number, because `HWND` cannot leave its thread.
@@ -136,18 +136,18 @@ unsafe extern "system" fn on_message(
 ) -> LRESULT {
     match (message, wparam.0 as u32) {
         (WM_POWERBROADCAST, PBT_APMSUSPEND) => {
-            set(Reason::Suspended, true);
+            set(DarkReason::Sleep, true);
             DARK.wait_confirmed(SUSPEND_LIMIT);
         }
-        (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC) => set(Reason::Suspended, false),
+        (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC) => set(DarkReason::Sleep, false),
         (WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE) => {
             // SAFETY: with this event `lparam` points to the setting. Only the monitors' state is
             // registered: 0 is off, 1 on, 2 dimmed.
             let state = unsafe { (*(lparam.0 as *const POWERBROADCAST_SETTING)).Data[0] };
-            set(Reason::MonitorsOff, state == 0);
+            set(DarkReason::MonitorsOff, state == 0);
         }
-        (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK) => set(Reason::Locked, true),
-        (WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK) => set(Reason::Locked, false),
+        (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK) => set(DarkReason::Locked, true),
+        (WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK) => set(DarkReason::Locked, false),
         // Windows may end the process as soon as this returns.
         (WM_ENDSESSION, 1..) => stop::stop_and_wait(),
         _ => tray::on_message(window, message, wparam, lparam),
@@ -156,7 +156,7 @@ unsafe extern "system" fn on_message(
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
 }
 
-pub(crate) fn set(reason: Reason, is_on: bool) {
+pub(crate) fn set(reason: DarkReason, is_on: bool) {
     DARK.set(reason, is_on);
     stop::wake();
 }

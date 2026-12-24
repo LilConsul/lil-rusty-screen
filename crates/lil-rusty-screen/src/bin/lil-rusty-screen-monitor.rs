@@ -3,12 +3,13 @@
 #![windows_subsystem = "windows"]
 
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
+use lil_rusty_screen::control::Control;
 use lil_rusty_screen::monitor::Monitor;
-use lil_rusty_screen::show::{Health, Inbox, Show};
+use lil_rusty_screen::show::Show;
 use lil_rusty_screen::{RECONNECT, log, session, setup, stop, tray, watch};
-use lrs_control::Paths;
+use lrs_control::{Paths, Server};
 use lrs_sensors::Sensors;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::CreateMutexW;
@@ -51,66 +52,46 @@ fn run(paths: Paths, fake: bool) {
     let sensors = Sensors::start(Vec::new());
     let stop = stop::install(sensors.waker());
     let dark = session::watch(monitor.off_when());
-    let inbox = Arc::new(Inbox::default());
-    let state = Arc::new(Mutex::new(State {
-        monitor,
-        health: Health::Waiting,
-    }));
-    let reload = {
-        let (state, inbox, waker) = (Arc::clone(&state), Arc::clone(&inbox), sensors.waker());
-        move || {
-            let mut state = lock(&state);
-            if let Some(wanted) = state.monitor.reload() {
-                inbox.put(wanted);
-            }
-            dark.follow(state.monitor.off_when());
-            waker.wake();
-            state.show_in_tray();
-        }
-    };
+    let request_stop = Box::new(stop::request);
+    let control = Arc::new(Control::new(monitor, dark, sensors.waker(), request_stop));
     if let Some(window) = session::window()
         && let Err(error) = tray::show(window)
     {
         log::line(&format!("warning: no tray icon: {error}"));
     }
     // Watching starts first, so that no change is missed.
-    if let Err(error) = watch::start(&paths, reload.clone()) {
+    let reload = {
+        let control = Arc::clone(&control);
+        move || control.reload()
+    };
+    if let Err(error) = watch::start(&paths, reload) {
         log::line(&format!("warning: changed files need a restart: {error}"));
     }
-    reload();
+    control.reload();
+    let server = serve(&paths, &control);
+    if let Err(error) = &server {
+        log::line(&format!("warning: the editor cannot connect: {error}"));
+    }
     Show {
         sensors: &sensors,
-        inbox: &inbox,
+        inbox: control.inbox(),
         connect: &mut setup::connect,
         stop,
         dark,
         log: &mut log::line,
-        report: &mut |health| {
-            let mut state = lock(&state);
-            state.health = health;
-            state.show_in_tray();
-        },
+        report: &mut |report| control.report(report),
         retry: RECONNECT,
     }
     .run();
     stop::finished();
     tray::hide();
+    drop(server);
+    sensors.abandon();
 }
 
-struct State {
-    monitor: Monitor,
-    health: Health,
-}
-
-impl State {
-    fn show_in_tray(&self) {
-        let (theme, problem) = (self.monitor.theme(), self.monitor.problem());
-        tray::set_tooltip(&tray::tooltip(theme, &self.health, problem));
-    }
-}
-
-fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
-    state.lock().unwrap_or_else(PoisonError::into_inner)
+fn serve(paths: &Paths, control: &Arc<Control>) -> std::io::Result<Server> {
+    let handler = Arc::clone(control);
+    Server::start(&paths.pipe()?, control.publisher().clone(), handler)
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<(Paths, bool), String> {

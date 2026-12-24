@@ -22,12 +22,19 @@ opens it too, so ask the owner before you run them.
 `just monitor` opens the port and never exits either. `--data <folder>` keeps it away from the
 owner's settings.
 
+`just channel status` (or `draft <theme folder>`, `redraw`, `stop`) talks to a monitor that is already
+running, so it changes what the display shows. Give it the same `--data`.
+
 ## Layout
 
 - `crates/lil-rusty-screen`: the console tool (`main.rs`), the background monitor (`src/bin/`) and what
   they share (`lib.rs`). Only the drawing loop in `show.rs` opens the display or draws on it; others
-  put the state they want into its `Inbox`.
-- `crates/lrs-control`: `config.toml` and where the user's files are. It does not depend on the display.
+  put the state they want into its `Inbox`. In the monitor only `Control` fills it: files, clients, the
+  tray and the loop's reports meet there.
+- `crates/lrs-control`: `config.toml`, where the user's files are, and both ends of the channel between
+  the monitor and other programs: a named pipe with one JSON message per line. It does not depend on
+  the display. Raise `PROTOCOL` when an older program could not read a changed message; `hello`, `stop`
+  and their answers never change.
 - `crates/lrs-sensors`: sensor catalog. The model and rules are in the `src/lib.rs` docs; each
   Windows source is a `Collector` in `src/collectors/windows/`, registered in `default_collectors`.
 - `crates/lrs-lcd`: display drivers (the `Display` trait and the revision A serial protocol). To

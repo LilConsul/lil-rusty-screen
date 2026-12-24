@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+pub mod control;
 pub mod dark;
 pub mod log;
 pub mod monitor;

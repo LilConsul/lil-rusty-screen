@@ -60,6 +60,18 @@ impl ThemeError {
             reason: reason.to_string(),
         }
     }
+
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    pub fn line(&self) -> Option<usize> {
+        self.line
+    }
+
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
 }
 
 #[derive(Deserialize)]

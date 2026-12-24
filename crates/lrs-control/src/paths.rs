@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+
 const DEFAULT_THEME: &str = include_str!("../../../themes/default/theme.toml");
 
 /// Where the user's settings, themes and log are.
@@ -41,6 +43,17 @@ impl Paths {
         self.themes().join(name)
     }
 
+    /// The full name of the pipe of a monitor that uses this folder in this Windows session.
+    pub fn pipe(&self) -> io::Result<String> {
+        // Without a separator at the end.
+        let root: PathBuf = std::path::absolute(&self.root)?.components().collect();
+        let mut session = 0;
+        // SAFETY: `session` is writable.
+        unsafe { ProcessIdToSessionId(std::process::id(), &mut session) }?;
+        let hash = hash(&root.to_string_lossy().to_lowercase());
+        Ok(format!(r"\\.\pipe\lil-rusty-screen-{session}-{hash:016x}"))
+    }
+
     /// Creates the folders, with the default theme if there is no `themes` folder yet.
     pub fn create(&self) -> io::Result<()> {
         fs::create_dir_all(&self.root)?;
@@ -61,6 +74,13 @@ impl Paths {
             }
         })
     }
+}
+
+/// FNV-1a. The hash of the standard library may differ between two compilers.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 #[cfg(test)]
@@ -91,5 +111,19 @@ mod tests {
         assert_eq!(paths.config(), Path::new("root/config.toml"));
         assert_eq!(paths.log(), Path::new("root/monitor.log"));
         assert_eq!(paths.theme("a"), Path::new("root/themes/a"));
+    }
+
+    #[test]
+    fn the_pipe_belongs_to_the_folder() {
+        let pipe = |root: &str| Paths::at(root).pipe().unwrap();
+        let capitals = std::path::absolute("a").unwrap();
+        let capitals = capitals.to_str().unwrap().to_uppercase();
+        assert_eq!(pipe("a"), pipe(&capitals));
+        assert_eq!(pipe("a"), pipe("a\\"));
+        assert_ne!(pipe("a"), pipe("b"));
+
+        let name = pipe("a");
+        let name = name.strip_prefix(r"\\.\pipe\lil-rusty-screen-").unwrap();
+        assert!(!name.contains('\\'), "{name}");
     }
 }
