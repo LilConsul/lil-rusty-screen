@@ -44,7 +44,8 @@ running, so it changes what the display shows. Give it the same `--data`.
   add an element kind, write one file in `src/element/` with its `KIND` and add it to
   `element_kinds()`; the loader and the scene never name a kind. Kinds that a menu shows together share
   a `KindGroup`, as in `src/element/shapes/`. A kind that can be turned has the shared `ROTATION`
-  property and, if it has a box, draws through `Placement`.
+  property and, if it has a box, draws through `Placement`. Kinds that show a value along a length
+  share `src/element/meter.rs`.
 - `themes/`: one folder per theme, each with a `theme.toml`.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
   `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.
