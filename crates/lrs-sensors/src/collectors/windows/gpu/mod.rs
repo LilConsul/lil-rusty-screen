@@ -190,6 +190,10 @@ impl Collector for GpuCollector {
         "gpu"
     }
 
+    fn variant(&self) -> &str {
+        if self.use_nvml { "watts" } else { "" }
+    }
+
     fn interval(&self) -> Duration {
         Duration::from_secs(1)
     }

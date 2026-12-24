@@ -13,9 +13,15 @@ use crate::model::Group;
 /// A slow or panicking collector never stalls the others. Dropping `Sensors` joins every
 /// thread, so it waits for a running `discover` or `collect` to finish.
 pub struct Sensors {
-    slots: Vec<Arc<Mutex<Slot>>>,
-    workers: Vec<Worker>,
+    workers: Mutex<Workers>,
     changes: Arc<Changes>,
+}
+
+#[derive(Default)]
+struct Workers {
+    running: Vec<Worker>,
+    /// Told to stop by [`Sensors::update`], but maybe still in a `collect`.
+    retired: Vec<JoinHandle<()>>,
 }
 
 /// The generation advances when published readings change, or on [`Waker::wake`].
@@ -49,9 +55,42 @@ impl fmt::Debug for Waker {
 }
 
 struct Worker {
+    slot: Arc<Mutex<Slot>>,
+    variant: String,
     /// Never sends anything: dropping it disconnects the channel, which is the stop signal.
     stop: Sender<Infallible>,
     thread: JoinHandle<()>,
+}
+
+impl Worker {
+    fn start(collector: Box<dyn Collector>, changes: &Arc<Changes>) -> Self {
+        let name = collector.name();
+        let variant = collector.variant().to_owned();
+        let slot = Arc::new(Mutex::new(Slot::new(name)));
+        let shared = Arc::clone(&slot);
+        let changed = Arc::clone(changes);
+        let (stop, stopped) = mpsc::channel();
+        let thread = thread::Builder::new()
+            .name(format!("lrs-sensors:{name}"))
+            .spawn(move || run(collector, &shared, &changed, &stopped))
+            .expect("failed to spawn a collector thread");
+        Self {
+            slot,
+            variant,
+            stop,
+            thread,
+        }
+    }
+
+    fn does_same(&self, collector: &dyn Collector) -> bool {
+        lock(&self.slot).name == collector.name() && self.variant == collector.variant()
+    }
+
+    /// Returns at once; the thread ends after a running `discover` or `collect`.
+    fn stop(self) -> JoinHandle<()> {
+        drop(self.stop);
+        self.thread
+    }
 }
 
 impl Sensors {
@@ -61,26 +100,41 @@ impl Sensors {
     #[must_use]
     pub fn start(collectors: Vec<Box<dyn Collector>>) -> Self {
         let changes = Arc::new(Changes::default());
-        let (slots, workers) = collectors
+        let running = collectors
             .into_iter()
-            .map(|collector| {
-                let name = collector.name();
-                let slot = Arc::new(Mutex::new(Slot::new(name)));
-                let shared = Arc::clone(&slot);
-                let changed = Arc::clone(&changes);
-                let (stop, stopped) = mpsc::channel();
-                let thread = thread::Builder::new()
-                    .name(format!("lrs-sensors:{name}"))
-                    .spawn(move || run(collector, &shared, &changed, &stopped))
-                    .expect("failed to spawn a collector thread");
-                (slot, Worker { stop, thread })
-            })
-            .unzip();
+            .map(|collector| Worker::start(collector, &changes))
+            .collect();
         Self {
-            slots,
-            workers,
+            workers: Mutex::new(Workers {
+                running,
+                retired: Vec::new(),
+            }),
             changes,
         }
+    }
+
+    /// Runs `collectors` instead of the current ones. One with the same name and
+    /// [`variant`](Collector::variant) as a running one is dropped, and the running one keeps
+    /// its readings. The readings of the others disappear at once.
+    ///
+    /// # Panics
+    ///
+    /// If the operating system cannot spawn a thread.
+    pub fn update(&self, collectors: Vec<Box<dyn Collector>>) {
+        {
+            let mut workers = lock(&self.workers);
+            let mut old = std::mem::take(&mut workers.running);
+            for collector in collectors {
+                let worker = match old.iter().position(|worker| worker.does_same(&*collector)) {
+                    Some(index) => old.remove(index),
+                    None => Worker::start(collector, &self.changes),
+                };
+                workers.running.push(worker);
+            }
+            workers.retired.retain(|thread| !thread.is_finished());
+            workers.retired.extend(old.into_iter().map(Worker::stop));
+        }
+        self.changes.advance();
     }
 
     /// Blocks until the generation differs from `seen` or `timeout` passes, and returns the
@@ -114,8 +168,8 @@ impl Sensors {
     pub fn snapshot(&self) -> Snapshot {
         let mut snapshot = Snapshot::default();
         let mut extensions = Vec::new();
-        for slot in &self.slots {
-            let slot = lock(slot);
+        for worker in &lock(&self.workers).running {
+            let slot = lock(&worker.slot);
             snapshot.groups.extend_from_slice(&slot.groups);
             extensions.extend_from_slice(&slot.extensions);
             let status = match &slot.status {
@@ -155,7 +209,8 @@ fn merge_extensions(groups: &mut [Group], extensions: Vec<Group>) {
 
 impl fmt::Debug for Sensors {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: Vec<&str> = self.slots.iter().map(|slot| lock(slot).name).collect();
+        let workers = lock(&self.workers);
+        let names: Vec<&str> = workers.running.iter().map(|w| lock(&w.slot).name).collect();
         f.debug_struct("Sensors")
             .field("collectors", &names)
             .finish_non_exhaustive()
@@ -164,16 +219,10 @@ impl fmt::Debug for Sensors {
 
 impl Drop for Sensors {
     fn drop(&mut self) {
+        let Workers { running, retired } = std::mem::take(&mut *lock(&self.workers));
         // Signal all before joining any, so they stop in parallel.
-        let threads: Vec<_> = self
-            .workers
-            .drain(..)
-            .map(|Worker { stop, thread }| {
-                drop(stop);
-                thread
-            })
-            .collect();
-        for thread in threads {
+        let threads: Vec<_> = running.into_iter().map(Worker::stop).collect();
+        for thread in threads.into_iter().chain(retired) {
             // Collector panics are caught on the thread, so there is nothing to report.
             let _ = thread.join();
         }
@@ -358,6 +407,7 @@ mod tests {
 
     struct Scripted {
         name: &'static str,
+        variant: &'static str,
         interval: Duration,
         discover_interval: Option<Duration>,
         discover: Discover,
@@ -372,6 +422,7 @@ mod tests {
         ) -> Self {
             Self {
                 name,
+                variant: "",
                 interval,
                 discover_interval: None,
                 discover: Box::new(|| Ok(())),
@@ -404,6 +455,10 @@ mod tests {
 
         fn name(&self) -> &'static str {
             self.name
+        }
+
+        fn variant(&self) -> &str {
+            self.variant
         }
 
         fn interval(&self) -> Duration {
@@ -851,5 +906,95 @@ mod tests {
             elapsed < Duration::from_millis(200),
             "drop took {elapsed:?}"
         );
+    }
+
+    /// Publishes `value` once, and counts how often it was discovered.
+    fn constant(name: &'static str, value: f64) -> (Scripted, Arc<AtomicUsize>) {
+        let mut collector = Scripted::new(name, Duration::MAX, move |out| {
+            out.group(name, GroupKind::System, name)
+                .number("x", "X", Kind::Count, Some(value));
+        });
+        let discovered = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&discovered);
+        collector.discover = Box::new(move || {
+            count.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        (collector, discovered)
+    }
+
+    fn values(snapshot: &Snapshot) -> Vec<(&str, f64)> {
+        let value = |group: &Group| match group.sensor("x").and_then(|s| s.value.clone()) {
+            Some(Value::Number(number)) => number,
+            _ => f64::NAN,
+        };
+        let groups = snapshot.groups.iter();
+        groups.map(|group| (&*group.id, value(group))).collect()
+    }
+
+    #[test]
+    fn update_keeps_what_stays() {
+        let (a, _) = constant("a", 1.0);
+        let (b, _) = constant("b", 2.0);
+        let sensors = Sensors::start(vec![a.boxed(), b.boxed()]);
+        wait_until(&sensors, PATIENCE, |s| s.groups.len() == 2);
+
+        let (same, discovered) = constant("a", 10.0);
+        let (c, _) = constant("c", 3.0);
+        let seen = sensors.wait(0, Some(Duration::ZERO));
+        sensors.update(vec![same.boxed(), c.boxed()]);
+        assert_ne!(sensors.wait(seen, Some(Duration::ZERO)), seen);
+        assert_eq!(values(&sensors.snapshot())[0], ("a", 1.0));
+        assert!(sensors.snapshot().groups.iter().all(|g| g.id != "b"));
+        let snapshot = wait_until(&sensors, PATIENCE, |s| s.groups.len() == 2);
+        assert_eq!(values(&snapshot), [("a", 1.0), ("c", 3.0)]);
+        assert_eq!(discovered.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn another_variant_is_another_collector() {
+        let (old, _) = constant("a", 1.0);
+        let sensors = Sensors::start(vec![old.boxed()]);
+        wait_until(&sensors, PATIENCE, |s| s.groups.len() == 1);
+
+        let (mut new, _) = constant("a", 2.0);
+        new.variant = "other";
+        let mut discover = new.discover;
+        new.discover = Box::new(move || {
+            thread::sleep(Duration::from_millis(100));
+            discover()
+        });
+        sensors.update(vec![new.boxed()]);
+        assert!(sensors.snapshot().groups.is_empty());
+        let snapshot = wait_until(&sensors, PATIENCE, |s| s.groups.len() == 1);
+        assert_eq!(values(&snapshot), [("a", 2.0)]);
+    }
+
+    #[test]
+    fn update_does_not_wait_for_a_slow_collector() {
+        let (entered, is_collecting) = mpsc::channel();
+        let slow = Scripted::new("slow", TICK, move |_| {
+            let _ = entered.send(());
+            thread::sleep(Duration::from_millis(500));
+        });
+        let sensors = Sensors::start(vec![slow.boxed()]);
+        is_collecting.recv_timeout(PATIENCE).unwrap();
+        let started = Instant::now();
+        sensors.update(Vec::new());
+        assert!(started.elapsed() < Duration::from_millis(100));
+    }
+
+    #[test]
+    fn groups_follow_the_new_order() {
+        let sensors = Sensors::start(vec![
+            constant("a", 1.0).0.boxed(),
+            constant("b", 2.0).0.boxed(),
+        ]);
+        wait_until(&sensors, PATIENCE, |s| s.groups.len() == 2);
+        sensors.update(vec![
+            constant("b", 0.0).0.boxed(),
+            constant("a", 0.0).0.boxed(),
+        ]);
+        assert_eq!(values(&sensors.snapshot()), [("b", 2.0), ("a", 1.0)]);
     }
 }

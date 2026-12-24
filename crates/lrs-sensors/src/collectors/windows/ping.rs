@@ -160,6 +160,10 @@ impl Collector for PingCollector {
         "ping"
     }
 
+    fn variant(&self) -> &str {
+        &self.target
+    }
+
     fn interval(&self) -> Duration {
         Duration::from_secs(5)
     }

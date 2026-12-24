@@ -35,6 +35,15 @@ pub struct Options {
     pub ping_target: Option<String>,
 }
 
+/// Whether some of `ids` need [`Options::gpu_power_watts`].
+pub fn needs_gpu_watts<'a>(mut ids: impl Iterator<Item = &'a str>) -> bool {
+    ids.any(|id| {
+        id.strip_prefix("gpu")
+            .and_then(|rest| rest.strip_suffix("/power/draw"))
+            .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
 #[must_use]
 #[cfg_attr(not(windows), allow(unused_mut, unused_variables))]
 pub fn default_collectors(options: &Options) -> Vec<Box<dyn Collector>> {
@@ -128,5 +137,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn only_watts_need_nvml() {
+        let needs = |id: &str| needs_gpu_watts([id].into_iter());
+        assert!(needs("gpu0/power/draw"));
+        assert!(needs("gpu12/power/draw"));
+        for id in [
+            "gpu0/load/total",
+            "gpu0/power/limit_percent",
+            "ping/power/draw",
+            "gpu/power/draw",
+        ] {
+            assert!(!needs(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn options_make_other_variants() {
+        let variant = |options: &Options, name: &str| {
+            let collectors = default_collectors(options);
+            let collector = collectors.iter().find(|c| c.name() == name).unwrap();
+            collector.variant().to_owned()
+        };
+        let ping = |target: &str| Options {
+            ping_target: Some(target.into()),
+            ..Options::default()
+        };
+        assert_ne!(variant(&ping("a"), "ping"), variant(&ping("b"), "ping"));
+        let watts = Options {
+            gpu_power_watts: true,
+            ..Options::default()
+        };
+        assert_ne!(variant(&watts, "gpu"), variant(&Options::default(), "gpu"));
     }
 }
