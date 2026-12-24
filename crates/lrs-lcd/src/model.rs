@@ -71,4 +71,12 @@ mod tests {
             .unwrap();
         assert_eq!(rev_a.info, RevA::<io::Sink>::INFO);
     }
+
+    #[test]
+    fn a_theme_fits_upright_or_on_its_side() {
+        let info = models()[0].info;
+        let fits = |width, height| info.fits(crate::Size { width, height });
+        assert!(fits(320, 480) && fits(480, 320));
+        assert!(!fits(320, 320) && !fits(100, 100));
+    }
 }

@@ -85,6 +85,12 @@ struct RawTheme {
     element: Vec<Spanned<toml::Value>>,
 }
 
+/// Where Windows keeps its fonts.
+pub fn system_fonts() -> PathBuf {
+    let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+    Path::new(&windows).join("Fonts")
+}
+
 impl Theme {
     pub fn load(dir: &Path, system_fonts: &Path) -> Result<Self, ThemeError> {
         let file = dir.join("theme.toml");
@@ -97,7 +103,8 @@ impl Theme {
         Self::parse_with(element_kinds(), text, dir, system_fonts)
     }
 
-    pub(crate) fn parse_with(
+    /// Like [`Theme::parse`], with other element kinds than [`element_kinds`].
+    pub fn parse_with(
         kinds: &'static [ElementKind],
         text: &str,
         dir: &Path,

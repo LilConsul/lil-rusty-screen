@@ -64,6 +64,14 @@ pub struct Info {
     pub update: Update,
 }
 
+impl Info {
+    /// Whether a theme of this size fills the display, upright or on its side.
+    pub fn fits(&self, theme: Size) -> bool {
+        let Size { width, height } = self.size;
+        [(width, height), (height, width)].contains(&(theme.width, theme.height))
+    }
+}
+
 pub trait Display {
     fn info(&self) -> Info;
 
