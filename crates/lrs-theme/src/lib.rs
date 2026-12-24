@@ -5,6 +5,7 @@ mod diff;
 mod element;
 pub mod format;
 mod frame;
+mod placement;
 mod scene;
 mod shift;
 mod smooth;
@@ -15,7 +16,7 @@ pub use assets::Assets;
 pub use diff::changed_rects;
 pub use element::{
     Area, Build, Control, Corner, Element, ElementKind, KindGroup, Limit, Lowest, Property, Role,
-    Values, element_kinds,
+    Selection, Values, element_kinds,
 };
 pub use frame::{Frame, Picture};
 pub use scene::{ANIMATION, Patch, Scene};

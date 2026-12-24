@@ -117,10 +117,10 @@ impl Outline for Rectangle {
 mod tests {
     use lrs_lcd::{Rect, Size};
 
-    use super::super::tests::{BLACK, SCREEN, draw};
+    use super::super::tests::BLACK;
     use super::*;
     use crate::element::Area;
-    use crate::element::tests::build;
+    use crate::element::tests::{SCREEN, build, draw};
     use crate::frame::Frame;
 
     const WHITE: [u8; 4] = [255; 4];

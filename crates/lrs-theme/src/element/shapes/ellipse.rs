@@ -80,8 +80,8 @@ impl Outline for Ellipse {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{BLACK, SCREEN, draw, white};
-    use crate::element::tests::build;
+    use super::super::tests::{BLACK, white};
+    use crate::element::tests::{SCREEN, build, draw};
 
     #[test]
     fn an_ellipse_touches_its_box() {

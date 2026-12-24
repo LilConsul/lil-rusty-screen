@@ -90,7 +90,8 @@ impl Outline for Line {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{BLACK, SCREEN, draw, white};
+    use super::super::tests::{BLACK, white};
+    use crate::element::tests::{SCREEN, draw};
 
     #[test]
     fn a_flat_line_is_level() {
