@@ -212,7 +212,7 @@ impl Segments {
 }
 
 /// The color of a pixel that two cells cover side by side, not one above the other.
-fn join(one: [u8; 4], other: [u8; 4]) -> [u8; 4] {
+pub(super) fn join(one: [u8; 4], other: [u8; 4]) -> [u8; 4] {
     let [a, b] = [one, other].map(|color| u32::from(color[3]));
     let channel = |i: usize| {
         let sum = u32::from(one[i]) * a + u32::from(other[i]) * b;

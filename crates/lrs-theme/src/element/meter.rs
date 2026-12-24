@@ -99,9 +99,13 @@ pub(super) struct Meter {
 impl Meter {
     /// Reads `sensor` and `range`.
     pub fn new(values: &Values, steps: u16) -> Self {
+        Self::with_keys(values, SENSOR.key, RANGE.key, steps)
+    }
+
+    pub fn with_keys(values: &Values, sensor: &str, range: &str, steps: u16) -> Self {
         Self {
-            sensor: values.sensor(SENSOR.key).to_owned(),
-            range: values.range(RANGE.key).clone(),
+            sensor: values.sensor(sensor).to_owned(),
+            range: values.range(range).clone(),
             steps,
             from: 0.0,
             target: 0.0,
