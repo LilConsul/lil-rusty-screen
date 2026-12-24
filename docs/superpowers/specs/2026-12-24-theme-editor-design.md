@@ -351,7 +351,7 @@ same list. They cannot disagree, because there is no second list.
 | A new sort of control, such as a gradient | That one control, then every kind can use it |
 
 Controls in the first version: text with sensors, number, color, choice, switch, sensor, number or
-sensor, image file, font, position, size, corners. A control the editor does not know is shown as a
+sensor, image file, font, position, size, corners, count. A control the editor does not know is shown as a
 plain text field **(call)**, so an unusual element can still be edited before it gets a proper one.
 
 **Limits.** Kinds are compiled in: the monitor and the editor are built and shipped together, and a new

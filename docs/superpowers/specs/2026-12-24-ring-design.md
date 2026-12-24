@@ -9,20 +9,22 @@ to correction.
 
 A theme can show a value as a number or as a straight bar. The owner wants round gauges too: a full circle, a
 speedometer, a half circle. As in Figma, an arc can be limited from one angle to another, and its ends can
-be rounded.
+be rounded. A speedometer also has ticks, but no needle.
 
 ## Goals
 
 - A new element, `ring`, that shows a sensor along an arc, animated like a bar.
 - The arc goes from any angle to any other, in both directions.
 - Ends from flat to fully round, by a number, for the track and for the filled part.
+- Ticks along the arc, all alike or with every few of them longer.
 - The bar and the ring share one submenu in the editor.
 - Existing themes look the same as before.
 
 ## Non-goals
 
-- Ovals, a needle, ticks or segments, several values in one ring, a color that depends on the value. Two rings
-  inside each other are two elements.
+- Ovals, a needle, several values in one ring, a color that depends on the value. Two rings inside each other
+  are two elements.
+- Numbers next to the ticks and ticks outside the ring. Numbers can be placed as texts.
 - A number in the middle: that is a text drawn over the ring, so its font and place are free.
 - The editor's window.
 
@@ -37,6 +39,7 @@ be rounded.
 
 A throwaway program drew arcs of several sizes, angles and roundings. The method below gave smooth edges for
 all rings, close to the exact area. Only full slices (see `thickness`) with very large roundings were rough.
+Ticks 1.5 pixels wide could be read well in rings of 100 to 150 pixels.
 
 ## In a theme
 
@@ -74,15 +77,42 @@ track = "#222734"
   circle, which has no ends, the filled part has two rounded ends of its own.
 - An empty ring shows only its track, and a full one no track at all.
 
+## Ticks
+
+```toml
+ticks = 20                   # parts of the arc; 0 draws none
+long_every = 5
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ticks` | 0 | Into how many equal parts the ticks divide the arc, a whole number from 0 to 360 |
+| `long_every` | 0 | Every such tick, counted from `start`, is twice as long **(call)**. 0 keeps all alike |
+| `tick_length` | 5 | Above 0, at most 1000 |
+| `tick_width` | 1.5 | Above 0, at most 100. Thinner than a pixel is fainter, as for lines |
+| `tick_gap` | 4 | From the inner edge of the arc toward the center, from -4096 to 4096 |
+| `tick_color` | `#8a93a8` | |
+
+- An arc has a tick at both ends, so 10 parts have 11 ticks. In a full circle the first and the last are the
+  same one.
+- Ticks lie inside the ring, so turning them on does not change its size. Longer ones reach further toward the
+  center and end there at the latest.
+- **Segments:** a negative `tick_gap` moves the ticks onto the arc, and they are drawn over it. With
+  `tick_gap = -12` and `tick_length = 12` on an arc 12 thick, ticks in the color of the background cut it into
+  segments.
+- Ticks do not depend on the value. A tick at an end is centered on its angle, so half of its width reaches past
+  it; the bounds include that.
+
 ## Drawing
 
 - **Smooth edges**, and no track showing through the outer edge of the filled part, as for turned bars. The
   opacity of a pixel comes from its distance to the outline, so nothing is kept in memory.
 - **Steps:** the filled part grows by whole pixels measured along the outer edge, with the animation of a bar.
+- **Ticks** are computed like the arc, from the distance to the nearest ones, with smooth edges.
 - **Cost on the display:** only the part of the arc that the end passes over is reported as changed, not the
   whole box, and only pixels that differ are sent. For the ring above, one percent is about 30 pixels.
 - **Parts equal the whole**, and nothing is drawn outside the bounds, as for every element. The bounds are the
-  box around the visible arc, not around the whole circle **(call)**.
+  box around the visible arc and its ticks, not around the whole circle **(call)**.
 
 Reading the value, its range and the animation is the same for a bar and a ring. It moves out of the bar into
 code that both use, without a change in how bars look or move.
@@ -98,6 +128,8 @@ code that both use, without a change in how bars look or move.
 - In the core these are ordinary numbers with three new roles, *start*, *end* and *thickness*, next to the known
   *resize* and *round*. The element gives its corners for the round handles, as shapes do. A full circle has none, and the
   number stays in the panel.
+- **Ticks** are set in the panel only. `ticks` and `long_every` must be whole numbers, so the core gets a control
+  for those, *count*.
 
 `2026-12-24-theme-editor-design.md` follows with the group, the handles and the roles.
 
@@ -113,14 +145,17 @@ code that both use, without a change in how bars look or move.
 - **Changes:** every pixel that changes lies in the reported area, for each step up and down, in both
   directions, across the top and the angles where an arc is widest. After an animation the picture is the same
   as when the end value is drawn at once, also over a card.
-- **Messages** for equal angles, angles too far apart, and numbers outside their limits.
+- **Ticks:** their number in an arc and in a full circle, their angles in both directions, the long ones, their
+  place for a positive and a negative gap; segments stay clean when the filled part moves under them.
+- **Messages** for equal angles, angles too far apart, a number of ticks that is not whole, and numbers outside
+  their limits.
 - Parts equal the whole, nothing is drawn outside the bounds, extreme sizes and positions do not panic.
 - Bars behave as before: their tests pass unchanged.
 
 ## Done when
 
-- A theme with a full circle, a speedometer, a half circle, two rings inside each other and a slice looks right
-  in `--preview` and on the owner's display, and the moving ends leave no marks.
+- A theme with a full circle, a speedometer with long and short ticks, a half circle, a ring in segments, two
+  rings inside each other and a slice looks right in `--preview` and on the owner's display, and the moving ends leave no marks.
 - The default theme gives the same picture as before.
 - `just check` passes.
 
