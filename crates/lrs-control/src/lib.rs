@@ -1,9 +1,17 @@
-//! The user's files: where they are, and `config.toml`.
+//! The user's files: where they are, `config.toml`, and the channel to the monitor.
 
 mod config;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the server and the client follow")
+)]
+mod message;
 mod paths;
 
 pub use config::{Config, ConfigError, Loaded, OffWhen};
+pub use message::{
+    Command, DarkReason, DisplayStatus, MAX_MESSAGE, PROTOCOL, Problem, Source, Status, Welcome,
+};
 pub use paths::Paths;
 
 #[cfg(test)]
