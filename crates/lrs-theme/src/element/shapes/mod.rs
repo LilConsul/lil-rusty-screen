@@ -5,10 +5,12 @@ pub(super) mod line;
 pub(super) mod rectangle;
 pub(super) mod triangle;
 
-use lrs_lcd::{Rect, Size};
+use lrs_lcd::Rect;
 
-use super::{Area, Control, Corner, Element, KindGroup, Lowest, Property, Role, Values, relative};
-use crate::frame::{Frame, clip};
+use super::property::ROTATION;
+use super::{Area, Control, Corner, Element, KindGroup, Lowest, Property, Role, Selection, Values};
+use crate::frame::Frame;
+use crate::placement::Placement;
 use crate::smooth::{Edges, Paint};
 
 const SHAPES: KindGroup = KindGroup {
@@ -68,18 +70,6 @@ const BORDER_WIDTH: Property = Property {
     initial: None,
 };
 
-const ROTATION: Property = Property {
-    key: "rotation",
-    name: "Rotation",
-    control: Control::Number {
-        lowest: Lowest::AtLeast(-360.0),
-        at_most: 360.0,
-    },
-    role: Role::Rotate,
-    default: Some("0"),
-    initial: None,
-};
-
 trait Outline: Send {
     /// `x` and `y` are from the top left of the box before turning. A turned shape also asks about
     /// points well outside the box, up to the corners of its bounds.
@@ -104,89 +94,6 @@ fn to_segment([x, y]: [f32; 2], from: [f32; 2], to: [f32; 2]) -> f32 {
     (px - dx * along).hypot(py - dy * along)
 }
 
-/// The place of a box on the screen, turned around its center.
-struct Placement {
-    center: [f64; 2],
-    sine: f64,
-    cosine: f64,
-    size: [f64; 2],
-}
-
-impl Placement {
-    fn new(at: [i32; 2], size: Size, degrees: f64) -> Self {
-        // `sin_cos` is slightly off at quarter turns, which would blur straight edges.
-        let (sine, cosine) = if degrees % 90.0 == 0.0 {
-            match (degrees / 90.0).rem_euclid(4.0) as u8 {
-                0 => (0.0, 1.0),
-                1 => (1.0, 0.0),
-                2 => (0.0, -1.0),
-                _ => (-1.0, 0.0),
-            }
-        } else {
-            degrees.to_radians().sin_cos()
-        };
-        // On its side, a box with an odd sum of sides would have its edges in the middle of pixels.
-        let is_odd = (u32::from(size.width) + u32::from(size.height)) % 2 == 1;
-        let nudge = if sine.abs() == 1.0 && is_odd {
-            0.5
-        } else {
-            0.0
-        };
-        let size = [f64::from(size.width), f64::from(size.height)];
-        let center = [0, 1].map(|i| f64::from(at[i]) + size[i] / 2.0 + nudge);
-        Self {
-            center,
-            sine,
-            cosine,
-            size,
-        }
-    }
-
-    fn turn(&self, [x, y]: [f64; 2]) -> [f64; 2] {
-        [
-            self.cosine * x - self.sine * y,
-            self.sine * x + self.cosine * y,
-        ]
-    }
-
-    /// From the screen to the box, both in pixels.
-    fn to_box(&self, x: f64, y: f64) -> [f64; 2] {
-        let [dx, dy] = [x - self.center[0], y - self.center[1]];
-        let [width, height] = self.size;
-        [
-            self.cosine * dx + self.sine * dy + width / 2.0,
-            -self.sine * dx + self.cosine * dy + height / 2.0,
-        ]
-    }
-
-    fn to_screen(&self, point: [f64; 2]) -> [f64; 2] {
-        let turned = self.turn([0, 1].map(|i| point[i] - self.size[i] / 2.0));
-        [0, 1].map(|i| self.center[i] + turned[i])
-    }
-
-    /// The smallest upright box of whole pixels around the turned one.
-    fn bounds(&self) -> Area {
-        let [width, height] = self.size;
-        let (sine, cosine) = (self.sine.abs(), self.cosine.abs());
-        let reach = [
-            (width * cosine + height * sine) / 2.0,
-            (width * sine + height * cosine) / 2.0,
-        ];
-        let first = [0, 1].map(|i| (self.center[i] - reach[i]).floor());
-        let side = |i: usize| {
-            let end = (self.center[i] + reach[i]).ceil();
-            (end - first[i]).min(f64::from(u16::MAX)) as u16
-        };
-        Area {
-            at: first.map(|edge| edge as i32),
-            size: Size {
-                width: side(0),
-                height: side(1),
-            },
-        }
-    }
-}
-
 struct Shape<O> {
     placement: Placement,
     paint: Paint,
@@ -209,19 +116,13 @@ impl<O: Outline> Element for Shape<O> {
     }
 
     fn draw(&self, target: &mut Frame, area: Rect) {
-        let bounds = self.placement.bounds();
-        let [x, y] = relative(bounds.at, area);
-        let size = target.size();
-        for row in clip(y, bounds.size.height, size.height) {
-            for column in clip(x, bounds.size.width, size.width) {
-                let [u, v] = self.placement.to_box(
-                    f64::from(area.x) + column as f64 + 0.5,
-                    f64::from(area.y) + row as f64 + 0.5,
-                );
-                let color = self.paint.at(self.outline.edges(u as f32, v as f32));
-                target.blend(column as i32, row as i32, color);
-            }
-        }
+        self.placement.draw(target, area, |[u, v]| {
+            self.paint.at(self.outline.edges(u as f32, v as f32))
+        });
+    }
+
+    fn selection(&self) -> Option<Selection> {
+        Some(self.placement.selection())
     }
 
     fn corners(&self) -> Vec<Corner> {
@@ -236,26 +137,15 @@ impl<O: Outline> Element for Shape<O> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-
-    use lrs_lcd::{Info, PixelFormat, Update};
-    use lrs_sensors::{Group, GroupKind, Kind, Snapshot};
+    use lrs_lcd::Size;
 
     use super::ellipse::Ellipse;
     use super::line::Line;
     use super::rectangle::Rectangle;
     use super::triangle::Triangle;
     use super::*;
-    use crate::element::tests::build;
-    use crate::scene::tests::fonts;
-    use crate::theme::Theme;
-    use crate::{ANIMATION, Scene};
-
-    pub(super) const SCREEN: Rect = Rect {
-        x: 0,
-        y: 0,
-        width: 120,
-        height: 160,
+    use crate::element::tests::{
+        assert_leaves_no_marks, assert_parts_equal_the_whole, build, draw,
     };
 
     pub(super) const BLACK: [u8; 3] = [0; 3];
@@ -265,17 +155,6 @@ mod tests {
         build(&format!(
             "type = \"{kind}\"\nat = [10, 10]\nsize = {size:?}\ncolor = \"#ffffff\"\n{more}"
         ))
-    }
-
-    /// Draws the part inside `area` on black.
-    pub(super) fn draw(element: &dyn Element, area: Rect) -> Frame {
-        let size = Size {
-            width: area.width,
-            height: area.height,
-        };
-        let mut frame = Frame::new(size, [0; 3]);
-        element.draw(&mut frame, area);
-        frame
     }
 
     /// One of each shape, upright and turned, reaching outside the screen.
@@ -333,21 +212,7 @@ mod tests {
     #[test]
     fn parts_equal_the_whole() {
         for toml in SAMPLES {
-            let element = build(toml);
-            let whole = draw(&*element, SCREEN);
-            assert!(whole != Frame::new(whole.size(), [0; 3]), "{toml}");
-            for y in (0..SCREEN.height).step_by(11) {
-                for x in (0..SCREEN.width).step_by(7) {
-                    let tile = Rect {
-                        x,
-                        y,
-                        width: 7.min(SCREEN.width - x),
-                        height: 11.min(SCREEN.height - y),
-                    };
-                    let part = draw(&*element, tile);
-                    assert!(part == whole.crop(tile), "{toml} at ({x}, {y})");
-                }
-            }
+            assert_parts_equal_the_whole(&*build(toml), toml);
         }
     }
 
@@ -428,55 +293,12 @@ mod tests {
         }
     }
 
-    fn snapshot(value: f64) -> Snapshot {
-        let mut group = Group::new("a", GroupKind::Cpu, "A");
-        group.number("x", "x", Kind::Load, Some(value));
-        Snapshot {
-            groups: vec![group],
-            diagnostics: vec![],
-        }
-    }
-
     #[test]
     fn a_bar_moves_over_a_card_without_seams() {
-        // The first bar keeps the card out of the background picture, so it is redrawn in pieces.
-        let toml = "name = \"T\"\nsize = [120, 160]\nbackground = \"#000000\"\n\
-            [[element]]\ntype = \"bar\"\nsensor = \"a/x\"\nat = [0, 150]\nsize = [100, 4]\n\
-            color = \"#ffffff\"\n\
-            [[element]]\ntype = \"rectangle\"\nat = [10, 20]\nsize = [100, 100]\nradius = 20\n\
-            color = \"#222734\"\nborder = \"#46a0ff\"\nrotation = 5\n\
+        let elements = "[[element]]\ntype = \"rectangle\"\nat = [10, 20]\nsize = [100, 100]\n\
+            radius = 20\ncolor = \"#222734\"\nborder = \"#46a0ff\"\nrotation = 5\n\
             [[element]]\ntype = \"bar\"\nsensor = \"a/x\"\nat = [5, 22]\nsize = [110, 12]\n\
             color = \"#ff000080\"\n";
-        let scene = || {
-            let theme = Theme::parse(toml, std::path::Path::new(""), &fonts()).unwrap();
-            let info = Info {
-                size: theme.size,
-                format: PixelFormat::Rgb565,
-                update: Update::Rects {
-                    command_cost: 11,
-                    max_pixels: 1000,
-                },
-            };
-            Scene::new(theme, info).unwrap()
-        };
-        let mut moved = scene();
-        let mut now = Instant::now();
-        for value in [20.0, 80.0] {
-            moved.set_values(&snapshot(value), now);
-            let end = now + ANIMATION;
-            while now < end {
-                moved.render(now);
-                now += Duration::from_millis(30);
-            }
-            moved.render(now);
-        }
-        assert_eq!(moved.next_frame(), None);
-
-        let mut fresh = scene();
-        fresh.set_values(&snapshot(80.0), now);
-        fresh.render(now);
-        fresh.invalidate();
-        fresh.render(now + ANIMATION);
-        assert!(moved.frame() == fresh.frame());
+        assert_leaves_no_marks(elements, &[20.0, 80.0]);
     }
 }

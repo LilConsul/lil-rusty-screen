@@ -132,8 +132,9 @@ impl Outline for Triangle {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{BLACK, SCREEN, draw, white};
+    use super::super::tests::{BLACK, white};
     use super::Corner;
+    use crate::element::tests::{SCREEN, draw};
     use crate::frame::Frame;
 
     fn pointing(direction: &str, more: &str) -> Frame {

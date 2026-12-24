@@ -1,15 +1,18 @@
 use std::time::Instant;
 
-use ab_glyph::{Font, FontArc, OutlinedGlyph, ScaleFont, point};
+use ab_glyph::{Font, FontArc, OutlineCurve, OutlinedGlyph, Point, ScaleFont, point};
 use lrs_lcd::{Rect, Size};
 use lrs_sensors::Snapshot;
 
+use super::property::ROTATION;
 use super::{
-    Area, Control, Element, ElementKind, Lowest, Property, Role, Values, on_screen, relative,
+    Area, Control, Element, ElementKind, Lowest, Property, Role, Selection, Values, on_screen,
+    relative,
 };
 use crate::assets::Assets;
 use crate::diff::union;
 use crate::frame::Frame;
+use crate::placement::{Placement, Turn};
 use crate::template::Template;
 use crate::theme::ThemeError;
 
@@ -73,6 +76,7 @@ pub(super) const KIND: ElementKind = ElementKind {
             default: None,
             initial: Some(r##""#ebeef5""##),
         },
+        ROTATION,
     ],
     build,
     group: None,
@@ -87,10 +91,14 @@ struct Text {
     /// Pixels per em.
     font_size: f32,
     color: [u8; 4],
+    /// Around `at`.
+    turn: Turn,
     screen: Size,
     text: String,
-    /// Positioned relative to `at`.
+    /// Positioned relative to `at`, already turned.
     glyphs: Vec<OutlinedGlyph>,
+    /// The box around the letters before turning.
+    upright: Option<Area>,
     /// The part of the screen that the glyphs cover.
     visible: Option<Rect>,
     /// Covers the old and new pixels of every change since the last `advance`.
@@ -121,9 +129,11 @@ fn build(
         font: assets.font(values.file("font"))?,
         font_size: values.number("font_size") as f32,
         color: values.color("color"),
+        turn: Turn::new(values.number("rotation")),
         screen,
         text: String::new(),
         glyphs: Vec::new(),
+        upright: None,
         visible: None,
         dirty: None,
     };
@@ -138,7 +148,16 @@ impl Text {
             return;
         }
         self.text = text;
-        self.glyphs = lay_out(&self.font, self.font_size, &self.text, self.align);
+        let upright = lay_out(&self.font, self.font_size, &self.text, self.align);
+        self.upright = around(&upright, self.at);
+        self.glyphs = if self.turn.is_upright() {
+            upright
+        } else {
+            upright
+                .iter()
+                .filter_map(|glyph| turned(&self.font, glyph, &self.turn))
+                .collect()
+        };
         let before = self.visible;
         self.visible = self
             .glyphs
@@ -165,27 +184,7 @@ impl Element for Text {
     }
 
     fn bounds(&self) -> Option<Area> {
-        let boxes = self.glyphs.iter().map(|glyph| {
-            let ([left, top], size) = glyph_box(glyph, self.at);
-            let right = left.saturating_add(size.width.into());
-            [left, top, right, top.saturating_add(size.height.into())]
-        });
-        let [left, top, right, bottom] = boxes.reduce(|a, b| {
-            [
-                a[0].min(b[0]),
-                a[1].min(b[1]),
-                a[2].max(b[2]),
-                a[3].max(b[3]),
-            ]
-        })?;
-        let length = |from: i32, to: i32| u16::try_from(to.abs_diff(from)).unwrap_or(u16::MAX);
-        Some(Area {
-            at: [left, top],
-            size: Size {
-                width: length(left, right),
-                height: length(top, bottom),
-            },
-        })
+        around(&self.glyphs, self.at)
     }
 
     fn draw(&self, target: &mut Frame, area: Rect) {
@@ -201,6 +200,19 @@ impl Element for Text {
                 target.blend(left + x as i32, top + y as i32, [r, g, b, alpha]);
             });
         }
+    }
+
+    fn selection(&self) -> Option<Selection> {
+        let Area { at, size } = self.upright?;
+        let pivot = self.at.map(f64::from);
+        let corners = Placement::new(at, size, 0.0).selection().corners;
+        Some(Selection {
+            corners: corners.map(|corner| {
+                let turned = self.turn.apply([0, 1].map(|i| corner[i] - pivot[i]));
+                [0, 1].map(|i| pivot[i] + turned[i])
+            }),
+            pivot,
+        })
     }
 }
 
@@ -230,6 +242,66 @@ fn lay_out(font: &FontArc, font_size: f32, text: &str, align: Align) -> Vec<Outl
         .collect()
 }
 
+/// The glyph with its curves and position turned around `[0, 0]`.
+fn turned(font: &FontArc, glyph: &OutlinedGlyph, turn: &Turn) -> Option<OutlinedGlyph> {
+    let mut glyph = glyph.glyph().clone();
+    let mut outline = font.outline(glyph.id)?;
+    let apply = |from: Point| {
+        let [x, y] = turn.apply([from.x.into(), from.y.into()]);
+        point(x as f32, y as f32)
+    };
+    let mut min = point(f32::INFINITY, f32::INFINITY);
+    let mut max = point(f32::NEG_INFINITY, f32::NEG_INFINITY);
+    // `y` grows upward in a font, so it is flipped for the turn and back.
+    let mut turn_point = |p: &mut Point| {
+        let flipped = apply(point(p.x, -p.y));
+        *p = point(flipped.x, -flipped.y);
+        min = point(min.x.min(p.x), min.y.min(p.y));
+        max = point(max.x.max(p.x), max.y.max(p.y));
+    };
+    for curve in &mut outline.curves {
+        match curve {
+            OutlineCurve::Line(a, b) => [a, b].into_iter().for_each(&mut turn_point),
+            OutlineCurve::Quad(a, b, c) => [a, b, c].into_iter().for_each(&mut turn_point),
+            OutlineCurve::Cubic(a, b, c, d) => [a, b, c, d].into_iter().for_each(&mut turn_point),
+        }
+    }
+    if outline.curves.is_empty() {
+        return None;
+    }
+    // `ab_glyph` wants the largest `y` in `min` and the smallest in `max`.
+    outline.bounds.min = point(min.x, max.y);
+    outline.bounds.max = point(max.x, min.y);
+    glyph.position = apply(glyph.position);
+    let scale_factor = font.as_scaled(glyph.scale).scale_factor();
+    Some(OutlinedGlyph::new(glyph, outline, scale_factor))
+}
+
+/// The smallest box around glyphs that are positioned relative to `origin`.
+fn around(glyphs: &[OutlinedGlyph], origin: [i32; 2]) -> Option<Area> {
+    let boxes = glyphs.iter().map(|glyph| {
+        let ([left, top], size) = glyph_box(glyph, origin);
+        let right = left.saturating_add(size.width.into());
+        [left, top, right, top.saturating_add(size.height.into())]
+    });
+    let [left, top, right, bottom] = boxes.reduce(|a, b| {
+        [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[2].max(b[2]),
+            a[3].max(b[3]),
+        ]
+    })?;
+    let length = |from: i32, to: i32| u16::try_from(to.abs_diff(from)).unwrap_or(u16::MAX);
+    Some(Area {
+        at: [left, top],
+        size: Size {
+            width: length(left, right),
+            height: length(top, bottom),
+        },
+    })
+}
+
 fn glyph_box(glyph: &OutlinedGlyph, [x, y]: [i32; 2]) -> ([i32; 2], Size) {
     let bounds = glyph.px_bounds();
     let at = [
@@ -246,8 +318,26 @@ fn glyph_box(glyph: &OutlinedGlyph, [x, y]: [i32; 2]) -> ([i32; 2], Size) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::element::tests::build;
-    use crate::scene::tests::{fonts, text as label};
+    use crate::element::tests::{
+        SCREEN, assert_leaves_no_marks, assert_parts_equal_the_whole, build, build_in, draw,
+    };
+    use crate::scene::tests::{Folder, fonts, text as label};
+
+    fn turned_label(text: &str, at: [i32; 2], align: &str, degrees: i32) -> Box<dyn Element> {
+        let toml = label(text, at, align, "#ffffff");
+        build(&format!("{toml}rotation = {degrees}\n"))
+    }
+
+    /// Left, top, right and bottom.
+    fn edges(element: &dyn Element) -> [i32; 4] {
+        let Area { at, size } = element.bounds().unwrap();
+        [
+            at[0],
+            at[1],
+            at[0] + i32::from(size.width),
+            at[1] + i32::from(size.height),
+        ]
+    }
 
     fn set_units_per_em(font: &mut [u8], units: u16) {
         let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
@@ -270,6 +360,14 @@ mod tests {
         assert_eq!(glyphs(&bytes), 1);
         set_units_per_em(&mut bytes, 16);
         assert_eq!(glyphs(&bytes), 0);
+
+        let folder = Folder::new("huge-glyphs");
+        std::fs::write(folder.0.join("broken.ttf"), bytes).unwrap();
+        let toml = label("W", [10, 50], "left", "#ffffff")
+            .replace("arial.ttf", "broken.ttf")
+            .replace("font_size = 30", "font_size = 100");
+        let turned = build_in(&folder.0, &format!("{toml}rotation = 30\n"));
+        assert_eq!(turned.bounds(), None);
     }
 
     #[test]
@@ -299,5 +397,104 @@ mod tests {
         assert_eq!(near.size, far.size);
         let near = [near.at[0] - 10, near.at[1] - 50];
         assert_eq!(near, [far.at[0] + 300, far.at[1] - 9000]);
+    }
+
+    #[test]
+    fn a_quarter_turn_moves_pixels() {
+        let upright = draw(&*turned_label("g8%", [60, 80], "left", 0), SCREEN);
+        let pixel = |frame: &Frame, x: i32, y: i32| frame.pixel(x as u16, y as u16);
+        for degrees in [90, 180, 270] {
+            let frame = draw(&*turned_label("g8%", [60, 80], "left", degrees), SCREEN);
+            let mut lit = 0;
+            for (x, y) in (-59..59).flat_map(|y| (-59..59).map(move |x| (x, y))) {
+                let (column, row) = match degrees {
+                    90 => (59 - y, 80 + x),
+                    180 => (59 - x, 79 - y),
+                    _ => (60 + y, 79 - x),
+                };
+                let before = pixel(&upright, 60 + x, 80 + y);
+                let after = pixel(&frame, column, row);
+                let is_same = (0..3).all(|i| before[i].abs_diff(after[i]) <= 2);
+                assert!(is_same, "{degrees} at ({x}, {y}): {before:?} {after:?}");
+                lit += usize::from(before != [0; 3]);
+            }
+            assert!(lit > 100, "{lit}");
+        }
+    }
+
+    #[test]
+    fn turned_text_keeps_its_anchor() {
+        for align in ["left", "center", "right"] {
+            let [short, long] = ["HH", "HHHH"].map(|text| {
+                let [_, top, _, bottom] = edges(&*turned_label(text, [60, 80], align, 90));
+                [top, bottom]
+            });
+            assert!(long[1] - long[0] > short[1] - short[0] + 20, "{align}");
+            let (moved, at_most) = match align {
+                "left" => (long[0] - short[0], 1),
+                "right" => (long[1] - short[1], 1),
+                _ => (long[0] + long[1] - short[0] - short[1], 2),
+            };
+            assert!(moved.abs() <= at_most, "{align}: {short:?} {long:?}");
+        }
+    }
+
+    #[test]
+    fn a_selection_turns_around_the_anchor() {
+        let [left, top, right, bottom] = edges(&*turned_label("Hg", [60, 80], "left", 0));
+        let selection = turned_label("Hg", [60, 80], "left", 90)
+            .selection()
+            .unwrap();
+        let turned = |x: i32, y: i32| [f64::from(60 - (y - 80)), f64::from(80 + (x - 60))];
+        let corners = [(left, top), (right, top), (right, bottom), (left, bottom)];
+        assert_eq!(selection.corners, corners.map(|(x, y)| turned(x, y)));
+        assert_eq!(selection.pivot, [60.0, 80.0]);
+        assert_eq!(turned_label("   ", [60, 80], "left", 90).selection(), None);
+    }
+
+    #[test]
+    fn turned_text_leaves_no_marks() {
+        for degrees in [30, -90] {
+            for align in ["left", "center", "right"] {
+                let toml = label("{a/x|0}%", [60, 80], align, "#ffffff80");
+                let elements = format!("{toml}rotation = {degrees}");
+                assert_leaves_no_marks(&elements, &[100.0, 5.0, 42.0]);
+            }
+        }
+    }
+
+    #[test]
+    fn full_turns_change_nothing() {
+        let upright = draw(&*turned_label("g8%", [60, 80], "center", 0), SCREEN);
+        for degrees in [360, -360] {
+            let turned = turned_label("g8%", [60, 80], "center", degrees);
+            assert!(draw(&*turned, SCREEN) == upright, "{degrees}");
+        }
+        let plain = build(&label("g8%", [60, 80], "center", "#ffffff"));
+        assert!(draw(&*plain, SCREEN) == upright);
+    }
+
+    #[test]
+    fn parts_equal_the_whole() {
+        let toml = label("Hg8%Hg8%", [50, 110], "left", "#ffffff80");
+        let turned = build(&format!("{toml}rotation = 30\n"));
+        assert!(edges(&*turned)[2] > i32::from(SCREEN.width));
+        assert_parts_equal_the_whole(&*turned, "a turned text");
+    }
+
+    #[test]
+    fn turned_extremes_do_not_panic() {
+        let part = Rect {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 8,
+        };
+        for at in [[i32::MIN, i32::MAX], [i32::MAX, i32::MIN]] {
+            let turned = turned_label("Hg", at, "center", 45);
+            assert!(turned.bounds().is_some());
+            assert!(turned.selection().is_some());
+            draw(&*turned, part);
+        }
     }
 }

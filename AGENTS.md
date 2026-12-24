@@ -36,7 +36,8 @@ owner's settings.
 - `crates/lrs-theme`: theme files, value formatting, rendering and finding changed rectangles. To
   add an element kind, write one file in `src/element/` with its `KIND` and add it to
   `element_kinds()`; the loader and the scene never name a kind. Kinds that a menu shows together share
-  a `KindGroup`, as in `src/element/shapes/`.
+  a `KindGroup`, as in `src/element/shapes/`. A kind that can be turned has the shared `ROTATION`
+  property and, if it has a box, draws through `Placement`.
 - `themes/`: one folder per theme, each with a `theme.toml`.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
   `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.

@@ -58,10 +58,21 @@ pub enum Role {
     Resize,
     /// Handles in the element's corners.
     Round,
-    /// Turns the box of the `Move` and `Resize` properties around its center, in degrees clockwise.
-    /// At quarter turns it may move by half a pixel to keep sharp edges.
+    /// Degrees clockwise. The element's selection() has the point it turns around.
     Rotate,
 }
+
+pub(crate) const ROTATION: Property = Property {
+    key: "rotation",
+    name: "Rotation",
+    control: Control::Number {
+        lowest: Lowest::AtLeast(-360.0),
+        at_most: 360.0,
+    },
+    role: Role::Rotate,
+    default: Some("0"),
+    initial: None,
+};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged, expecting = "a number or a sensor id")]

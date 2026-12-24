@@ -15,6 +15,7 @@ pub use property::{Control, Limit, Lowest, Property, Role, Values};
 
 use crate::assets::Assets;
 use crate::frame::{Frame, clip};
+use crate::placement::Placement;
 use crate::theme::ThemeError;
 
 /// Makes an element for a screen of the given size.
@@ -60,6 +61,16 @@ pub fn element_kinds() -> &'static [ElementKind] {
     ]
 }
 
+/// The frame that an editor draws around an element, in pixels of the screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Selection {
+    /// Clockwise, starting with the one that is top left before turning.
+    pub corners: [[f64; 2]; 4],
+    /// The point it turns around. At quarter turns a box may move by half a pixel to keep sharp edges,
+    /// and this point with it.
+    pub pivot: [f64; 2],
+}
+
 /// One element on the screen. If its values name no sensor, it is drawn once and never changes.
 pub trait Element: Send {
     fn set_values(&mut self, _snapshot: &Snapshot, _now: Instant) {}
@@ -84,6 +95,12 @@ pub trait Element: Send {
     /// for each; empty without one.
     fn corners(&self) -> Vec<Corner> {
         Vec::new()
+    }
+
+    /// `None` if it shows nothing. By default the upright bounds and their center.
+    fn selection(&self) -> Option<Selection> {
+        let Area { at, size } = self.bounds()?;
+        Some(Placement::new(at, size, 0.0).selection())
     }
 }
 
@@ -116,6 +133,7 @@ pub(crate) fn on_screen([x, y]: [i32; 2], size: Size, screen: Size) -> Option<Re
 pub(crate) mod tests {
     use std::collections::HashSet;
     use std::path::Path;
+    use std::time::Duration;
 
     use lrs_lcd::{Info, PixelFormat, Update};
     use lrs_sensors::{Group, GroupKind, Kind};
@@ -129,13 +147,104 @@ pub(crate) mod tests {
 
     /// Builds the one element that `toml` describes, for a screen of 120x160.
     pub(crate) fn build(toml: &str) -> Box<dyn Element> {
+        build_in(Path::new(""), toml)
+    }
+
+    /// Like [`build`], with the files of the theme in `dir`.
+    pub(crate) fn build_in(dir: &Path, toml: &str) -> Box<dyn Element> {
         let toml = format!(
             "{HEAD}[[element]]\n{}",
             toml.trim_start_matches("[[element]]\n")
         );
-        let theme = Theme::parse(&toml, Path::new(""), &fonts()).unwrap();
+        let theme = Theme::parse(&toml, dir, &fonts()).unwrap();
         let ElementSpec { kind, values } = &theme.elements[0];
         (kind.build)(values, &mut Assets::default(), theme.size).unwrap()
+    }
+
+    pub(crate) const SCREEN: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 160,
+    };
+
+    /// Draws the part inside `area` on black.
+    pub(crate) fn draw(element: &dyn Element, area: Rect) -> Frame {
+        let size = Size {
+            width: area.width,
+            height: area.height,
+        };
+        let mut frame = Frame::new(size, [0; 3]);
+        element.draw(&mut frame, area);
+        frame
+    }
+
+    /// Draws tiles of 7x11 and compares each with the same part of the whole.
+    pub(crate) fn assert_parts_equal_the_whole(element: &dyn Element, name: &str) {
+        let whole = draw(element, SCREEN);
+        assert!(whole != Frame::new(whole.size(), [0; 3]), "{name}");
+        for y in (0..SCREEN.height).step_by(11) {
+            for x in (0..SCREEN.width).step_by(7) {
+                let tile = Rect {
+                    x,
+                    y,
+                    width: 7.min(SCREEN.width - x),
+                    height: 11.min(SCREEN.height - y),
+                };
+                let part = draw(element, tile);
+                assert!(part == whole.crop(tile), "{name} at ({x}, {y})");
+            }
+        }
+    }
+
+    /// Shows `values` of the sensor `a/x` one after another, each with its animation, and compares
+    /// the end with a new scene that only ever showed the last one. `elements` is TOML.
+    pub(crate) fn assert_leaves_no_marks(elements: &str, values: &[f64]) {
+        // The first bar keeps what follows out of the background picture, so that is redrawn in
+        // pieces.
+        let toml = format!(
+            "{HEAD}[[element]]\ntype = \"bar\"\nsensor = \"a/x\"\nat = [0, 150]\n\
+             size = [100, 4]\ncolor = \"#ffffff\"\n{elements}"
+        );
+        let scene = || {
+            let theme = Theme::parse(&toml, Path::new(""), &fonts()).unwrap();
+            let info = Info {
+                size: theme.size,
+                format: PixelFormat::Rgb565,
+                update: Update::Rects {
+                    command_cost: 11,
+                    max_pixels: 1000,
+                },
+            };
+            Scene::new(theme, info).unwrap()
+        };
+        let reading = |value| {
+            let mut group = Group::new("a", GroupKind::Cpu, "A");
+            group.number("x", "x", Kind::Load, Some(value));
+            Snapshot {
+                groups: vec![group],
+                diagnostics: vec![],
+            }
+        };
+        let mut moved = scene();
+        let mut now = Instant::now();
+        for &value in values {
+            moved.set_values(&reading(value), now);
+            let end = now + ANIMATION;
+            while now < end {
+                moved.render(now);
+                now += Duration::from_millis(30);
+            }
+            moved.render(now);
+        }
+        assert_eq!(moved.next_frame(), None);
+
+        let mut fresh = scene();
+        fresh.set_values(&reading(*values.last().unwrap()), now);
+        fresh.render(now);
+        fresh.invalidate();
+        fresh.render(now + ANIMATION);
+        assert!(moved.frame() == fresh.frame());
     }
 
     /// A kind that no other code knows.
@@ -318,42 +427,83 @@ pub(crate) mod tests {
 
         for kind in every_kind() {
             let key = kind.key;
-            let mut toml = String::new();
-            for property in kind.properties {
-                let value = property.initial.or(property.default).unwrap_or("\"a.png\"");
-                toml += &format!("{} = {value}\n", property.key);
-            }
-            let folders = property::Folders {
-                theme: &folder.0,
-                fonts: &fonts(),
+            let is_turnable = kind.properties.iter().any(|p| p.role == Role::Rotate);
+            let turns: &[Option<i32>] = if is_turnable {
+                &[None, Some(30), Some(90)]
+            } else {
+                &[None]
             };
-            let values = Values::read(kind.properties, toml.parse().unwrap(), folders)
-                .unwrap_or_else(|err| panic!("{key}: {err}"));
-            let mut element = (kind.build)(&values, &mut Assets::default(), screen).unwrap();
-            let now = Instant::now();
-            element.set_values(&snapshot(values.sensors()), now);
-            element.advance(now);
-            element.advance(now + ANIMATION);
-            assert_eq!(element.moving_since(), None, "{key}");
+            for &turn in turns {
+                let name = format!("{key}, turned by {turn:?}");
+                let mut toml = String::new();
+                for property in kind.properties {
+                    let value = match turn {
+                        Some(degrees) if property.role == Role::Rotate => degrees.to_string(),
+                        _ => {
+                            let value = property.initial.or(property.default);
+                            value.unwrap_or("\"a.png\"").to_owned()
+                        }
+                    };
+                    toml += &format!("{} = {value}\n", property.key);
+                }
+                let folders = property::Folders {
+                    theme: &folder.0,
+                    fonts: &fonts(),
+                };
+                let values = Values::read(kind.properties, toml.parse().unwrap(), folders)
+                    .unwrap_or_else(|err| panic!("{name}: {err}"));
+                let mut element = (kind.build)(&values, &mut Assets::default(), screen).unwrap();
+                let now = Instant::now();
+                element.set_values(&snapshot(values.sensors()), now);
+                element.advance(now);
+                element.advance(now + ANIMATION);
+                assert_eq!(element.moving_since(), None, "{name}");
 
-            let mut frame = Frame::new(screen, [0; 3]);
-            element.draw(&mut frame, whole);
-            let Area {
-                at: [left, top],
-                size,
-            } = element.bounds().unwrap();
-            let columns = left..left + i32::from(size.width);
-            let rows = top..top + i32::from(size.height);
-            let drawn: Vec<_> = (0..screen.height)
-                .flat_map(|y| (0..screen.width).map(move |x| (x, y)))
-                .filter(|&(x, y)| frame.pixel(x, y) != [0; 3])
-                .collect();
-            let is_round = kind.properties.iter().any(|p| p.role == Role::Round);
-            assert_eq!(element.corners().is_empty(), !is_round, "{key}");
-            assert!(!drawn.is_empty(), "{key} draws nothing");
-            for (x, y) in drawn {
-                let is_inside = columns.contains(&x.into()) && rows.contains(&y.into());
-                assert!(is_inside, "{key} draws outside its bounds at ({x}, {y})");
+                let mut frame = Frame::new(screen, [0; 3]);
+                element.draw(&mut frame, whole);
+                let Area {
+                    at: [left, top],
+                    size,
+                } = element.bounds().unwrap();
+                let columns = left..left + i32::from(size.width);
+                let rows = top..top + i32::from(size.height);
+                let drawn: Vec<_> = (0..screen.height)
+                    .flat_map(|y| (0..screen.width).map(move |x| (x, y)))
+                    .filter(|&(x, y)| frame.pixel(x, y) != [0; 3])
+                    .collect();
+                let is_round = kind.properties.iter().any(|p| p.role == Role::Round);
+                assert_eq!(element.corners().is_empty(), !is_round, "{name}");
+                assert!(!drawn.is_empty(), "{name} draws nothing");
+                for (x, y) in drawn {
+                    let is_inside = columns.contains(&x.into()) && rows.contains(&y.into());
+                    assert!(is_inside, "{name} draws outside its bounds at ({x}, {y})");
+                }
+
+                if is_turnable {
+                    let corners = element.selection().unwrap().corners;
+                    let [dx, dy] = [0, 1].map(|i| corners[1][i] - corners[0][i]);
+                    let (sine, cosine) = f64::from(turn.unwrap_or(0)).to_radians().sin_cos();
+                    let length = dx.hypot(dy);
+                    let off = (dx - length * cosine).hypot(dy - length * sine);
+                    assert!(off < 1e-9 * length, "{name}: its selection is not turned");
+                }
+
+                if turn.is_none() {
+                    let [left, top] = [left, top].map(f64::from);
+                    let [width, height] = [size.width, size.height].map(f64::from);
+                    let [right, bottom] = [left + width, top + height];
+                    // Text turns around its `at`, the other kinds around their center.
+                    let pivot = if key == "text" {
+                        values.position("at").map(f64::from)
+                    } else {
+                        [left + width / 2.0, top + height / 2.0]
+                    };
+                    let expected = Selection {
+                        corners: [[left, top], [right, top], [right, bottom], [left, bottom]],
+                        pivot,
+                    };
+                    assert_eq!(element.selection(), Some(expected), "{name}");
+                }
             }
         }
     }
@@ -386,12 +536,6 @@ pub(crate) mod tests {
             );
             let turned: Vec<_> = with_role(Role::Rotate).map(|p| p.control).collect();
             assert!(matches!(turned[..], [] | [Control::Number { .. }]), "{key}");
-            if !turned.is_empty() {
-                assert!(
-                    with_role(Role::Resize).any(|p| p.control == Control::Size),
-                    "{key}"
-                );
-            }
             if let Some(group) = kind.group {
                 assert!(!group.key.is_empty() && !group.name.is_empty(), "{key}");
                 match groups.iter().find(|known| known.key == group.key) {

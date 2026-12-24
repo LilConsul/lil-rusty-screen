@@ -57,10 +57,7 @@ impl Frame {
             for column in columns.clone() {
                 let source_x = (column as i64 - i64::from(x)) as usize;
                 let source_y = (row as i64 - i64::from(y)) as usize;
-                let start = (source_y * usize::from(image.size.width) + source_x) * 4;
-                let mut color = [0; 4];
-                color.copy_from_slice(&image.rgba[start..start + 4]);
-                self.blend_inside(column, row, color);
+                self.blend_inside(column, row, image.pixel(source_x, source_y));
             }
         }
     }
@@ -204,6 +201,45 @@ impl Picture {
     pub fn size(&self) -> Size {
         self.size
     }
+
+    /// The color at a point in pixels from the top left, mixed from the four nearest pixels.
+    /// Beyond the picture its edge pixels continue.
+    pub(crate) fn sample(&self, point: [f64; 2]) -> [u8; 4] {
+        let last = [self.size.width, self.size.height].map(|side| usize::from(side) - 1);
+        // Measured from the center of the first pixel.
+        let from = [0, 1].map(|i| (point[i] - 0.5).clamp(0.0, last[i] as f64));
+        let first = from.map(|value| value as usize);
+        let [right, down] = [0, 1].map(|i| from[i] - first[i] as f64);
+
+        // Colors count as much as they are opaque, or those of transparent pixels would show.
+        let mut color = [0.0; 3];
+        let mut opacity = 0.0;
+        for (row, row_share) in [(0, 1.0 - down), (1, down)] {
+            for (column, column_share) in [(0, 1.0 - right), (1, right)] {
+                let [r, g, b, alpha] = self.pixel(
+                    (first[0] + column).min(last[0]),
+                    (first[1] + row).min(last[1]),
+                );
+                let weight = f64::from(alpha) * row_share * column_share;
+                for (sum, channel) in color.iter_mut().zip([r, g, b]) {
+                    *sum += f64::from(channel) * weight;
+                }
+                opacity += weight;
+            }
+        }
+        if opacity == 0.0 {
+            return [0; 4];
+        }
+        let [r, g, b] = color.map(|sum| (sum / opacity).round() as u8);
+        [r, g, b, opacity.round() as u8]
+    }
+
+    fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
+        let start = (y * usize::from(self.size.width) + x) * 4;
+        let mut color = [0; 4];
+        color.copy_from_slice(&self.rgba[start..start + 4]);
+        color
+    }
 }
 
 fn broken(error: png::DecodingError) -> io::Error {
@@ -312,6 +348,19 @@ mod tests {
         frame.draw(i32::MAX, i32::MAX, &image);
         frame.draw(i32::MIN, i32::MIN, &image);
         assert_eq!(frame.pixel(1, 1), BLACK);
+    }
+
+    #[test]
+    fn sample_mixes_neighbors() {
+        let file = TempFile::new("sample");
+        let data = [200, 100, 50, 255, 0, 0, 0, 0];
+        write(&file, (2, 1, ColorType::Rgba, BitDepth::Eight), &data);
+        let image = Picture::load(&file.0).unwrap();
+
+        assert_eq!(image.sample([0.5, 0.5]), [200, 100, 50, 255]);
+        assert_eq!(image.sample([1.5, 0.5]), [0; 4]);
+        assert_eq!(image.sample([1.0, 0.5]), [200, 100, 50, 128]);
+        assert_eq!(image.sample([-9.0, 9.0]), [200, 100, 50, 255]);
     }
 
     #[test]

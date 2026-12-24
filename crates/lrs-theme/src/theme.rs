@@ -471,16 +471,16 @@ track = "#222734"
             (
                 add(BAR, "width = 1"),
                 "unknown field `width`, expected one of `sensor`, `at`, `size`, `range`, `color`, \
-                 `track`, `direction`",
+                 `track`, `direction`, `rotation`",
             ),
             (
                 add(TEXT, "size = 1"),
                 "unknown field `size`, expected one of `text`, `at`, `align`, `font`, `font_size`, \
-                 `color`",
+                 `color`, `rotation`",
             ),
             (
                 add(IMAGE, "size = [1, 1]"),
-                "unknown field `size`, expected `path` or `at`",
+                "unknown field `size`, expected one of `path`, `at`, `rotation`",
             ),
             (BAR.replace("at = [0, 0]\n", ""), "missing field `at`"),
             (BAR.replace("type = \"bar\"\n", ""), "missing `type`"),
@@ -533,7 +533,7 @@ track = "#222734"
             (
                 add(BAR, "\"a\\nb\" = 1"),
                 "unknown field `a b`, expected one of `sensor`, `at`, `size`, `range`, `color`, \
-                 `track`, `direction`",
+                 `track`, `direction`, `rotation`",
             ),
             (TEXT.replace("a.ttf", "b.ttf"), "file \"b.ttf\" not found"),
             (

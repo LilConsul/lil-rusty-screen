@@ -30,7 +30,7 @@ Below, **monitor** is that light background program and **editor** is the new on
 - Editing themes with AI. The owner wants it later; see "Room for later".
 - Gauges, line graphs and spectrum elements. Shapes are designed in `2026-12-24-shapes-design.md`.
 - New display drivers; scaling a theme to another display size.
-- A layer list, grouping, multiple selection, turning of text, bars and images.
+- A layer list, grouping, multiple selection.
 - An installer, updates, sharing themes. Some sensor ids name one particular disk or network card,
   so a theme may need its sensors picked again on another PC.
 - Translations other than English.
@@ -243,6 +243,8 @@ two halves of the window stay as approved **(call)**.
   corners and a button opens four.
 - **Turning** starts just outside a corner of an element that can be turned; Shift keeps to steps of 15°. The
   frame and its handles turn too, and resizing keeps the opposite corner in place. The panel has the angle.
+  The element itself gives the corners of its frame and the point it turns around: text turns around its
+  `at`, everything else around its center.
 - **Keys:** arrows move by 1 pixel and Shift+arrows by 10, Delete, Ctrl+Z, Ctrl+Y, Ctrl+D to duplicate,
   Ctrl+S.
 - **A bad value** in a field, such as an unfinished `{cpu/lo`, is explained under the field. The
@@ -313,7 +315,8 @@ pub trait Element {
     fn set_values(&mut self, snapshot: &Snapshot, now: Instant);
     fn advance(&mut self, now: Instant) -> Option<Rect>;   // what has to be drawn again
     fn is_moving(&self) -> bool;
-    fn bounds(&self) -> Rect;                              // for selecting and snapping
+    fn bounds(&self) -> Rect;                              // for snapping
+    fn selection(&self) -> Option<Selection>;              // the frame's corners and its turning point
     fn corners(&self) -> Vec<Corner>;                      // for the round handles; often none
     fn draw(&self, target: &mut Frame, area: Rect);
 }
