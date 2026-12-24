@@ -15,6 +15,7 @@ lrs-lcd = { path = "crates/lrs-lcd" }
 lrs-sensors = { path = "crates/lrs-sensors" }
 lrs-theme = { path = "crates/lrs-theme" }
 
+ab_glyph = "0.2.33"
 nvml-wrapper = "0.13.0"
 png = "0.18.1"
 serde = { version = "1.0.230", features = ["derive"] }

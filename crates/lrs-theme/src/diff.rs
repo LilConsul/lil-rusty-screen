@@ -83,7 +83,7 @@ fn join(rects: Vec<Rect>, command_cost: u32) -> Vec<Rect> {
     joined
 }
 
-fn union(a: Rect, b: Rect) -> Rect {
+pub(crate) fn union(a: Rect, b: Rect) -> Rect {
     let x = a.x.min(b.x);
     let y = a.y.min(b.y);
     Rect {

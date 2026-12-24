@@ -10,6 +10,9 @@ use toml::Spanned;
 
 use crate::template::{Template, check_id};
 
+/// Bigger glyphs would take many megabytes to draw.
+const MAX_FONT_SIZE: f32 = 1000.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
     pub name: String,
@@ -40,6 +43,7 @@ pub struct Text {
     pub at: [i32; 2],
     pub align: Align,
     pub font: PathBuf,
+    /// Pixels per em.
     pub font_size: f32,
     pub color: [u8; 4],
 }
@@ -107,6 +111,16 @@ impl fmt::Display for ThemeError {
 
 impl std::error::Error for ThemeError {}
 
+impl ThemeError {
+    pub(crate) fn new(file: &Path, reason: impl fmt::Display) -> Self {
+        Self {
+            file: file.to_owned(),
+            line: None,
+            reason: reason.to_string(),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawTheme {
@@ -155,13 +169,7 @@ impl Theme {
         let file = dir.join("theme.toml");
         let text = match fs::read_to_string(&file) {
             Ok(text) => text,
-            Err(err) => {
-                return Err(ThemeError {
-                    file,
-                    line: None,
-                    reason: err.to_string(),
-                });
-            }
+            Err(err) => return Err(ThemeError::new(&file, err)),
         };
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let error = |span: Option<Range<usize>>, reason: String| ThemeError {
@@ -231,8 +239,10 @@ fn fields<T: DeserializeOwned>(table: toml::Table) -> Result<T, String> {
 
 impl RawText {
     fn resolve(self, dir: &Path, system_fonts: &Path) -> Result<Text, String> {
-        if !(self.font_size.is_finite() && self.font_size > 0.0) {
-            return Err("`font_size` must be above zero".into());
+        if !(self.font_size > 0.0 && self.font_size <= MAX_FONT_SIZE) {
+            return Err(format!(
+                "`font_size` must be above 0 and at most {MAX_FONT_SIZE}"
+            ));
         }
         Ok(Text {
             template: Template::parse(&self.text)?,
@@ -584,6 +594,10 @@ track = "#222734"
             (format!("{bar}\nrange = [0, inf]"), "range"),
             (text.replace("a.ttf", "b.ttf"), "b.ttf"),
             (text.replace("font_size = 1", "font_size = 0"), "font_size"),
+            (
+                text.replace("font_size = 1", "font_size = 1001"),
+                "font_size",
+            ),
             (text.replace("text = \"a\"", "text = \"{\""), "{"),
         ] {
             let message = folder.error(&format!("{first}\n[[element]]\n{element}\n"));

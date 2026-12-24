@@ -79,6 +79,25 @@ impl Frame {
         rows
     }
 
+    pub(crate) fn crop(&self, rect: Rect) -> Self {
+        Self {
+            size: Size {
+                width: rect.width,
+                height: rect.height,
+            },
+            rgb: self.copy_rect(rect),
+        }
+    }
+
+    /// Replaces the pixels at `(x, y)` with `part`, which must fit inside the frame.
+    pub(crate) fn paste(&mut self, x: u16, y: u16, part: &Self) {
+        let width = usize::from(part.size.width) * 3;
+        for (row, pixels) in part.rgb.chunks_exact(width).enumerate() {
+            let start = self.offset(x.into(), usize::from(y) + row);
+            self.rgb[start..start + width].copy_from_slice(pixels);
+        }
+    }
+
     pub fn write_png(&self, path: &Path) -> io::Result<()> {
         let file = BufWriter::new(File::create(path)?);
         let mut encoder = Encoder::new(file, self.size.width.into(), self.size.height.into());
@@ -104,7 +123,7 @@ impl Frame {
 }
 
 /// The part of `start..start + length` that lies in `0..limit`.
-fn clip(start: i32, length: u16, limit: u16) -> Range<usize> {
+pub(crate) fn clip(start: i32, length: u16, limit: u16) -> Range<usize> {
     let end = i64::from(start) + i64::from(length);
     let clamp = |value: i64| value.clamp(0, limit.into()) as usize;
     clamp(start.into())..clamp(end)
@@ -283,6 +302,26 @@ mod tests {
             height: 2,
         };
         assert_eq!(frame.copy_rect(rect), [1, 2, 3, 0, 0, 0, 0, 0, 0, 4, 5, 6]);
+    }
+
+    #[test]
+    fn a_crop_pasted_elsewhere_moves_its_pixels() {
+        let mut frame = Frame::new(size(4, 3), BLACK);
+        frame.blend(1, 0, [1, 2, 3, 255]);
+        frame.blend(2, 1, [4, 5, 6, 255]);
+        let part = frame.crop(Rect {
+            x: 1,
+            y: 0,
+            width: 2,
+            height: 2,
+        });
+        let mut copy = Frame::new(size(4, 3), [9; 3]);
+        copy.paste(2, 1, &part);
+        assert_eq!(copy.pixel(2, 1), [1, 2, 3]);
+        assert_eq!(copy.pixel(3, 1), BLACK);
+        assert_eq!(copy.pixel(3, 2), [4, 5, 6]);
+        assert_eq!(copy.pixel(1, 1), [9; 3]);
+        assert_eq!(copy.pixel(2, 0), [9; 3]);
     }
 
     #[test]
