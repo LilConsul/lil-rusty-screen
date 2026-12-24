@@ -27,7 +27,9 @@ opens it too, so ask the owner before you run them.
 - `crates/lrs-lcd`: display drivers (the `Display` trait and the revision A serial protocol). To
   support a new display, implement `Display` and add a `Model` to the list in `models()`; the
   program never names a model.
-- `crates/lrs-theme`: theme files, value formatting, rendering and finding changed rectangles.
+- `crates/lrs-theme`: theme files, value formatting, rendering and finding changed rectangles. To
+  add an element kind, write one file in `src/element/` with its `KIND` and add it to
+  `element_kinds()`; the loader and the scene never name a kind.
 - `themes/`: one folder per theme, each with a `theme.toml`.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
   `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.

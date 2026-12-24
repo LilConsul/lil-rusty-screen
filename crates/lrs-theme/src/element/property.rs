@@ -1,0 +1,411 @@
+use std::path::{Component, Path, PathBuf};
+
+use lrs_lcd::Size;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+use crate::template::{Template, check_id};
+
+/// One setting of an element kind, as a theme file writes it and an editor shows it.
+#[derive(Debug)]
+pub struct Property {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub control: Control,
+    pub role: Role,
+    /// TOML for a missing key; `None` makes the key required.
+    pub default: Option<&'static str>,
+    /// TOML that a new element starts with instead of `default`. With neither, the user must choose.
+    pub initial: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum Control {
+    Template,
+    Sensor,
+    /// Two limits, each a number or a sensor.
+    Range,
+    Number {
+        above: f64,
+        at_most: f64,
+    },
+    Color,
+    /// Keys with their English names.
+    Choice(&'static [(&'static str, &'static str)]),
+    Image,
+    Font,
+    Position,
+    Size,
+}
+
+/// What dragging an element, or its resize handle, changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Plain,
+    Move,
+    Resize,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged, expecting = "a number or a sensor id")]
+pub enum Limit {
+    Number(f64),
+    Sensor(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Setting {
+    Template(Template),
+    Sensor(String),
+    Range([Limit; 2]),
+    Number(f64),
+    Color([u8; 4]),
+    Choice(&'static str),
+    File(PathBuf),
+    Position([i32; 2]),
+    Size(Size),
+}
+
+/// The checked properties of one element, in the order of its description.
+///
+/// The getters panic if the description has no such key of that type: a bug in the kind.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Values(Vec<(&'static str, Setting)>);
+
+/// Where files named in a theme are looked up.
+#[derive(Clone, Copy)]
+pub(crate) struct Folders<'a> {
+    pub theme: &'a Path,
+    pub fonts: &'a Path,
+}
+
+impl Values {
+    pub(crate) fn read(
+        properties: &'static [Property],
+        mut table: toml::Table,
+        folders: Folders<'_>,
+    ) -> Result<Self, String> {
+        let is_known = |key: &str| properties.iter().any(|property| property.key == key);
+        if let Some(key) = table.keys().find(|key| !is_known(key)) {
+            let known = expected(properties.iter().map(|property| property.key));
+            return Err(format!("unknown field `{key}`, {known}"));
+        }
+        let read = |property: &'static Property| {
+            let value = match (table.remove(property.key), property.default) {
+                (Some(value), _) => value,
+                (None, Some(default)) => default.parse().expect("a default is valid TOML"),
+                (None, None) => return Err(format!("missing field `{}`", property.key)),
+            };
+            Ok((property.key, property.read(value, folders)?))
+        };
+        properties
+            .iter()
+            .map(read)
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+
+    /// Every sensor id in templates, sensors and ranges, in order, repeats included.
+    pub fn sensors(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().flat_map(|(_, setting)| match setting {
+            Setting::Template(template) => template.sensors().collect(),
+            Setting::Sensor(id) => vec![id.as_str()],
+            Setting::Range(limits) => {
+                let id = |limit| match limit {
+                    &Limit::Number(_) => None,
+                    Limit::Sensor(id) => Some(id.as_str()),
+                };
+                limits.iter().filter_map(id).collect()
+            }
+            _ => Vec::new(),
+        })
+    }
+
+    pub fn template(&self, key: &str) -> &Template {
+        self.get(key, |setting| match setting {
+            Setting::Template(template) => Some(template),
+            _ => None,
+        })
+    }
+
+    pub fn sensor(&self, key: &str) -> &str {
+        self.get(key, |setting| match setting {
+            Setting::Sensor(id) => Some(id.as_str()),
+            _ => None,
+        })
+    }
+
+    pub fn range(&self, key: &str) -> &[Limit; 2] {
+        self.get(key, |setting| match setting {
+            Setting::Range(limits) => Some(limits),
+            _ => None,
+        })
+    }
+
+    pub fn number(&self, key: &str) -> f64 {
+        self.get(key, |setting| match setting {
+            Setting::Number(number) => Some(*number),
+            _ => None,
+        })
+    }
+
+    /// RGBA.
+    pub fn color(&self, key: &str) -> [u8; 4] {
+        self.get(key, |setting| match setting {
+            Setting::Color(color) => Some(*color),
+            _ => None,
+        })
+    }
+
+    pub fn choice(&self, key: &str) -> &'static str {
+        self.get(key, |setting| match setting {
+            Setting::Choice(choice) => Some(*choice),
+            _ => None,
+        })
+    }
+
+    /// The full path of an image or a font.
+    pub fn file(&self, key: &str) -> &Path {
+        self.get(key, |setting| match setting {
+            Setting::File(path) => Some(path.as_path()),
+            _ => None,
+        })
+    }
+
+    pub fn position(&self, key: &str) -> [i32; 2] {
+        self.get(key, |setting| match setting {
+            Setting::Position(at) => Some(*at),
+            _ => None,
+        })
+    }
+
+    pub fn size(&self, key: &str) -> Size {
+        self.get(key, |setting| match setting {
+            Setting::Size(size) => Some(*size),
+            _ => None,
+        })
+    }
+
+    fn get<'a, T>(&'a self, key: &str, pick: impl Fn(&'a Setting) -> Option<T>) -> T {
+        self.0
+            .iter()
+            .find(|(known, _)| *known == key)
+            .and_then(|(_, setting)| pick(setting))
+            .unwrap_or_else(|| panic!("the kind does not describe `{key}` like this"))
+    }
+}
+
+impl Property {
+    fn read(&self, value: toml::Value, folders: Folders<'_>) -> Result<Setting, String> {
+        let key = self.key;
+        Ok(match self.control {
+            Control::Template => {
+                Setting::Template(Template::parse(&self.convert::<String>(value)?)?)
+            }
+            Control::Sensor => {
+                let id: String = self.convert(value)?;
+                check_id(&id)?;
+                Setting::Sensor(id)
+            }
+            Control::Range => {
+                let limits: [Limit; 2] = self.convert(value)?;
+                for limit in &limits {
+                    match limit {
+                        Limit::Number(n) if !n.is_finite() => {
+                            return Err(format!("`{key}` limits must be finite"));
+                        }
+                        Limit::Number(_) => {}
+                        Limit::Sensor(id) => check_id(id)?,
+                    }
+                }
+                Setting::Range(limits)
+            }
+            Control::Number { above, at_most } => {
+                let number = f64::from(self.convert::<f32>(value)?);
+                if !(number > above && number <= at_most) {
+                    return Err(format!(
+                        "`{key}` must be above {above} and at most {at_most}"
+                    ));
+                }
+                Setting::Number(number)
+            }
+            Control::Color => Setting::Color(color(&self.convert::<String>(value)?)?),
+            Control::Choice(choices) => {
+                let text: String = self.convert(value)?;
+                let mut keys = choices.iter().map(|&(key, _)| key);
+                match keys.clone().find(|key| *key == text) {
+                    Some(choice) => Setting::Choice(choice),
+                    None => {
+                        let known = expected(&mut keys);
+                        return Err(format!("unknown variant `{text}`, {known} in `{key}`"));
+                    }
+                }
+            }
+            Control::Image => {
+                Setting::File(find_file(folders.theme, &self.convert::<String>(value)?)?)
+            }
+            Control::Font => {
+                let name: String = self.convert(value)?;
+                Setting::File(find_font(folders.theme, folders.fonts, &name)?)
+            }
+            Control::Position => Setting::Position(self.convert(value)?),
+            Control::Size => Setting::Size(non_zero(key, self.convert(value)?)?),
+        })
+    }
+
+    fn convert<T: DeserializeOwned>(&self, value: toml::Value) -> Result<T, String> {
+        value
+            .try_into()
+            .map_err(|err: toml::de::Error| format!("{} in `{}`", err.message(), self.key))
+    }
+}
+
+fn expected(keys: impl Iterator<Item = &'static str>) -> String {
+    let keys: Vec<_> = keys.map(|key| format!("`{key}`")).collect();
+    match &keys[..] {
+        [_, _] => format!("expected {}", keys.join(" or ")),
+        _ => format!("expected one of {}", keys.join(", ")),
+    }
+}
+
+pub(crate) fn non_zero(key: &str, [width, height]: [u16; 2]) -> Result<Size, String> {
+    if width == 0 || height == 0 {
+        return Err(format!("`{key}` must not be zero"));
+    }
+    Ok(Size { width, height })
+}
+
+pub(crate) fn color(text: &str) -> Result<[u8; 4], String> {
+    let bad = || format!("bad color {text:?}: expected #rrggbb or #rrggbbaa");
+    let digits = text.strip_prefix('#').ok_or_else(bad)?;
+    // `from_str_radix` alone would accept a sign.
+    if !matches!(digits.len(), 6 | 8) || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(bad());
+    }
+    let mut rgba = [255; 4];
+    for (channel, at) in rgba.iter_mut().zip((0..digits.len()).step_by(2)) {
+        *channel = u8::from_str_radix(&digits[at..at + 2], 16).map_err(|_| bad())?;
+    }
+    Ok(rgba)
+}
+
+fn inside(name: &str) -> Result<&Path, String> {
+    let path = Path::new(name);
+    let stays = path
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    if stays {
+        Ok(path)
+    } else {
+        Err(format!("{name:?} is outside the theme folder"))
+    }
+}
+
+pub(crate) fn find_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let path = dir.join(inside(name)?);
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(format!("file {name:?} not found"))
+    }
+}
+
+fn find_font(dir: &Path, system_fonts: &Path, name: &str) -> Result<PathBuf, String> {
+    find_file(dir, name).or_else(|error| {
+        let path = Path::new(name);
+        let system = system_fonts.join(path);
+        if path.file_name() == Some(path.as_os_str()) && system.is_file() {
+            Ok(system)
+        } else {
+            Err(error)
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn property(
+        key: &'static str,
+        control: Control,
+        default: Option<&'static str>,
+    ) -> Property {
+        Property {
+            key,
+            name: key,
+            control,
+            role: Role::Plain,
+            default,
+            initial: None,
+        }
+    }
+
+    fn read(properties: &'static [Property], toml: &str) -> Result<Values, String> {
+        let folder = Path::new("");
+        let folders = Folders {
+            theme: folder,
+            fonts: folder,
+        };
+        Values::read(properties, toml::from_str(toml).unwrap(), folders)
+    }
+
+    #[test]
+    fn numbers_may_be_whole_or_not() {
+        const NUMBER: Control = Control::Number {
+            above: 0.0,
+            at_most: 1000.0,
+        };
+        let read = |toml| read(const { &[property("n", NUMBER, None)] }, toml);
+        assert_eq!(read("n = 12").unwrap().number("n"), 12.0);
+        assert_eq!(read("n = 12.5").unwrap().number("n"), 12.5);
+        for bad in ["n = nan", "n = inf", "n = -1", "n = 1000.5"] {
+            let message = read(bad).unwrap_err();
+            assert_eq!(message, "`n` must be above 0 and at most 1000");
+        }
+    }
+
+    #[test]
+    fn huge_coordinates_are_refused() {
+        let read = |toml| read(const { &[property("at", Control::Position, None)] }, toml);
+        let message = read("at = [3000000000, 0]").unwrap_err();
+        assert!(message.ends_with("in `at`"), "{message}");
+        let values = read("at = [-2147483648, 2147483647]").unwrap();
+        assert_eq!(values.position("at"), [i32::MIN, i32::MAX]);
+    }
+
+    #[test]
+    fn a_missing_key_takes_its_default() {
+        let read = |toml| {
+            read(
+                const {
+                    &[
+                        property("size", Control::Size, None),
+                        property("range", Control::Range, Some("[0, 100]")),
+                    ]
+                },
+                toml,
+            )
+        };
+        let expected = [Limit::Number(0.0), Limit::Number(100.0)];
+        assert_eq!(read("size = [1, 2]").unwrap().range("range"), &expected);
+        assert_eq!(read("").unwrap_err(), "missing field `size`");
+    }
+
+    #[test]
+    fn sensors_come_from_every_property() {
+        let values = read(
+            const {
+                &[
+                    property("text", Control::Template, None),
+                    property("sensor", Control::Sensor, None),
+                    property("range", Control::Range, None),
+                ]
+            },
+            "text = \"{a/x} {a/y}\"\nsensor = \"a/x\"\nrange = [0, \"a/z\"]",
+        );
+        let values = values.unwrap();
+        assert!(values.sensors().eq(["a/x", "a/y", "a/x", "a/z"]));
+    }
+}
