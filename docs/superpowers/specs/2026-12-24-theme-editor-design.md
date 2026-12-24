@@ -234,8 +234,9 @@ can be added on the right. Properties are always visible under the list **(call)
 - **Moving** snaps to the edges and centers of the screen and of other elements, showing the line it
   snapped to; Alt turns that off. An element cannot be dragged completely off the screen **(call)**.
 - **Resizing** uses a corner handle: width and height of bars, images and shapes, font size of text.
-- **Rounding** uses a round handle in each corner of a rectangle: dragging one changes all corners, with
-  Alt only that one. In the panel, one field sets all corners and a button opens four.
+- **Rounding** uses round handles, drawn where the element says its corners are. Dragging one changes all
+  corners; with Alt only that one, if the element has a radius for each. In the panel, one field sets all
+  corners and a button opens four.
 - **Keys:** arrows move by 1 pixel and Shift+arrows by 10, Delete, Ctrl+Z, Ctrl+Y, Ctrl+D to duplicate,
   Ctrl+S.
 - **A bad value** in a field, such as an unfinished `{cpu/lo`, is explained under the field. The
@@ -307,6 +308,7 @@ pub trait Element {
     fn advance(&mut self, now: Instant) -> Option<Rect>;   // what has to be drawn again
     fn is_moving(&self) -> bool;
     fn bounds(&self) -> Rect;                              // for selecting and snapping
+    fn corners(&self) -> Vec<Corner>;                      // for the round handles; often none
     fn draw(&self, target: &mut Frame, area: Rect);
 }
 

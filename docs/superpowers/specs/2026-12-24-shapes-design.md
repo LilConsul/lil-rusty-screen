@@ -90,17 +90,21 @@ breaks nothing. *Meters*, for the bar, ring and graph, comes when there is more 
 └──────────────────────▪      ╰ [  0 ]  [  0 ] ╯
 ```
 
-- A selected rectangle shows a round handle in each corner. Dragging one toward the center rounds all
-  corners; with Alt, only that one, as in Figma.
-- The panel has one field for all corners and a button that opens four. Four equal numbers are saved as
+- A selected rectangle or triangle shows a round handle in each corner. Dragging one toward the center
+  rounds all corners, as in Figma. With Alt, only that corner of a rectangle; a triangle has one radius
+  for all three.
+- The panel has one field for all corners and, for a rectangle, a button that opens four. Four equal numbers are saved as
   one.
 - While dragging, the radius stops where it no longer fits, and its number is shown.
 - Handles are hidden on a shape too small to hold them.
 
 In the core this is a new control, *corners* (one number or four), and a new role of a property, *round*,
-next to *move* and *resize*. The editor draws the handles for whatever property has that role, so a
-later kind with corners gets them for free. The triangle's radius is a plain number without handles
-**(call)**.
+next to *move* and *resize*. The triangle's radius is an ordinary number with the same role.
+
+The corners of a triangle are not the corners of its box, so the element itself says where they are: for
+each corner, its point and the way its handle moves as the radius grows. The handle stands in the center
+of the rounding. The editor draws handles for whatever element gives corners, so a later kind gets them
+for free.
 
 `Control::Number` can only exclude its lower limit today. It must also be able to include it, for a
 radius of 0. Messages about existing properties stay as they are.
@@ -129,6 +133,7 @@ role. Shapes leave its list of non-goals.
   outside the screen.
 - Radii: one number equals four equal ones; too large ones are reduced; each corner is where it should
   be; negative, infinite, three or five numbers are errors with the line.
+- Handles: for each corner of both kinds, the center of the rounding is where the element says.
 - Curves are close to a reference made by averaging many points per pixel.
 - An opaque border over an opaque fill leaves no fill color on the outer edge.
 - A box of 1×1 and extreme coordinates neither panic nor overflow.
