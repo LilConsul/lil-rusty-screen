@@ -27,7 +27,11 @@ pub enum Control {
     /// Two limits, each a number or a sensor.
     Range,
     Number {
-        above: f64,
+        lowest: Lowest,
+        at_most: f64,
+    },
+    /// One radius for all corners, or four: top left, top right, bottom right, bottom left.
+    Corners {
         at_most: f64,
     },
     Color,
@@ -39,12 +43,23 @@ pub enum Control {
     Size,
 }
 
-/// What dragging an element, or its resize handle, changes.
+/// The lower limit of a number.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Lowest {
+    Above(f64),
+    AtLeast(f64),
+}
+
+/// What dragging an element, or one of its handles, changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Plain,
     Move,
     Resize,
+    /// Handles in the element's corners.
+    Round,
+    /// Turns the box of the `Move` and `Resize` properties around its center, in degrees clockwise.
+    Rotate,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -54,12 +69,20 @@ pub enum Limit {
     Sensor(String),
 }
 
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "a number or four numbers")]
+enum Radii {
+    One(f32),
+    Four([f32; 4]),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum Setting {
     Template(Template),
     Sensor(String),
     Range([Limit; 2]),
     Number(f64),
+    Corners([f64; 4]),
     Color([u8; 4]),
     Choice(&'static str),
     File(PathBuf),
@@ -150,6 +173,14 @@ impl Values {
         })
     }
 
+    /// Radii: top left, top right, bottom right, bottom left.
+    pub fn corners(&self, key: &str) -> [f64; 4] {
+        self.get(key, |setting| match setting {
+            Setting::Corners(radii) => Some(*radii),
+            _ => None,
+        })
+    }
+
     /// RGBA.
     pub fn color(&self, key: &str) -> [u8; 4] {
         self.get(key, |setting| match setting {
@@ -221,14 +252,20 @@ impl Property {
                 }
                 Setting::Range(limits)
             }
-            Control::Number { above, at_most } => {
+            Control::Number { lowest, at_most } => {
                 let number = f64::from(self.convert::<f32>(value)?);
-                if !(number > above && number <= at_most) {
-                    return Err(format!(
-                        "`{key}` must be above {above} and at most {at_most}"
-                    ));
+                Setting::Number(within(key, number, lowest, at_most)?)
+            }
+            Control::Corners { at_most } => {
+                let radii = match self.convert(value)? {
+                    Radii::One(radius) => [radius; 4],
+                    Radii::Four(radii) => radii,
                 }
-                Setting::Number(number)
+                .map(f64::from);
+                for radius in radii {
+                    within(key, radius, Lowest::AtLeast(0.0), at_most)?;
+                }
+                Setting::Corners(radii)
             }
             Control::Color => Setting::Color(color(&self.convert::<String>(value)?)?),
             Control::Choice(choices) => {
@@ -258,6 +295,18 @@ impl Property {
         value
             .try_into()
             .map_err(|err: toml::de::Error| format!("{} in `{}`", err.message(), self.key))
+    }
+}
+
+fn within(key: &str, number: f64, lowest: Lowest, at_most: f64) -> Result<f64, String> {
+    let (is_high_enough, limit) = match lowest {
+        Lowest::Above(limit) => (number > limit, format!("above {limit}")),
+        Lowest::AtLeast(limit) => (number >= limit, format!("at least {limit}")),
+    };
+    if is_high_enough && number <= at_most {
+        Ok(number)
+    } else {
+        Err(format!("`{key}` must be {limit} and at most {at_most}"))
     }
 }
 
@@ -354,7 +403,7 @@ mod tests {
     #[test]
     fn numbers_may_be_whole_or_not() {
         const NUMBER: Control = Control::Number {
-            above: 0.0,
+            lowest: Lowest::Above(0.0),
             at_most: 1000.0,
         };
         let read = |toml| read(const { &[property("n", NUMBER, None)] }, toml);
@@ -364,6 +413,36 @@ mod tests {
             let message = read(bad).unwrap_err();
             assert_eq!(message, "`n` must be above 0 and at most 1000");
         }
+    }
+
+    #[test]
+    fn corners_are_one_number_or_four() {
+        const CORNERS: Control = Control::Corners { at_most: 1000.0 };
+        let read = |toml: &str| read(const { &[property("radius", CORNERS, Some("0"))] }, toml);
+        assert_eq!(read("").unwrap().corners("radius"), [0.0; 4]);
+        assert_eq!(read("radius = 16").unwrap().corners("radius"), [16.0; 4]);
+        let four = read("radius = [1, 2.5, 0, 1000]").unwrap();
+        assert_eq!(four.corners("radius"), [1.0, 2.5, 0.0, 1000.0]);
+        for bad in ["-1", "1000.5", "nan", "inf", "[0, 0, 0, -1]"] {
+            let message = read(&format!("radius = {bad}")).unwrap_err();
+            assert_eq!(message, "`radius` must be at least 0 and at most 1000");
+        }
+        for bad in ["\"16\"", "[16]", "[1, 2, 3]", "[1, 2, 3, 4, 5]"] {
+            let message = read(&format!("radius = {bad}")).unwrap_err();
+            assert_eq!(message, "a number or four numbers in `radius`");
+        }
+    }
+
+    #[test]
+    fn a_number_may_include_its_lowest_value() {
+        const NUMBER: Control = Control::Number {
+            lowest: Lowest::AtLeast(0.0),
+            at_most: 9.0,
+        };
+        let read = |toml| read(const { &[property("n", NUMBER, None)] }, toml);
+        assert_eq!(read("n = 0").unwrap().number("n"), 0.0);
+        let message = read("n = -0.5").unwrap_err();
+        assert_eq!(message, "`n` must be at least 0 and at most 9");
     }
 
     #[test]

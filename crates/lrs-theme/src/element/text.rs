@@ -4,7 +4,9 @@ use ab_glyph::{Font, FontArc, OutlinedGlyph, ScaleFont, point};
 use lrs_lcd::{Rect, Size};
 use lrs_sensors::Snapshot;
 
-use super::{Area, Control, Element, ElementKind, Property, Role, Values, on_screen, relative};
+use super::{
+    Area, Control, Element, ElementKind, Lowest, Property, Role, Values, on_screen, relative,
+};
 use crate::assets::Assets;
 use crate::diff::union;
 use crate::frame::Frame;
@@ -56,7 +58,7 @@ pub(super) const KIND: ElementKind = ElementKind {
             key: "font_size",
             name: "Size",
             control: Control::Number {
-                above: 0.0,
+                lowest: Lowest::Above(0.0),
                 at_most: MAX_FONT_SIZE,
             },
             role: Role::Resize,
@@ -73,6 +75,7 @@ pub(super) const KIND: ElementKind = ElementKind {
         },
     ],
     build,
+    group: None,
 };
 
 struct Text {

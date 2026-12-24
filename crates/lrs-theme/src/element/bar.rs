@@ -79,6 +79,7 @@ pub(super) const KIND: ElementKind = ElementKind {
         },
     ],
     build,
+    group: None,
 };
 
 /// The way the bar grows.
