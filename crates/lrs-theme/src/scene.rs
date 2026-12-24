@@ -37,6 +37,8 @@ pub struct Scene {
     shift: [i32; 2],
     next_shift: [i32; 2],
     display_is_known: bool,
+    /// `shown` comes from another scene, so every pixel may differ.
+    has_taken_over: bool,
     last_render: Option<Instant>,
 }
 
@@ -89,6 +91,7 @@ impl Scene {
             shift: [0; 2],
             next_shift: [0; 2],
             display_is_known: false,
+            has_taken_over: false,
             last_render: None,
         })
     }
@@ -116,6 +119,21 @@ impl Scene {
         }
     }
 
+    /// Continues on the display where `old` stopped: the next `render` returns only what differs.
+    /// Both must be for the same display in the same orientation.
+    pub fn take_over(&mut self, old: Self, snapshot: &Snapshot, now: Instant) {
+        self.shown = old.shown;
+        self.shift = old.shift;
+        self.next_shift = old.next_shift;
+        self.display_is_known = old.display_is_known;
+        self.has_taken_over = true;
+        for layer in &mut self.layers {
+            layer.set_values(snapshot, now);
+            // At rest, so that bars do not grow from zero again.
+            layer.advance(now + ANIMATION);
+        }
+    }
+
     /// When to render again, or `None` when nothing moves.
     pub fn next_frame(&self) -> Option<Instant> {
         let started = self.layers.iter().filter_map(|layer| layer.moving_since());
@@ -127,11 +145,14 @@ impl Scene {
     pub fn render(&mut self, now: Instant) -> Vec<Patch> {
         self.last_render = Some(now);
         let screen = self.shown.size();
-        let dirty: Vec<Rect> = self
+        let mut dirty: Vec<Rect> = self
             .layers
             .iter_mut()
             .filter_map(|layer| layer.advance(now))
             .collect();
+        if std::mem::take(&mut self.has_taken_over) {
+            dirty = vec![whole(screen)];
+        }
 
         let old_shift = std::mem::replace(&mut self.shift, self.next_shift);
         let changed = if self.display_is_known {
@@ -174,6 +195,11 @@ impl Scene {
     /// Moves the whole picture to its place at `step`, from the next render on.
     pub fn shift(&mut self, step: u64) {
         self.next_shift = offset(step);
+    }
+
+    /// Moves the picture back to its own place, from the next render on.
+    pub fn unshift(&mut self) {
+        self.next_shift = [0; 2];
     }
 
     /// Call when the display may show something else, for example after a failed send.
@@ -942,5 +968,107 @@ pub(crate) mod tests {
             let error = Scene::new(theme, rects()).err().unwrap().to_string();
             assert!(error.contains("broken.bin: "), "{error}");
         }
+    }
+
+    #[test]
+    fn taking_over_reproduces_the_new_theme() {
+        std::thread::scope(|scope| {
+            for seed in [0x51F1_5EED, 0x0BAD_CAFE, 0x1234_5678, 0x9E37_79B9] {
+                scope.spawn(move || take_over_at_random(seed, 50));
+            }
+        });
+    }
+
+    fn take_over_at_random(seed: u32, rounds: usize) {
+        let mut random = random(seed);
+        for round in 0..rounds {
+            let mut scenes = Vec::new();
+            for _ in 0..2 {
+                let mut elements = overlapping();
+                for i in (1..elements.len()).rev() {
+                    elements.swap(i, random(i as u64 + 1) as usize);
+                }
+                elements.truncate(random(8) as usize);
+                let background = ["#0c0e14", "#0c0e15", "#402000"][random(3) as usize];
+                scenes.push((background, elements));
+            }
+            let [(old_background, old), (background, new)] = &scenes[..] else {
+                unreachable!()
+            };
+            let build = |background: &str, elements: &Vec<String>| {
+                let theme = theme_in(Path::new(""), background, elements.clone());
+                Scene::new(theme, rects()).unwrap()
+            };
+            let mut value = || (random(8) > 0).then(|| random(1200) as f64 / 10.0);
+            let snapshot = values(&[("x", value()), ("y", value()), ("z", value())]);
+
+            let mut screen = Screen::new();
+            let mut old = build(old_background, old);
+            let mut now = Instant::now();
+            screen.apply(&old.render(now));
+            old.set_values(&snapshot, now);
+            // The last shift may not have been rendered yet.
+            let shift = random(200);
+            for _ in 0..random(4) {
+                old.shift(shift + random(3));
+                now += ms(random(150));
+                screen.apply(&old.render(now));
+            }
+            old.shift(shift);
+
+            let mut taken = build(background, new);
+            taken.take_over(old, &snapshot, now);
+            screen.apply(&taken.render(now));
+            assert_eq!(taken.next_frame(), None, "round {round}");
+            let mut fresh = build(background, new);
+            fresh.set_values(&snapshot, now);
+            fresh.render(now);
+            fresh.render(now + ANIMATION);
+            assert!(screen.shows_shifted(fresh.frame(), shift), "round {round}");
+
+            // It goes on like any other scene.
+            now += ms(1000);
+            taken.set_values(&x(33.0), now);
+            for elapsed in [0, 100, 400] {
+                screen.apply(&taken.render(now + ms(elapsed)));
+                assert!(screen.shows_shifted(taken.frame(), shift), "round {round}");
+            }
+        }
+    }
+
+    #[test]
+    fn taking_over_sends_only_the_different_element() {
+        let elements = |letter| vec![red_bar(), text(letter, [5, 100], "left", WHITE)];
+        let old = at_rest(elements("A"), &x(50.0));
+        let now = Instant::now() + ms(5000);
+        let mut new = scene(elements("B"));
+        new.take_over(old, &x(50.0), now);
+        let patches = new.render(now);
+        assert!(!patches.is_empty());
+        for Patch { rect, .. } in patches {
+            assert!(rect.x + rect.width < 60 && rect.y > 60, "{rect:?}");
+        }
+    }
+
+    #[test]
+    fn taking_over_the_same_theme_sends_nothing() {
+        let old = at_rest(overlapping(), &x(50.0));
+        let now = Instant::now() + ms(5000);
+        let mut new = scene(overlapping());
+        new.take_over(old, &x(50.0), now);
+        assert!(new.render(now).is_empty());
+        assert_eq!(new.next_frame(), None);
+    }
+
+    #[test]
+    fn taking_over_an_unknown_display_draws_everything() {
+        let mut old = at_rest(vec![red_bar()], &x(50.0));
+        old.invalidate();
+        let now = Instant::now() + ms(5000);
+        let mut new = scene(vec![red_bar()]);
+        new.take_over(old, &x(50.0), now);
+        let mut screen = Screen::new();
+        screen.apply(&new.render(now));
+        assert!(screen.shows(new.frame()));
     }
 }

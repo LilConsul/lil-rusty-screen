@@ -1,24 +1,74 @@
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use lrs_lcd::Display;
-use lrs_sensors::Sensors;
-use lrs_theme::{Patch, Scene};
+use lrs_sensors::{Collector, Sensors};
+use lrs_theme::{Patch, Scene, first_step};
 
+use crate::WARM_UP;
 use crate::dark::Dark;
-use crate::{WARM_UP, warn_missing};
+use crate::setup::{Link, warn_missing};
+
+const SHIFT_EVERY: Duration = Duration::from_secs(3 * 60);
+
+/// What the display should show, and how to reach it.
+pub struct Wanted {
+    pub scene: Scene,
+    pub link: Link,
+    pub brightness: u8,
+    /// Its step counts only when the picture did not move before.
+    pub shift: Option<Shift>,
+    pub collectors: Vec<Box<dyn Collector>>,
+}
+
+/// Holds only the latest state. Whoever fills it must also wake the sensors.
+#[derive(Default)]
+pub struct Inbox(Mutex<Option<Wanted>>);
+
+impl Inbox {
+    pub fn put(&self, wanted: Wanted) {
+        *self.lock() = Some(wanted);
+    }
+
+    fn take(&self) -> Option<Wanted> {
+        self.lock().take()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Wanted>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Health {
+    /// Nothing is wanted yet.
+    Waiting,
+    Drawing,
+    Dark,
+    Problem(String),
+}
+
+pub type Connection = io::Result<Box<dyn Display>>;
 
 pub struct Show<'a> {
     pub sensors: &'a Sensors,
-    pub scene: Scene,
+    pub inbox: &'a Inbox,
     /// Opens the display and sets orientation, brightness and screen on.
-    pub connect: &'a mut dyn FnMut() -> io::Result<Box<dyn Display>>,
+    pub connect: &'a mut dyn FnMut(&Link, u8) -> Connection,
     pub stop: &'a AtomicBool,
     pub dark: &'a Dark,
-    pub shift: Option<Shift>,
     pub log: &'a mut dyn FnMut(&str),
+    /// Gets every change, starting from [`Health::Waiting`].
+    pub report: &'a mut dyn FnMut(Health),
     pub retry: Duration,
+}
+
+struct Shown {
+    scene: Scene,
+    link: Link,
+    brightness: u8,
 }
 
 /// Moves the whole picture by a pixel now and then, so that a still one leaves fewer traces.
@@ -29,38 +79,81 @@ pub struct Shift {
     pub step: u64,
 }
 
+impl Shift {
+    pub fn now() -> Self {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default();
+        Self {
+            every: SHIFT_EVERY,
+            step: first_step(now, SHIFT_EVERY),
+        }
+    }
+}
+
 impl Show<'_> {
     /// Returns when `stop` is set. Whoever changes `stop` or `dark` must also wake `sensors`.
     pub fn run(self) {
         let Self {
             sensors,
-            mut scene,
+            inbox,
             connect,
             stop,
             dark,
-            mut shift,
             log,
+            report,
             retry,
         } = self;
+        let mut shown: Option<Shown> = None;
         let mut display: Option<Box<dyn Display>> = None;
         let mut retry_at = Instant::now();
-        let mut check_missing_at = Some(Instant::now() + WARM_UP);
+        let mut check_missing_at = None;
+        // The walk and its next step.
+        let mut shift: Option<(Shift, Instant)> = None;
         // Whether this connection has completed a send.
         let mut proven = false;
         // Everything logged since the last completed send.
         let mut logged = Vec::new();
+        let mut health = Health::Waiting;
         let mut generation = 0;
         let mut values_changed = false;
-        let mut shift_at = None;
-        if let Some(shift) = shift {
-            scene.shift(shift.step);
-            shift_at = Some(Instant::now() + shift.every);
-        }
+        let mut brightness_changed = false;
 
         while !stop.load(Ordering::Acquire) {
-            if check_missing_at.is_some_and(|due| due <= Instant::now()) {
-                check_missing_at = None;
-                warn_missing(&scene, &sensors.snapshot(), log);
+            if let Some(wanted) = inbox.take() {
+                let Wanted {
+                    mut scene,
+                    link,
+                    brightness,
+                    shift: wanted_shift,
+                    collectors,
+                } = wanted;
+                sensors.update(collectors);
+                let now = Instant::now();
+                match shown.take() {
+                    Some(old) if old.link.is_same(&link) => {
+                        scene.take_over(old.scene, &sensors.snapshot(), now);
+                        brightness_changed |= brightness != old.brightness;
+                    }
+                    _ => {
+                        if let Some(mut screen) = display.take() {
+                            let _ = screen.set_screen(false);
+                        }
+                        retry_at = now;
+                    }
+                }
+                shift = wanted_shift.map(|new| shift.unwrap_or((new, now + new.every)));
+                match shift {
+                    Some((shift, _)) => scene.shift(shift.step),
+                    None => scene.unshift(),
+                }
+                values_changed = true;
+                check_missing_at = Some(now + WARM_UP);
+                shown = Some(Shown {
+                    scene,
+                    link,
+                    brightness,
+                });
             }
 
             let is_dark = dark.is_wanted();
@@ -73,65 +166,108 @@ impl Show<'_> {
             }
 
             let mut problem = None;
-            if !is_dark && display.is_none() && retry_at <= Instant::now() {
-                match connect() {
-                    Ok(connected) => {
-                        display = Some(connected);
-                        proven = false;
-                        scene.invalidate();
-                        values_changed = true;
-                    }
-                    Err(error) => {
-                        retry_at = Instant::now() + retry;
-                        problem = Some(error);
-                    }
+            let mut next_step = None;
+            if let Some(Shown {
+                scene,
+                link,
+                brightness,
+            }) = &mut shown
+            {
+                if check_missing_at.is_some_and(|due| due <= Instant::now()) {
+                    check_missing_at = None;
+                    warn_missing(scene, &sensors.snapshot(), log);
                 }
-            }
-            if let Some(screen) = &mut display {
-                let now = Instant::now();
-                if values_changed {
-                    scene.set_values(&sensors.snapshot(), now);
-                }
-                let shift_is_due = shift_at.is_some_and(|due| due <= now);
-                if let Some(shift) = shift.as_mut().filter(|_| shift_is_due) {
-                    shift.step += 1;
-                    scene.shift(shift.step);
-                    shift_at = Some(now + shift.every);
-                }
-                let frame_is_due = scene.next_frame().is_some_and(|due| due <= now);
-                if values_changed || shift_is_due || frame_is_due {
-                    let interrupted = || stop.load(Ordering::Acquire) || dark.is_wanted();
-                    match send(screen.as_mut(), &scene.render(now), interrupted) {
-                        Ok(()) => {
-                            proven = true;
-                            logged.clear();
+
+                if !is_dark && display.is_none() && retry_at <= Instant::now() {
+                    match connect(link, *brightness) {
+                        Ok(connected) => {
+                            display = Some(connected);
+                            proven = false;
+                            scene.invalidate();
+                            values_changed = true;
+                            brightness_changed = false;
                         }
                         Err(error) => {
-                            display = None;
                             retry_at = Instant::now() + retry;
-                            // An unplugged display can look like a hung one here;
-                            // the next attempt tells which it is.
-                            if !proven {
-                                problem = Some(error);
+                            problem = Some(error);
+                        }
+                    }
+                }
+                if let Some(screen) = &mut display {
+                    let now = Instant::now();
+                    if values_changed {
+                        scene.set_values(&sensors.snapshot(), now);
+                    }
+                    let mut shift_is_due = false;
+                    if let Some((shift, due)) = shift.as_mut().filter(|(_, due)| *due <= now) {
+                        shift_is_due = true;
+                        shift.step += 1;
+                        scene.shift(shift.step);
+                        *due = now + shift.every;
+                    }
+                    let frame_is_due = scene.next_frame().is_some_and(|due| due <= now);
+                    if values_changed || shift_is_due || frame_is_due {
+                        let interrupted = || stop.load(Ordering::Acquire) || dark.is_wanted();
+                        let dimmed = match std::mem::take(&mut brightness_changed) {
+                            true => screen.set_brightness(*brightness),
+                            false => Ok(()),
+                        };
+                        let sent = dimmed
+                            .and_then(|()| send(screen.as_mut(), &scene.render(now), interrupted));
+                        match sent {
+                            Ok(is_complete) => {
+                                proven = true;
+                                logged.clear();
+                                if !is_complete {
+                                    scene.invalidate();
+                                }
+                            }
+                            Err(error) => {
+                                display = None;
+                                retry_at = Instant::now() + retry;
+                                // An unplugged display can look like a hung one here;
+                                // the next attempt tells which it is.
+                                if !proven {
+                                    problem = Some(error);
+                                }
                             }
                         }
                     }
                 }
+
+                // While disconnected, a moving bar's next frame and a due shift stay in the past.
+                next_step = match display {
+                    Some(_) => {
+                        let shift_at = shift.map(|(_, due)| due);
+                        scene.next_frame().into_iter().chain(shift_at).min()
+                    }
+                    None if is_dark => None,
+                    None => Some(retry_at),
+                };
             }
-            if let Some(error) = problem {
+
+            let new_health = if is_dark {
+                Health::Dark
+            } else if let Some(error) = problem {
                 let message = describe(&error);
                 if !logged.contains(&message) {
                     log(&message);
-                    logged.push(message);
+                    logged.push(message.clone());
                 }
+                Health::Problem(message)
+            } else if display.is_some() {
+                Health::Drawing
+            } else if shown.is_none() {
+                Health::Waiting
+            } else {
+                // Lost just now; the next attempt tells more.
+                health.clone()
+            };
+            if new_health != health {
+                health = new_health;
+                report(health.clone());
             }
 
-            // While disconnected, a moving bar's next frame and a due shift stay in the past.
-            let next_step = match display {
-                Some(_) => scene.next_frame().into_iter().chain(shift_at).min(),
-                None if is_dark => None,
-                None => Some(retry_at),
-            };
             let due = next_step.into_iter().chain(check_missing_at).min();
             let timeout = due.map(|due| due.saturating_duration_since(Instant::now()));
             // Known before the next snapshot, so a change after that snapshot ends the next wait.
@@ -146,18 +282,19 @@ impl Show<'_> {
     }
 }
 
+/// Returns whether all `patches` were sent.
 fn send(
     display: &mut dyn Display,
     patches: &[Patch],
     interrupted: impl Fn() -> bool,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     for patch in patches {
         if interrupted() {
-            break;
+            return Ok(false);
         }
         display.draw(patch.rect, &patch.rgb)?;
     }
-    Ok(())
+    Ok(true)
 }
 
 pub fn describe(error: &io::Error) -> String {
@@ -175,11 +312,11 @@ mod tests {
     use std::cell::RefCell;
     use std::path::Path;
     use std::rc::Rc;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use std::thread;
 
     use lrs_lcd::{Info, PixelFormat, Rect, Size, Update};
-    use lrs_sensors::{Collector, CollectorError, GroupKind, Kind, Output};
+    use lrs_sensors::{CollectorError, GroupKind, Kind, Output};
     use lrs_theme::Theme;
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
@@ -205,6 +342,8 @@ mod tests {
     const SENSOR: &str = "cpu/load";
     const SOON: Duration = Duration::from_millis(50);
     const NEVER: Duration = Duration::from_secs(3600);
+    /// A brightness that the fake display refuses.
+    const REFUSED: u8 = 13;
     /// Only a broken loop takes this long.
     const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -213,12 +352,16 @@ mod tests {
         Connect,
         Draw(Rect),
         Screen(bool),
+        Brightness(u8),
     }
 
     #[derive(Default)]
     struct Record {
         calls: Vec<(Call, Instant)>,
         messages: Vec<(String, Instant)>,
+        health: Vec<Health>,
+        /// The port and the brightness of every connect.
+        links: Vec<(Option<String>, u8)>,
         /// What the display shows, `None` where nothing was drawn since it connected.
         pixels: Vec<Option<[u8; 3]>>,
     }
@@ -273,8 +416,12 @@ mod tests {
             INFO
         }
 
-        fn set_brightness(&mut self, _percent: u8) -> io::Result<()> {
-            Ok(())
+        fn set_brightness(&mut self, percent: u8) -> io::Result<()> {
+            self.record.lock().unwrap().add(Call::Brightness(percent));
+            match percent {
+                REFUSED => Err(io::Error::other("refused")),
+                _ => Ok(()),
+            }
         }
 
         fn set_screen(&mut self, on: bool) -> io::Result<()> {
@@ -323,12 +470,12 @@ mod tests {
         }
     }
 
-    /// One bar along the top, filled with `COLOR` over `TRACK`.
-    fn scene(sensor: &str) -> Scene {
+    /// One bar along the top, filled with `color` over `TRACK`.
+    fn scene(sensor: &str, color: &str) -> Scene {
         let toml = format!(
             "name = \"Test\"\nsize = [{SIDE}, {SIDE}]\nbackground = \"#000000\"\n\
              [[element]]\ntype = \"bar\"\nsensor = \"{sensor}\"\nat = [0, 0]\n\
-             size = [{SIDE}, 4]\ncolor = \"#ffffff\"\ntrack = \"#0000ff\"\n"
+             size = [{SIDE}, 4]\ncolor = \"{color}\"\ntrack = \"#0000ff\"\n"
         );
         let nowhere = Path::new("");
         Scene::new(Theme::parse(&toml, nowhere, nowhere).unwrap(), INFO).unwrap()
@@ -336,10 +483,13 @@ mod tests {
 
     struct Rig {
         sensors: Sensors,
+        inbox: Inbox,
         value: Arc<Mutex<Option<f64>>>,
         stop: Arc<AtomicBool>,
         dark: Arc<Dark>,
         record: Arc<Mutex<Record>>,
+        /// Whether the dark ends as soon as the loop reports its health.
+        ends_dark: AtomicBool,
     }
 
     /// Stops the loop even when a check panics, so that a failure is not a hang.
@@ -358,9 +508,11 @@ mod tests {
             Self {
                 sensors: Sensors::start(vec![Box::new(Load(Arc::clone(&value)))]),
                 value,
+                inbox: Inbox::default(),
                 stop: Arc::default(),
                 dark: Arc::new(Dark::new()),
                 record: Arc::default(),
+                ends_dark: AtomicBool::new(false),
             }
         }
 
@@ -382,15 +534,50 @@ mod tests {
             shift: Option<Shift>,
             sensor: &str,
             retry: Duration,
+            on_connect: impl FnMut(usize) -> io::Result<()>,
+            on_draw: impl FnMut(usize) -> io::Result<()> + 'static,
+            script: impl FnOnce() + Send,
+        ) {
+            self.inbox.put(Wanted {
+                shift,
+                ..self.wanted(sensor, "#ffffff")
+            });
+            self.run_empty(retry, on_connect, on_draw, script);
+        }
+
+        fn wanted(&self, sensor: &str, color: &str) -> Wanted {
+            Wanted {
+                scene: scene(sensor, color),
+                link: Link {
+                    model: &lrs_lcd::models()[0],
+                    port: None,
+                    landscape: false,
+                },
+                brightness: 20,
+                shift: None,
+                collectors: vec![Box::new(Load(Arc::clone(&self.value)))],
+            }
+        }
+
+        fn want(&self, wanted: Wanted) {
+            self.inbox.put(wanted);
+            self.sensors.waker().wake();
+        }
+
+        /// With nothing wanted at first.
+        fn run_empty(
+            &self,
+            retry: Duration,
             mut on_connect: impl FnMut(usize) -> io::Result<()>,
             on_draw: impl FnMut(usize) -> io::Result<()> + 'static,
             script: impl FnOnce() + Send,
         ) {
             let on_draw: OnDraw = Rc::new(RefCell::new(on_draw));
-            let mut connect = || -> io::Result<Box<dyn Display>> {
+            let mut connect = |link: &Link, brightness: u8| -> Connection {
                 let index = {
                     let mut record = self.record.lock().unwrap();
                     record.add(Call::Connect);
+                    record.links.push((link.port.clone(), brightness));
                     record.pixels = vec![None; usize::from(SIDE) * usize::from(SIDE)];
                     record.connects().len() - 1
                 };
@@ -404,6 +591,12 @@ mod tests {
                 let mut record = self.record.lock().unwrap();
                 record.messages.push((message.to_owned(), Instant::now()));
             };
+            let mut report = |health| {
+                self.record.lock().unwrap().health.push(health);
+                if self.ends_dark.load(Ordering::Acquire) {
+                    self.set_dark(false);
+                }
+            };
             thread::scope(|scope| {
                 scope.spawn(|| {
                     let _stop = StopOnDrop(self);
@@ -411,12 +604,12 @@ mod tests {
                 });
                 Show {
                     sensors: &self.sensors,
-                    scene: scene(sensor),
+                    inbox: &self.inbox,
                     connect: &mut connect,
                     stop: &self.stop,
                     dark: &self.dark,
-                    shift,
                     log: &mut log,
+                    report: &mut report,
                     retry,
                 }
                 .run();
@@ -714,6 +907,7 @@ mod tests {
             Ok(())
         };
         rig.run(SENSOR, NEVER, works, darkens, || {
+            rig.wait_for("the dark", |_| rig.dark.is_wanted());
             assert!(rig.dark.wait_confirmed(PATIENCE));
         });
         let record = rig.record();
@@ -815,5 +1009,206 @@ mod tests {
         let record = rig.record();
         assert_eq!(record.messages(), ["warning: no such sensor: cpu/nope"]);
         assert!(record.messages[0].1 - started >= WARM_UP);
+    }
+
+    #[test]
+    fn a_new_scene_sends_only_the_difference() {
+        let rig = Rig::new(100.0);
+        rig.run(SENSOR, NEVER, works, works, || {
+            rig.wait_for("full bar", |record| record.bar_end() == Some(COLOR));
+            let draws = rig.record().draws();
+            rig.want(rig.wanted(SENSOR, "#00ff00"));
+            rig.wait_for("green bar", |record| record.bar_end() == Some([0, 255, 0]));
+            thread::sleep(Duration::from_millis(100));
+            let record = rig.record();
+            let rects = record.calls.iter().filter_map(|call| match call.0 {
+                Call::Draw(rect) => Some(rect),
+                _ => None,
+            });
+            for rect in rects.skip(draws) {
+                assert!(rect.y + rect.height <= 4, "{rect:?}");
+            }
+        });
+        assert_eq!(rig.record().connects().len(), 1);
+    }
+
+    #[test]
+    fn another_link_reconnects() {
+        let rig = Rig::new(0.0);
+        rig.run(SENSOR, NEVER, works, works, || {
+            rig.wait_for("full frame", Record::is_covered);
+            let mut wanted = rig.wanted(SENSOR, "#ffffff");
+            wanted.link.port = Some("COM9".into());
+            wanted.brightness = 70;
+            rig.want(wanted);
+            rig.wait_for("second full frame", |record| {
+                record.links.len() == 2 && record.is_covered()
+            });
+        });
+        let record = rig.record();
+        assert_eq!(record.links, [(None, 20), (Some("COM9".into()), 70)]);
+        let off = record.calls[1 + STRIPS].0;
+        assert_eq!(off, Call::Screen(false));
+        assert!(
+            !record
+                .calls
+                .iter()
+                .any(|call| matches!(call.0, Call::Brightness(_)))
+        );
+    }
+
+    #[test]
+    fn brightness_is_set_on_the_open_display() {
+        let rig = Rig::new(0.0);
+        rig.run(SENSOR, NEVER, works, works, || {
+            rig.wait_for("full frame", Record::is_covered);
+            rig.want(Wanted {
+                brightness: 70,
+                ..rig.wanted(SENSOR, "#ffffff")
+            });
+            rig.wait_for("brightness", |record| {
+                record.calls.last().unwrap().0 == Call::Brightness(70)
+            });
+            thread::sleep(Duration::from_millis(100));
+        });
+        let record = rig.record();
+        let calls = 1 + STRIPS + 1;
+        assert_eq!(record.calls.len(), calls + 1);
+        assert_eq!(record.calls[calls].0, Call::Screen(false));
+    }
+
+    #[test]
+    fn a_failed_brightness_is_a_failed_send() {
+        let rig = Rig::new(0.0);
+        rig.run(SENSOR, SOON, works, works, || {
+            rig.wait_for("full frame", Record::is_covered);
+            rig.want(Wanted {
+                brightness: REFUSED,
+                ..rig.wanted(SENSOR, "#ffffff")
+            });
+            rig.wait_for("second full frame", |record| {
+                record.links.len() == 2 && record.is_covered()
+            });
+        });
+        assert_eq!(rig.record().links[1], (None, REFUSED));
+        assert!(rig.record().messages().is_empty());
+    }
+
+    #[test]
+    fn a_scene_that_arrives_in_the_dark_is_drawn_in_the_light() {
+        let rig = Rig::new(100.0);
+        rig.run(SENSOR, NEVER, works, works, || {
+            rig.wait_for("full bar", |record| record.bar_end() == Some(COLOR));
+            rig.set_dark(true);
+            assert!(rig.dark.wait_confirmed(PATIENCE));
+            let calls = rig.record().calls.len();
+            rig.want(rig.wanted(SENSOR, "#00ff00"));
+            thread::sleep(Duration::from_millis(100));
+            assert_eq!(rig.record().calls.len(), calls);
+            rig.set_dark(false);
+            rig.wait_for("green picture", |record| {
+                record.is_covered() && record.bar_end() == Some([0, 255, 0])
+            });
+        });
+        assert_eq!(rig.record().connects().len(), 2);
+    }
+
+    #[test]
+    fn nothing_wanted_means_no_connection() {
+        let rig = Rig::new(0.0);
+        let before = thread_cpu_time();
+        rig.run_empty(SOON, works, works, || {
+            thread::sleep(Duration::from_millis(200));
+            assert!(rig.record().calls.is_empty());
+            // Sleep must not wait for a display that is not there.
+            rig.set_dark(true);
+            assert!(rig.dark.wait_confirmed(PATIENCE));
+        });
+        assert!(thread_cpu_time() - before < Duration::from_millis(100));
+        assert!(rig.record().calls.is_empty());
+    }
+
+    #[test]
+    fn the_latest_state_wins() {
+        let rig = Rig::new(100.0);
+        rig.run_empty(NEVER, works, works, || {
+            rig.inbox.put(rig.wanted(SENSOR, "#ff0000"));
+            rig.want(rig.wanted(SENSOR, "#00ff00"));
+            rig.wait_for("green bar", |record| {
+                assert_ne!(record.pixels.first(), Some(&Some([255, 0, 0])));
+                record.bar_end() == Some([0, 255, 0])
+            });
+        });
+        assert_eq!(rig.record().connects().len(), 1);
+    }
+
+    #[test]
+    fn health_is_reported_once_per_change() {
+        let rig = Rig::new(0.0);
+        let third_works = |index| match index {
+            0 | 1 => Err(io::ErrorKind::NotFound.into()),
+            _ => Ok(()),
+        };
+        rig.run(SENSOR, SOON, third_works, works, || {
+            rig.wait_for("full frame", Record::is_covered);
+            rig.set(Some(100.0));
+            rig.wait_for("full bar", |record| record.bar_end() == Some(COLOR));
+            rig.set_dark(true);
+            assert!(rig.dark.wait_confirmed(PATIENCE));
+            rig.set_dark(false);
+            rig.wait_for("fourth report", |record| record.health.len() == 4);
+        });
+        assert_eq!(
+            rig.record().health,
+            [
+                Health::Problem("display not found, waiting for it".into()),
+                Health::Drawing,
+                Health::Dark,
+                Health::Drawing
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_scene_keeps_the_shift() {
+        let rig = Rig::new(50.0);
+        let with_shift = |every: Option<Duration>| Wanted {
+            shift: every.map(shift),
+            ..rig.wanted(SENSOR, "#ffffff")
+        };
+        rig.run_shifting(Some(shift(NEVER)), SENSOR, NEVER, works, works, || {
+            let middle = usize::from(SIDE) / 2;
+            let start = |record: &Record| record.fill_end().abs_diff(middle) == 4;
+            rig.wait_for("a moved bar", start);
+            let mut wanted = with_shift(Some(NEVER));
+            // Only the first one starts a walk.
+            wanted.shift.as_mut().unwrap().step += 4;
+            rig.want(wanted);
+            thread::sleep(Duration::from_millis(100));
+            assert!(start(&rig.record()));
+
+            rig.want(with_shift(None));
+            rig.wait_for("a bar in its place", |record| record.fill_end() == middle);
+            rig.want(with_shift(Some(NEVER)));
+            rig.wait_for("a moved bar", start);
+        });
+        assert_eq!(rig.record().connects().len(), 1);
+    }
+
+    #[test]
+    fn a_flash_of_dark_during_a_frame_loses_no_pixels() {
+        let rig = Rig::new(0.0);
+        rig.ends_dark.store(true, Ordering::Release);
+        let dark = Arc::clone(&rig.dark);
+        let darkens = move |index| {
+            if index == 1 {
+                dark.set(Reason::Locked, true);
+            }
+            Ok(())
+        };
+        rig.run(SENSOR, NEVER, works, darkens, || {
+            rig.wait_for("full frame", Record::is_covered);
+        });
+        assert_eq!(rig.record().connects().len(), 1);
     }
 }

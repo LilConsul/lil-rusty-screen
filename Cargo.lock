@@ -154,11 +154,20 @@ dependencies = [
 name = "lil-rusty-screen"
 version = "0.1.0"
 dependencies = [
+ "lrs-control",
  "lrs-lcd",
  "lrs-sensors",
  "lrs-theme",
  "serde_json",
  "windows",
+]
+
+[[package]]
+name = "lrs-control"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
 ]
 
 [[package]]

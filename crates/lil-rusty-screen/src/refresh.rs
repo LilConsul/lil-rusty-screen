@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use lrs_lcd::{Display, Rect, Update};
 
-use crate::RECONNECT;
-use crate::show::describe;
+use lil_rusty_screen::RECONNECT;
+use lil_rusty_screen::show::describe;
 
 const COLORS: [[u8; 3]; 5] = [
     [255, 255, 255],

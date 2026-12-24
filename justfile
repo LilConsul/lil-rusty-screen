@@ -8,6 +8,10 @@ default:
 run *args:
     cargo run -- {{args}}
 
+# Run the background monitor, for example: just monitor --data target/data --fake
+monitor *args:
+    cargo run --bin lil-rusty-screen-monitor -- {{args}}
+
 # Run every check that CI runs
 check: lint test
 

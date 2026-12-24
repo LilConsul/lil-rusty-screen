@@ -9,6 +9,11 @@ pub trait Collector: Send {
     /// Attributes diagnostics, for example `"gpu"`.
     fn name(&self) -> &'static str;
 
+    /// Tells apart collectors of one name that work differently, for example by their target.
+    fn variant(&self) -> &str {
+        ""
+    }
+
     fn interval(&self) -> Duration;
 
     /// Whether this collector may provide the `<group id>/<sensor id>` in `id`, judged by the

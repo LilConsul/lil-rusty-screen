@@ -3,7 +3,8 @@
 A tiny, fast system monitor for Turing Smart Screen 3.5" and other USB mini displays, written in
 Rust for Windows.
 
-> Work in progress: sensors print to the console, and themes draw on the display.
+> Work in progress: sensors print to the console, and themes draw on the display. A theme editor is
+> planned.
 
 ```powershell
 # Sensors in the console
@@ -19,6 +20,41 @@ cargo run --release -- --refresh 30
 A theme is a folder with a `theme.toml`; editing it needs no rebuild. The display goes dark while
 Windows sleeps, is locked or turns its monitors off; `--keep-on` leaves it on. Every 3 minutes the
 picture moves by one pixel, so that it leaves fewer traces on the display; `--no-shift` keeps it still.
+
+## In the background
+
+`lil-rusty-screen-monitor` shows a theme without a console window. Its icon next to the clock tells
+what is wrong, if anything, and has a menu to turn the display off or exit.
+
+```powershell
+cargo build --release
+target\release\lil-rusty-screen-monitor.exe
+```
+
+Its files are in `%APPDATA%\lil-rusty-screen`: `config.toml`, `monitor.log` and a folder for each
+theme in `themes`. Saved changes apply at once. Every setting is optional; these are the defaults:
+
+```toml
+theme = "default"            # a folder in themes
+
+[display]
+model = "auto"               # or a model's name
+port = "auto"                # or "COM3"
+brightness = 20
+pixel_shift = true           # moves the picture a little against image retention
+
+[display.off_when]
+sleep = true
+locked = true
+monitors_off = true
+
+[sensors]
+# ping = "1.1.1.1"           # measures latency to this host
+```
+
+`lil-rusty-screen --theme` uses the same settings, except for `theme`; its flags win over them.
+
+## Display
 
 The supported display is the Turing Smart Screen 3.5" revision A. Only one program can use it at
 a time, so close any other monitor first.

@@ -18,7 +18,7 @@ pub fn install(waker: Waker) -> &'static AtomicBool {
     let _ = WAKER.set(waker);
     // SAFETY: `on_event` is a plain function that lives for the whole program.
     if let Err(error) = unsafe { SetConsoleCtrlHandler(Some(on_event), true) } {
-        crate::log(&format!(
+        crate::log::line(&format!(
             "warning: the display will stay on after Ctrl+C: {error}"
         ));
     }
@@ -36,7 +36,7 @@ pub fn wake() {
     }
 }
 
-fn request() {
+pub(crate) fn request() {
     STOP.store(true, Ordering::Release);
     wake();
 }
