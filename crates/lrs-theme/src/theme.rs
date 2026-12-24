@@ -146,7 +146,9 @@ fn resolve_element(
         .iter()
         .find(|kind| kind.key == key)
         .ok_or_else(|| format!("unknown `type` {key:?}: expected {}", list(kinds)))?;
-    let values = Values::read(kind.properties, table, folders)?;
+    // A key or a value may hold a line break, but a message is one line.
+    let values = Values::read(kind.properties, table, folders)
+        .map_err(|message| message.replace('\n', " "))?;
     Ok(ElementSpec { kind, values })
 }
 
@@ -318,7 +320,13 @@ track = "#222734"
             ))
             .unwrap();
         let bar = &theme.elements[0].values;
+        assert_eq!(bar.sensor("sensor"), "a/b");
         assert_eq!(bar.position("at"), [-5, 0]);
+        let size = Size {
+            width: 1,
+            height: 1,
+        };
+        assert_eq!(bar.size("size"), size);
         let range = [Limit::Number(0.0), Limit::Number(100.0)];
         assert_eq!(bar.range("range"), &range);
         assert_eq!(bar.color("color"), [1, 2, 3, 4]);
@@ -517,6 +525,15 @@ track = "#222734"
             (
                 add(BAR, "direction = \"in\""),
                 "unknown variant `in`, expected one of `right`, `left`, `up`, `down` in `direction`",
+            ),
+            (
+                add(BAR, "direction = \"a\\nb\""),
+                "unknown variant `a b`, expected one of `right`, `left`, `up`, `down` in `direction`",
+            ),
+            (
+                add(BAR, "\"a\\nb\" = 1"),
+                "unknown field `a b`, expected one of `sensor`, `at`, `size`, `range`, `color`, \
+                 `track`, `direction`",
             ),
             (TEXT.replace("a.ttf", "b.ttf"), "file \"b.ttf\" not found"),
             (

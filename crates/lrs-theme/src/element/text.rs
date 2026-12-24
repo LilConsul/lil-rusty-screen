@@ -110,9 +110,10 @@ fn build(
         template: values.template("text").clone(),
         at: values.position("at"),
         align: match values.choice("align") {
+            "left" => Align::Left,
             "center" => Align::Center,
             "right" => Align::Right,
-            _ => Align::Left,
+            other => unreachable!("{other} is not described"),
         },
         font: assets.font(values.file("font"))?,
         font_size: values.number("font_size") as f32,
@@ -272,6 +273,18 @@ mod tests {
     fn blank_text_has_no_bounds() {
         let blank = build(&label("   ", [10, 50], "left", "#ffffff"));
         assert_eq!(blank.bounds(), None);
+    }
+
+    #[test]
+    fn align_picks_the_side_of_the_text() {
+        let [left, center, right] = ["left", "center", "right"].map(|align| {
+            let text = build(&label("HHHH", [60, 50], align, "#ffffff"));
+            let Area { at, size } = text.bounds().unwrap();
+            [at[0] - 60, at[0] + i32::from(size.width) - 60]
+        });
+        assert!(left[0] >= 0 && left[1] > 40, "{left:?}");
+        assert!((center[0] + center[1]).abs() <= 2, "{center:?}");
+        assert!(right[0] < -40 && right[1] <= 0, "{right:?}");
     }
 
     #[test]

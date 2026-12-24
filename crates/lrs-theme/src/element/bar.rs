@@ -175,10 +175,11 @@ fn build(
         color: values.color("color"),
         track: values.color("track"),
         direction: match values.choice("direction") {
+            "right" => Direction::Right,
             "left" => Direction::Left,
             "up" => Direction::Up,
             "down" => Direction::Down,
-            _ => Direction::Right,
+            other => unreachable!("{other} is not described"),
         },
         screen,
         from: 0.0,
