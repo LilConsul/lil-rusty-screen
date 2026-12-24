@@ -89,7 +89,7 @@ impl Lamps {
 // cards.rs
 pub(super) struct Cards;
 impl Cards {
-    pub fn set(&mut self, cell: usize, character: char, now: Instant);
+    pub fn set(&mut self, cell: usize, character: char, now: Option<Instant>); // without `now` it does not turn
     pub fn advance(&mut self, cell: usize, now: Instant) -> Option<[f64; 2]>; // the rows that change
     pub fn moving_since(&self) -> Option<Instant>;
     pub fn color(&self, cell: usize, point: [f64; 2]) -> [u8; 4];

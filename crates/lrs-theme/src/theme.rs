@@ -511,7 +511,7 @@ track = "#222734"
             (BAR.replace("\"bar\"", "5"), "`type` must be a string"),
             (
                 BAR.replace("\"bar\"", "\"dial\""),
-                "unknown `type` \"dial\": expected \"text\", \"bar\", \"ring\", \"segments\", \"two_way_bar\", \"stacked_bar\", \"image\", \"rectangle\", \"ellipse\", \"line\" or \"triangle\"",
+                "unknown `type` \"dial\": expected \"text\", \"digit_board\", \"bar\", \"ring\", \"segments\", \"two_way_bar\", \"stacked_bar\", \"image\", \"rectangle\", \"ellipse\", \"line\" or \"triangle\"",
             ),
             (
                 add(RING, "start = 90\nend = 90"),
