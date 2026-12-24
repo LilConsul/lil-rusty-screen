@@ -29,6 +29,7 @@ pub(super) const KIND: ElementKind = ElementKind {
         },
     ],
     build,
+    group: None,
 };
 
 struct Image {

@@ -3,6 +3,7 @@
 mod bar;
 mod image;
 pub(crate) mod property;
+mod shapes;
 mod text;
 
 use std::time::Instant;
@@ -10,7 +11,7 @@ use std::time::Instant;
 use lrs_lcd::{Rect, Size};
 use lrs_sensors::Snapshot;
 
-pub use property::{Control, Limit, Property, Role, Values};
+pub use property::{Control, Limit, Lowest, Property, Role, Values};
 
 use crate::assets::Assets;
 use crate::frame::{Frame, clip};
@@ -27,10 +28,36 @@ pub struct ElementKind {
     pub name: &'static str,
     pub properties: &'static [Property],
     pub build: Build,
+    pub group: Option<&'static KindGroup>,
+}
+
+/// Kinds that a menu shows together.
+#[derive(Debug, PartialEq, Eq)]
+pub struct KindGroup {
+    pub key: &'static str,
+    pub name: &'static str,
+}
+
+/// A corner that can be rounded. The rounding's center is at `at + inward * radius`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Corner {
+    /// Of the sharp shape, in pixels of the screen.
+    pub at: [f64; 2],
+    pub inward: [f64; 2],
+    /// As drawn: already reduced if the wanted radius does not fit.
+    pub radius: f64,
 }
 
 pub fn element_kinds() -> &'static [ElementKind] {
-    &[text::KIND, bar::KIND, image::KIND]
+    &[
+        text::KIND,
+        bar::KIND,
+        image::KIND,
+        shapes::rectangle::KIND,
+        shapes::ellipse::KIND,
+        shapes::line::KIND,
+        shapes::triangle::KIND,
+    ]
 }
 
 /// One element on the screen. If its values name no sensor, it is drawn once and never changes.
@@ -52,6 +79,12 @@ pub trait Element: Send {
 
     /// Draws the part inside `area` into `target`, a frame of just that area.
     fn draw(&self, target: &mut Frame, area: Rect);
+
+    /// The corners of the `Round` property, in the order of `Control::Corners` if it has a radius
+    /// for each; empty without one.
+    fn corners(&self) -> Vec<Corner> {
+        Vec::new()
+    }
 }
 
 /// Unlike a [`Rect`], it may reach outside the screen.
@@ -109,6 +142,7 @@ pub(crate) mod tests {
     const STRIPES: ElementKind = ElementKind {
         key: "stripes",
         name: "Stripes",
+        group: None,
         properties: &[
             property("sensor", Control::Sensor, Role::Plain, "\"a/x\""),
             property("at", Control::Position, Role::Move, "[10, 20]"),
@@ -118,7 +152,7 @@ pub(crate) mod tests {
                 key: "gap",
                 name: "Gap",
                 control: Control::Number {
-                    above: 0.0,
+                    lowest: Lowest::Above(0.0),
                     at_most: 50.0,
                 },
                 role: Role::Plain,
@@ -314,6 +348,8 @@ pub(crate) mod tests {
                 .flat_map(|y| (0..screen.width).map(move |x| (x, y)))
                 .filter(|&(x, y)| frame.pixel(x, y) != [0; 3])
                 .collect();
+            let is_round = kind.properties.iter().any(|p| p.role == Role::Round);
+            assert_eq!(element.corners().is_empty(), !is_round, "{key}");
             assert!(!drawn.is_empty(), "{key} draws nothing");
             for (x, y) in drawn {
                 let is_inside = columns.contains(&x.into()) && rows.contains(&y.into());
@@ -325,6 +361,8 @@ pub(crate) mod tests {
     #[test]
     fn descriptions_are_consistent() {
         let mut kinds = HashSet::new();
+        let mut groups: Vec<&KindGroup> = Vec::new();
+        let mut last_group = None;
         for kind in every_kind() {
             let key = kind.key;
             assert!(kinds.insert(key), "two kinds are called {key}");
@@ -338,6 +376,33 @@ pub(crate) mod tests {
             let moved: Vec<_> = with_role(Role::Move).map(|p| p.control).collect();
             assert_eq!(moved, [Control::Position], "{key}");
             assert!(with_role(Role::Resize).count() <= 1, "{key}");
+            let round: Vec<_> = with_role(Role::Round).map(|p| p.control).collect();
+            assert!(
+                matches!(
+                    round[..],
+                    [] | [Control::Corners { .. } | Control::Number { .. }]
+                ),
+                "{key}"
+            );
+            let turned: Vec<_> = with_role(Role::Rotate).map(|p| p.control).collect();
+            assert!(matches!(turned[..], [] | [Control::Number { .. }]), "{key}");
+            if !turned.is_empty() {
+                assert!(
+                    with_role(Role::Resize).any(|p| p.control == Control::Size),
+                    "{key}"
+                );
+            }
+            if let Some(group) = kind.group {
+                assert!(!group.key.is_empty() && !group.name.is_empty(), "{key}");
+                match groups.iter().find(|known| known.key == group.key) {
+                    Some(&known) => {
+                        assert_eq!(known, group, "{key}");
+                        assert_eq!(last_group, Some(group.key), "{key} is apart from its group");
+                    }
+                    None => groups.push(group),
+                }
+            }
+            last_group = kind.group.map(|group| group.key);
         }
     }
 }

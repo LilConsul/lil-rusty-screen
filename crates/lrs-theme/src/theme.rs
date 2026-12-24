@@ -487,7 +487,7 @@ track = "#222734"
             (BAR.replace("\"bar\"", "5"), "`type` must be a string"),
             (
                 BAR.replace("\"bar\"", "\"dial\""),
-                "unknown `type` \"dial\": expected \"text\", \"bar\" or \"image\"",
+                "unknown `type` \"dial\": expected \"text\", \"bar\", \"image\", \"rectangle\", \"ellipse\", \"line\" or \"triangle\"",
             ),
             (
                 BAR.replace("#000000", "#12"),

@@ -7,13 +7,15 @@ pub mod format;
 mod frame;
 mod scene;
 mod shift;
+mod smooth;
 mod template;
 mod theme;
 
 pub use assets::Assets;
 pub use diff::changed_rects;
 pub use element::{
-    Area, Build, Control, Element, ElementKind, Limit, Property, Role, Values, element_kinds,
+    Area, Build, Control, Corner, Element, ElementKind, KindGroup, Limit, Lowest, Property, Role,
+    Values, element_kinds,
 };
 pub use frame::{Frame, Picture};
 pub use scene::{ANIMATION, Patch, Scene};
