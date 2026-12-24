@@ -82,6 +82,15 @@ impl Theme {
 
     /// `text` is a `theme.toml`, `dir` the folder of its images and fonts.
     pub fn parse(text: &str, dir: &Path, system_fonts: &Path) -> Result<Self, ThemeError> {
+        Self::parse_with(element_kinds(), text, dir, system_fonts)
+    }
+
+    pub(crate) fn parse_with(
+        kinds: &'static [ElementKind],
+        text: &str,
+        dir: &Path,
+        system_fonts: &Path,
+    ) -> Result<Self, ThemeError> {
         let file = dir.join("theme.toml");
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let error = |span: Option<Range<usize>>, reason: String| ThemeError {
@@ -109,7 +118,8 @@ impl Theme {
             .into_iter()
             .map(|element| {
                 let span = element.span();
-                resolve_element(element.into_inner(), folders).map_err(|e| error(Some(span), e))
+                resolve_element(kinds, element.into_inner(), folders)
+                    .map_err(|e| error(Some(span), e))
             })
             .collect::<Result<_, _>>()?;
 
@@ -122,13 +132,16 @@ impl Theme {
     }
 }
 
-fn resolve_element(element: toml::Value, folders: Folders<'_>) -> Result<ElementSpec, String> {
+fn resolve_element(
+    kinds: &'static [ElementKind],
+    element: toml::Value,
+    folders: Folders<'_>,
+) -> Result<ElementSpec, String> {
     let toml::Value::Table(mut table) = element else {
         return Err("an element must be a table".into());
     };
     let key = table.remove("type").ok_or("missing `type`")?;
     let key = key.as_str().ok_or("`type` must be a string")?;
-    let kinds = element_kinds();
     let kind = kinds
         .iter()
         .find(|kind| kind.key == key)

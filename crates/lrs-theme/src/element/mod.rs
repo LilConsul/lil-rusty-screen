@@ -81,18 +81,263 @@ pub(crate) fn on_screen([x, y]: [i32; 2], size: Size, screen: Size) -> Option<Re
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::collections::HashSet;
     use std::path::Path;
 
+    use lrs_lcd::{Info, PixelFormat, Update};
+    use lrs_sensors::{Group, GroupKind, Kind};
+
     use super::*;
-    use crate::scene::tests::fonts;
+    use crate::scene::tests::{Folder, fonts};
     use crate::theme::{ElementSpec, Theme};
+    use crate::{ANIMATION, Scene};
+
+    const HEAD: &str = "name = \"T\"\nsize = [120, 160]\nbackground = \"#000000\"\n";
 
     /// Builds the one element that `toml` describes, for a screen of 120x160.
     pub(crate) fn build(toml: &str) -> Box<dyn Element> {
-        let head = "name = \"T\"\nsize = [120, 160]\nbackground = \"#000000\"\n[[element]]\n";
-        let toml = head.to_owned() + toml.trim_start_matches("[[element]]\n");
+        let toml = format!(
+            "{HEAD}[[element]]\n{}",
+            toml.trim_start_matches("[[element]]\n")
+        );
         let theme = Theme::parse(&toml, Path::new(""), &fonts()).unwrap();
         let ElementSpec { kind, values } = &theme.elements[0];
         (kind.build)(values, &mut Assets::default(), theme.size).unwrap()
+    }
+
+    /// A kind that no other code knows.
+    const STRIPES: ElementKind = ElementKind {
+        key: "stripes",
+        name: "Stripes",
+        properties: &[
+            property("sensor", Control::Sensor, Role::Plain, "\"a/x\""),
+            property("at", Control::Position, Role::Move, "[10, 20]"),
+            property("size", Control::Size, Role::Resize, "[30, 9]"),
+            property("color", Control::Color, Role::Plain, "\"#ff0000\""),
+            Property {
+                key: "gap",
+                name: "Gap",
+                control: Control::Number {
+                    above: 0.0,
+                    at_most: 50.0,
+                },
+                role: Role::Plain,
+                default: Some("2"),
+                initial: None,
+            },
+        ],
+        build: build_stripes,
+    };
+
+    const fn property(
+        key: &'static str,
+        control: Control,
+        role: Role,
+        initial: &'static str,
+    ) -> Property {
+        Property {
+            key,
+            name: key,
+            control,
+            role,
+            default: None,
+            initial: Some(initial),
+        }
+    }
+
+    struct Stripes {
+        sensor: String,
+        area: Area,
+        color: [u8; 4],
+        step: usize,
+        screen: Size,
+        is_on: bool,
+        is_dirty: bool,
+    }
+
+    fn build_stripes(
+        values: &Values,
+        _assets: &mut Assets,
+        screen: Size,
+    ) -> Result<Box<dyn Element>, ThemeError> {
+        Ok(Box::new(Stripes {
+            sensor: values.sensor("sensor").to_owned(),
+            area: Area {
+                at: values.position("at"),
+                size: values.size("size"),
+            },
+            color: values.color("color"),
+            step: values.number("gap") as usize + 1,
+            screen,
+            is_on: false,
+            is_dirty: false,
+        }))
+    }
+
+    impl Element for Stripes {
+        fn set_values(&mut self, snapshot: &Snapshot, _now: Instant) {
+            let is_on = crate::find(snapshot, &self.sensor).is_some_and(|s| s.value.is_some());
+            self.is_dirty |= is_on != self.is_on;
+            self.is_on = is_on;
+        }
+
+        fn advance(&mut self, _now: Instant) -> Option<Rect> {
+            let is_dirty = std::mem::take(&mut self.is_dirty);
+            let visible = on_screen(self.area.at, self.area.size, self.screen);
+            visible.filter(|_| is_dirty)
+        }
+
+        fn bounds(&self) -> Option<Area> {
+            Some(self.area)
+        }
+
+        fn draw(&self, target: &mut Frame, area: Rect) {
+            if !self.is_on {
+                return;
+            }
+            let [x, y] = relative(self.area.at, area);
+            let Size { width, height } = self.area.size;
+            for row in (0..i32::from(height)).step_by(self.step) {
+                target.fill(x, y + row, Size { width, height: 1 }, self.color);
+            }
+        }
+    }
+
+    /// Gives every sensor in `ids` the value 50.
+    fn snapshot<'a>(ids: impl Iterator<Item = &'a str>) -> Snapshot {
+        let groups = ids.map(|id| {
+            let (group, sensor) = id.split_once('/').unwrap();
+            let mut group = Group::new(group, GroupKind::Cpu, group);
+            group.number(sensor, sensor, Kind::Load, Some(50.0));
+            group
+        });
+        Snapshot {
+            groups: groups.collect(),
+            diagnostics: vec![],
+        }
+    }
+
+    #[test]
+    fn a_new_kind_needs_only_its_description() {
+        let theme = |more: &str| {
+            let dir = Path::new("");
+            let toml = format!(
+                "{HEAD}[[element]]\ntype = \"stripes\"\nsensor = \"a/x\"\nat = [10, 20]\n\
+                 size = [30, 9]\ncolor = \"#ff0000\"\n{more}"
+            );
+            Theme::parse_with(&[STRIPES], &toml, dir, dir)
+        };
+        let info = Info {
+            size: Size {
+                width: 120,
+                height: 160,
+            },
+            format: PixelFormat::Rgb565,
+            update: Update::FullFrame,
+        };
+        let mut scene = Scene::new(theme("").unwrap(), info).unwrap();
+        assert!(scene.sensors().eq(["a/x"]));
+        let now = Instant::now();
+        scene.render(now);
+        assert_eq!(scene.frame().pixel(15, 20), [0; 3]);
+
+        scene.set_values(&snapshot(["a/x"].into_iter()), now);
+        assert_eq!(scene.render(now).len(), 1);
+        for (y, is_filled) in [
+            (20, true),
+            (21, false),
+            (22, false),
+            (23, true),
+            (29, false),
+        ] {
+            assert_eq!(scene.frame().pixel(15, y) == [255, 0, 0], is_filled, "{y}");
+        }
+
+        let message = theme("gap = 51").unwrap_err().to_string();
+        let expected = "theme.toml:4: `gap` must be above 0 and at most 50";
+        assert!(message.ends_with(expected), "{message}");
+    }
+
+    fn every_kind() -> impl Iterator<Item = &'static ElementKind> {
+        element_kinds().iter().chain(const { &[STRIPES] })
+    }
+
+    #[test]
+    fn new_elements_load_and_stay_inside_their_bounds() {
+        let screen = Size {
+            width: 320,
+            height: 480,
+        };
+        let whole = Rect {
+            x: 0,
+            y: 0,
+            width: screen.width,
+            height: screen.height,
+        };
+        let folder = Folder::new("new-elements");
+        let picture = Size {
+            width: 10,
+            height: 10,
+        };
+        let path = folder.0.join("a.png");
+        Frame::new(picture, [255; 3]).write_png(&path).unwrap();
+
+        for kind in every_kind() {
+            let key = kind.key;
+            let mut toml = String::new();
+            for property in kind.properties {
+                let value = property.initial.or(property.default).unwrap_or("\"a.png\"");
+                toml += &format!("{} = {value}\n", property.key);
+            }
+            let folders = property::Folders {
+                theme: &folder.0,
+                fonts: &fonts(),
+            };
+            let values = Values::read(kind.properties, toml.parse().unwrap(), folders)
+                .unwrap_or_else(|err| panic!("{key}: {err}"));
+            let mut element = (kind.build)(&values, &mut Assets::default(), screen).unwrap();
+            let now = Instant::now();
+            element.set_values(&snapshot(values.sensors()), now);
+            element.advance(now);
+            element.advance(now + ANIMATION);
+            assert_eq!(element.moving_since(), None, "{key}");
+
+            let mut frame = Frame::new(screen, [0; 3]);
+            element.draw(&mut frame, whole);
+            let Area {
+                at: [left, top],
+                size,
+            } = element.bounds().unwrap();
+            let columns = left..left + i32::from(size.width);
+            let rows = top..top + i32::from(size.height);
+            let drawn: Vec<_> = (0..screen.height)
+                .flat_map(|y| (0..screen.width).map(move |x| (x, y)))
+                .filter(|&(x, y)| frame.pixel(x, y) != [0; 3])
+                .collect();
+            assert!(!drawn.is_empty(), "{key} draws nothing");
+            for (x, y) in drawn {
+                let is_inside = columns.contains(&x.into()) && rows.contains(&y.into());
+                assert!(is_inside, "{key} draws outside its bounds at ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn descriptions_are_consistent() {
+        let mut kinds = HashSet::new();
+        for kind in every_kind() {
+            let key = kind.key;
+            assert!(kinds.insert(key), "two kinds are called {key}");
+            assert!(!key.is_empty() && !kind.name.is_empty(), "{key}");
+            let mut properties = HashSet::from(["type"]);
+            for property in kind.properties {
+                assert!(properties.insert(property.key), "{key}: {}", property.key);
+                assert!(!property.name.is_empty(), "{key}: {}", property.key);
+            }
+            let with_role = |role| kind.properties.iter().filter(move |p| p.role == role);
+            let moved: Vec<_> = with_role(Role::Move).map(|p| p.control).collect();
+            assert_eq!(moved, [Control::Position], "{key}");
+            assert!(with_role(Role::Resize).count() <= 1, "{key}");
+        }
     }
 }

@@ -743,10 +743,10 @@ pub(crate) mod tests {
         assert_eq!(scene.missing(&snapshot), ["a/y", "a/low", "b/z"]);
     }
 
-    struct Folder(PathBuf);
+    pub(crate) struct Folder(pub PathBuf);
 
     impl Folder {
-        fn new(name: &str) -> Self {
+        pub(crate) fn new(name: &str) -> Self {
             let path =
                 std::env::temp_dir().join(format!("lrs-scene-{}-{name}", std::process::id()));
             std::fs::create_dir_all(&path).unwrap();
