@@ -306,3 +306,22 @@ file can expose the same option later.
 
 Windows reports these events to a hidden top-level window on its own thread; a message-only window
 does not get power and shutdown messages. This lives in the binary.
+
+## Pixel shift
+
+A still theme left traces on the owner's display. The whole picture therefore moves a little, on by
+default; `--no-shift` switches it off. The numbers are the author's **(call)**.
+
+- **Walk:** one pixel left, right, up or down every 3 minutes, through all 81 offsets of at most 4
+  pixels from the picture's place, then the same way back. One pass takes about 4 hours. The
+  start depends on the time of day and moves on by 61 steps each day. A fixed start would favor a few
+  offsets on a PC restarted daily, and so would the clock alone: there and back takes exactly 8 hours.
+- **Drawing:** the renderer keeps the picture unmoved and applies the offset to what it sends, so
+  there is no second frame. A step compares the picture at the old and new offsets and sends the
+  difference: with the default theme 13,000 to 15,000 pixels in about 320 rectangles. Measured on the
+  owner's display, a step takes 0.2 s, and a full frame 1.85 s.
+- **Edge:** the uncovered edge repeats the nearest pixels, which also continues a background image.
+  Themes should keep 4 pixels free at each edge; whatever is there is cut off at times.
+- **While dark or disconnected:** no steps and no wake-ups. An overdue step is made with the full
+  frame after connecting.
+- `--preview` shows the picture unmoved.

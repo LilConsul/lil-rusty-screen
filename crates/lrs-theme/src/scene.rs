@@ -8,6 +8,7 @@ use crate::assets::Assets;
 use crate::diff::changed_rects;
 use crate::element::Element;
 use crate::frame::Frame;
+use crate::shift::offset;
 use crate::template::find;
 use crate::theme::{Background, ElementSpec, Theme, ThemeError};
 
@@ -22,7 +23,7 @@ pub struct Patch {
     pub rgb: Vec<u8>,
 }
 
-/// A theme with its current values, and the frame the display shows.
+/// A theme with its current values, and what the display shows of it.
 pub struct Scene {
     format: PixelFormat,
     update: Update,
@@ -31,7 +32,10 @@ pub struct Scene {
     base: Frame,
     /// The elements above `base`.
     layers: Vec<Box<dyn Element>>,
+    /// The picture on the display, before `shift` moves it.
     shown: Frame,
+    shift: [i32; 2],
+    next_shift: [i32; 2],
     display_is_known: bool,
     last_render: Option<Instant>,
 }
@@ -82,6 +86,8 @@ impl Scene {
             base,
             layers,
             shown: Frame::new(size, [0; 3]),
+            shift: [0; 2],
+            next_shift: [0; 2],
             display_is_known: false,
             last_render: None,
         })
@@ -127,11 +133,20 @@ impl Scene {
             .filter_map(|layer| layer.advance(now))
             .collect();
 
+        let old_shift = std::mem::replace(&mut self.shift, self.next_shift);
         let changed = if self.display_is_known {
-            dirty
+            let mut changed: Vec<Rect> = dirty
                 .into_iter()
                 .flat_map(|area| self.redraw(area))
-                .collect()
+                .filter_map(|rect| shifted(rect, old_shift, screen))
+                .collect();
+            if self.shift != old_shift {
+                changed.extend(self.changed(whole(screen), |x, y| {
+                    let pixel = |shift| self.shown.shifted_pixel(x, y, shift);
+                    [pixel(old_shift), pixel(self.shift)]
+                }));
+            }
+            changed
         } else {
             self.display_is_known = true;
             self.shown.paste(0, 0, &self.base);
@@ -143,7 +158,7 @@ impl Scene {
 
         let patch = |rect| Patch {
             rect,
-            rgb: self.shown.copy_rect(rect),
+            rgb: self.shown.copy_shifted(rect, self.shift),
         };
         match self.update {
             Update::Rects { max_pixels, .. } => changed
@@ -156,12 +171,17 @@ impl Scene {
         }
     }
 
+    /// Moves the whole picture to its place at `step`, from the next render on.
+    pub fn shift(&mut self, step: u64) {
+        self.next_shift = offset(step);
+    }
+
     /// Call when the display may show something else, for example after a failed send.
     pub fn invalidate(&mut self) {
         self.display_is_known = false;
     }
 
-    /// What the display shows after the last patches.
+    /// The picture after the last render, without the shift.
     pub fn frame(&self) -> &Frame {
         &self.shown
     }
@@ -172,16 +192,24 @@ impl Scene {
         for layer in &self.layers {
             layer.draw(&mut fresh, area);
         }
+        let changed = self.changed(area, |x, y| {
+            let new = fresh.pixel(x - area.x, y - area.y);
+            [self.shown.pixel(x, y), new]
+        });
+        self.shown.paste(area.x, area.y, &fresh);
+        changed
+    }
+
+    /// The parts of `area` where the two colors look different on the display.
+    fn changed(&self, area: Rect, colors: impl Fn(u16, u16) -> [[u8; 3]; 2]) -> Vec<Rect> {
         let command_cost = match self.update {
             Update::Rects { command_cost, .. } => command_cost,
             Update::FullFrame => 0,
         };
-        let changed = changed_rects(area, command_cost, |x, y| {
-            let new = fresh.pixel(x - area.x, y - area.y);
-            self.format.quantize(new) != self.format.quantize(self.shown.pixel(x, y))
-        });
-        self.shown.paste(area.x, area.y, &fresh);
-        changed
+        changed_rects(area, command_cost, |x, y| {
+            let [old, new] = colors(x, y).map(|color| self.format.quantize(color));
+            old != new
+        })
     }
 }
 
@@ -192,6 +220,29 @@ fn whole(size: Size) -> Rect {
         width: size.width,
         height: size.height,
     }
+}
+
+/// Where `rect` of the picture is once moved, with the repeated pixels next to it.
+fn shifted(rect: Rect, [dx, dy]: [i32; 2], screen: Size) -> Option<Rect> {
+    let span = |start: u16, length: u16, by: i32, limit: u16| {
+        let end = start + length;
+        let first = if start == 0 { 0 } else { i32::from(start) + by };
+        let last = if end == limit {
+            limit.into()
+        } else {
+            i32::from(end) + by
+        };
+        let limit = i32::from(limit);
+        (first.clamp(0, limit), last.clamp(0, limit))
+    };
+    let (left, right) = span(rect.x, rect.width, dx, screen.width);
+    let (top, bottom) = span(rect.y, rect.height, dy, screen.height);
+    (left < right && top < bottom).then(|| Rect {
+        x: left as u16,
+        y: top as u16,
+        width: (right - left) as u16,
+        height: (bottom - top) as u16,
+    })
 }
 
 fn strips(rect: Rect, max_pixels: u32) -> impl Iterator<Item = Rect> {
@@ -217,6 +268,7 @@ pub(crate) mod tests {
     use lrs_sensors::{Group, GroupKind, Kind};
 
     use super::*;
+    use crate::shift::offset;
 
     const SCREEN: Size = Size {
         width: 120,
@@ -351,6 +403,20 @@ pub(crate) mod tests {
 
         fn shows(&self, frame: &Frame) -> bool {
             quantized(frame).into_iter().map(Some).eq(self.0.clone())
+        }
+
+        fn shows_shifted(&self, frame: &Frame, step: u64) -> bool {
+            let [dx, dy] = offset(step);
+            let mut moved = Frame::new(SCREEN, [0; 3]);
+            for y in 0..SCREEN.height {
+                for x in 0..SCREEN.width {
+                    let source_x = (i32::from(x) - dx).clamp(0, i32::from(SCREEN.width) - 1);
+                    let source_y = (i32::from(y) - dy).clamp(0, i32::from(SCREEN.height) - 1);
+                    let [r, g, b] = frame.pixel(source_x as u16, source_y as u16);
+                    moved.blend(x.into(), y.into(), [r, g, b, 255]);
+                }
+            }
+            self.shows(&moved)
         }
     }
 
@@ -609,6 +675,74 @@ pub(crate) mod tests {
         screen.apply(&scene.render(Instant::now() + ms(5000)));
         assert!(screen.shows(&before));
         assert!(scene.render(Instant::now() + ms(5000)).is_empty());
+    }
+
+    #[test]
+    fn patches_follow_the_shift() {
+        let mut elements = overlapping();
+        elements.push(bar("a/x", [0, 0], [120, 6], RED, ""));
+        elements.push(bar("a/y", [117, 0], [3, 160], BLUE, "direction = \"up\""));
+        let mut scene = scene(elements);
+        let mut random = random(0x9E37_79B9);
+        let mut screen = Screen::new();
+        let mut now = Instant::now();
+        let mut step = 0;
+        for round in 0..200 {
+            if random(3) == 0 {
+                let mut value = || Some(random(1200) as f64 / 10.0);
+                let snapshot = values(&[("x", value()), ("y", value()), ("z", value())]);
+                scene.set_values(&snapshot, now);
+            }
+            if random(2) == 0 {
+                step += [1, 1, random(80)][random(3) as usize];
+                scene.shift(step);
+            }
+            if random(20) == 0 {
+                scene.invalidate();
+            }
+            screen.apply(&scene.render(now));
+            assert!(screen.shows_shifted(scene.frame(), step), "round {round}");
+            now += ms(random(250));
+        }
+    }
+
+    #[test]
+    fn a_shift_sends_only_the_changed_edges() {
+        let mut scene = at_rest(vec![red_bar()], &x(50.0));
+        let start = (0..1000).find(|&step| offset(step) == [0, 0]).unwrap();
+        let [dx, dy] = offset(start + 1);
+        assert_eq!((dx.abs(), dy), (1, 0));
+        scene.shift(start);
+        let now = Instant::now() + ms(5000);
+        assert!(scene.render(now).is_empty());
+
+        scene.shift(start + 1);
+        let mut sent: Vec<Rect> = scene.render(now).iter().map(|patch| patch.rect).collect();
+        sent.sort_by_key(|rect| rect.x);
+        let edge = |x| Rect {
+            x,
+            y: 20,
+            width: 1,
+            height: 10,
+        };
+        let first = if dx > 0 { 10 } else { 9 };
+        assert_eq!(sent, [edge(first), edge(first + 50)]);
+        assert!(scene.render(now).is_empty());
+        assert_eq!(scene.next_frame(), None);
+    }
+
+    #[test]
+    fn full_frame_displays_get_one_patch_per_shift() {
+        let mut scene = Scene::new(theme(vec![red_bar()]), info(Update::FullFrame)).unwrap();
+        let now = Instant::now();
+        scene.set_values(&x(50.0), now);
+        scene.render(now);
+        scene.render(now + ANIMATION);
+        scene.shift(1);
+        let patches = scene.render(now + ANIMATION);
+        assert_eq!(patches.len(), 1);
+        assert_eq!(patches[0].rect, whole(SCREEN));
+        assert_ne!(patches[0].rgb, scene.frame().copy_rect(whole(SCREEN)));
     }
 
     #[test]
