@@ -7,6 +7,9 @@ use crate::frame::Frame;
 use crate::scene::{on_screen, relative};
 use crate::theme::{self, Align};
 
+// A broken font can ask for a glyph that takes gigabytes to draw.
+const MAX_GLYPH_SIDE: f32 = 4096.0;
+
 pub(crate) struct Text {
     spec: theme::Text,
     font: FontArc,
@@ -93,6 +96,10 @@ fn lay_out(font: &FontArc, font_size: f32, text: &str, align: Align) -> Vec<Outl
             let glyph = font.glyph_id(c);
             font.outline_glyph(glyph.with_scale_and_position(font.scale(), position))
         })
+        .filter(|glyph| {
+            let bounds = glyph.px_bounds();
+            bounds.width().max(bounds.height()) <= MAX_GLYPH_SIDE
+        })
         .collect()
 }
 
@@ -107,4 +114,33 @@ fn glyph_box(glyph: &OutlinedGlyph, [x, y]: [i32; 2]) -> ([i32; 2], Size) {
         height: bounds.height() as u16,
     };
     (at, size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::tests::arial;
+
+    fn set_units_per_em(font: &mut [u8], units: u16) {
+        let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+        let record = font[12..][..tables * 16]
+            .chunks(16)
+            .find(|record| record.starts_with(b"head"))
+            .unwrap();
+        let head = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
+        font[head + 18..head + 20].copy_from_slice(&units.to_be_bytes());
+    }
+
+    // Never draw these glyphs: each would take gigabytes.
+    #[test]
+    fn huge_glyphs_are_skipped() {
+        let mut bytes = std::fs::read(arial()).unwrap();
+        let glyphs = |bytes: &[u8]| {
+            let font = FontArc::try_from_vec(bytes.to_vec()).unwrap();
+            lay_out(&font, 100.0, "W", Align::Left).len()
+        };
+        assert_eq!(glyphs(&bytes), 1);
+        set_units_per_em(&mut bytes, 16);
+        assert_eq!(glyphs(&bytes), 0);
+    }
 }

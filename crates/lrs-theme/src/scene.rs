@@ -444,7 +444,7 @@ fn strips(rect: Rect, max_pixels: u32) -> impl Iterator<Item = Rect> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::{Path, PathBuf};
 
     use lrs_sensors::{Group, GroupKind, Kind};
@@ -490,7 +490,7 @@ mod tests {
         Scene::new(theme(elements), rects()).unwrap()
     }
 
-    fn arial() -> PathBuf {
+    pub(crate) fn arial() -> PathBuf {
         let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
         Path::new(&windows).join("Fonts").join("arial.ttf")
     }
