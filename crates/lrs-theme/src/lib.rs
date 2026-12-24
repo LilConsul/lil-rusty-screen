@@ -17,6 +17,6 @@ pub use element::{
 };
 pub use frame::{Frame, Picture};
 pub use scene::{ANIMATION, Patch, Scene};
-pub use shift::MAX_SHIFT;
+pub use shift::{MAX_SHIFT, first_step};
 pub use template::{Template, find};
 pub use theme::{Background, ElementSpec, Theme, ThemeError};

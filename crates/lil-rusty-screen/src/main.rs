@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use lrs_lcd::{Display, Model, Size};
 use lrs_sensors::collectors::fake::Fake;
 use lrs_sensors::{Collector, Options, Sensors, Snapshot, default_collectors, only_for};
-use lrs_theme::{ANIMATION, Scene, Theme};
+use lrs_theme::{ANIMATION, Scene, Theme, first_step};
 
 use args::{Args, DisplayArgs, Mode, Task};
 use show::{Shift, Show};
@@ -96,14 +96,13 @@ fn show_theme(
     Ok(())
 }
 
-/// Starts by the clock: a fixed start would favor the same few places on a PC restarted daily.
 fn first_shift() -> Shift {
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default();
     Shift {
         every: SHIFT_EVERY,
-        step: now.as_secs() / SHIFT_EVERY.as_secs(),
+        step: first_step(now, SHIFT_EVERY),
     }
 }
 

@@ -313,8 +313,9 @@ A still theme left traces on the owner's display. The whole picture therefore mo
 default; `--no-shift` switches it off. The numbers are the author's **(call)**.
 
 - **Walk:** one pixel left, right, up or down every 3 minutes, through all 81 offsets of at most 4
-  pixels from the picture's place, then the same way back. One pass takes about 4 hours. It starts by
-  the clock, because a fixed start would favor a few offsets on a PC restarted daily.
+  pixels from the picture's place, then the same way back. One pass takes about 4 hours. The
+  start depends on the time of day and moves on by 61 steps each day. A fixed start would favor a few
+  offsets on a PC restarted daily, and so would the clock alone: there and back takes exactly 8 hours.
 - **Drawing:** the renderer keeps the picture unmoved and applies the offset to what it sends, so
   there is no second frame. A step compares the picture at the old and new offsets and sends the
   difference: with the default theme about 15,000 pixels in 300 to 340 rectangles, about 0.2 s by the
