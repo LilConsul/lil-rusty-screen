@@ -15,8 +15,8 @@ mod theme;
 pub use assets::Assets;
 pub use diff::changed_rects;
 pub use element::{
-    Area, Build, Check, Control, Corner, Element, ElementKind, KindGroup, Limit, Lowest, Property,
-    Role, Selection, Values, element_kinds,
+    Area, Build, Check, Control, Corner, Element, ElementKind, KindGroup, Limit, Lowest, Part,
+    Property, Role, Selection, Values, element_kinds,
 };
 pub use frame::{Frame, Picture};
 pub use scene::{ANIMATION, Patch, Scene};

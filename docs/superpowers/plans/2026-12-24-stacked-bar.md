@@ -24,7 +24,7 @@
 ## Review Focus
 
 1. A part that appears or disappears moves all others by a gap, and pixels stay behind → Task 3, `every_step_reports_what_it_changes`.
-2. New values in the middle of an animation → Task 3, the same test with a change at every tenth frame.
+2. New values in the middle of an animation → Task 3, the same test with new values after a quarter of the way.
 3. A part shorter than its rounding changes its shape at both ends → Task 2, `a_changed_radius_changes_both_ends`, and Task 3.
 4. Turned parts without a gap show the background between them → Task 3, `turned_parts_without_a_gap_have_no_seams`.
 5. A bar of 1 or 2 pixels with 5 parts → Task 2, `what_does_not_fit_is_reduced`, and Task 3, `extremes_do_not_panic`.

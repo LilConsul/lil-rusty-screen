@@ -27,6 +27,13 @@ pub enum Control {
     Sensor,
     /// Two limits, each a number or a sensor.
     Range,
+    /// A number or a sensor.
+    Limit,
+    /// A list, each item with a `sensor` and a `color`.
+    Parts {
+        at_least: usize,
+        at_most: usize,
+    },
     Number {
         lowest: Lowest,
         at_most: f64,
@@ -94,6 +101,21 @@ pub enum Limit {
     Sensor(String),
 }
 
+/// One of several sensors that an element shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub sensor: String,
+    /// RGBA.
+    pub color: [u8; 4],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPart {
+    sensor: String,
+    color: String,
+}
+
 #[derive(Deserialize)]
 #[serde(untagged, expecting = "a number or four numbers")]
 enum Radii {
@@ -119,6 +141,8 @@ enum Setting {
     Template(Template),
     Sensor(String),
     Range([Limit; 2]),
+    Limit(Limit),
+    Parts(Vec<Part>),
     Number(f64),
     Count(u32),
     Corners([f64; 4]),
@@ -141,6 +165,15 @@ pub struct Values(Vec<(&'static str, Setting)>);
 pub(crate) struct Folders<'a> {
     pub theme: &'a Path,
     pub fonts: &'a Path,
+}
+
+impl Limit {
+    fn sensor(&self) -> Option<&str> {
+        match self {
+            Self::Number(_) => None,
+            Self::Sensor(id) => Some(id),
+        }
+    }
 }
 
 impl Values {
@@ -169,18 +202,14 @@ impl Values {
             .map(Self)
     }
 
-    /// Every sensor id in templates, sensors and ranges, in order, repeats included.
+    /// Every sensor id in templates, sensors, ranges, limits and parts, in order, repeats included.
     pub fn sensors(&self) -> impl Iterator<Item = &str> {
         self.0.iter().flat_map(|(_, setting)| match setting {
             Setting::Template(template) => template.sensors().collect(),
             Setting::Sensor(id) => vec![id.as_str()],
-            Setting::Range(limits) => {
-                let id = |limit| match limit {
-                    &Limit::Number(_) => None,
-                    Limit::Sensor(id) => Some(id.as_str()),
-                };
-                limits.iter().filter_map(id).collect()
-            }
+            Setting::Range(limits) => limits.iter().filter_map(Limit::sensor).collect(),
+            Setting::Limit(limit) => limit.sensor().into_iter().collect(),
+            Setting::Parts(parts) => parts.iter().map(|part| part.sensor.as_str()).collect(),
             _ => Vec::new(),
         })
     }
@@ -202,6 +231,20 @@ impl Values {
     pub fn range(&self, key: &str) -> &[Limit; 2] {
         self.get(key, |setting| match setting {
             Setting::Range(limits) => Some(limits),
+            _ => None,
+        })
+    }
+
+    pub fn limit(&self, key: &str) -> &Limit {
+        self.get(key, |setting| match setting {
+            Setting::Limit(limit) => Some(limit),
+            _ => None,
+        })
+    }
+
+    pub fn parts(&self, key: &str) -> &[Part] {
+        self.get(key, |setting| match setting {
+            Setting::Parts(parts) => Some(parts.as_slice()),
             _ => None,
         })
     }
@@ -306,6 +349,35 @@ impl Property {
                     }
                 }
                 Setting::Range(limits)
+            }
+            Control::Limit => {
+                let limit = self.convert(value)?;
+                match &limit {
+                    Limit::Number(n) if !n.is_finite() => {
+                        return Err(format!("`{key}` must be finite"));
+                    }
+                    Limit::Number(_) => {}
+                    Limit::Sensor(id) => check_id(id)?,
+                }
+                Setting::Limit(limit)
+            }
+            Control::Parts { at_least, at_most } => {
+                let parts: Vec<RawPart> = self.convert(value)?;
+                if !(at_least..=at_most).contains(&parts.len()) {
+                    return Err(format!(
+                        "`{key}` must have at least {at_least} and at most {at_most} parts"
+                    ));
+                }
+                let part = |RawPart {
+                                sensor,
+                                color: text,
+                            }| {
+                    check_id(&sensor)?;
+                    let color = color(&text)?;
+                    Ok(Part { sensor, color })
+                };
+                let parts: Result<_, String> = parts.into_iter().map(part).collect();
+                Setting::Parts(parts.map_err(|err| format!("{err} in `{key}`"))?)
             }
             Control::Number { lowest, at_most } => {
                 let number = f64::from(self.convert::<f32>(value)?);
@@ -585,6 +657,83 @@ mod tests {
         );
         let values = values.unwrap();
         assert!(values.sensors().eq(["a/x", "a/y", "a/x", "a/z"]));
+    }
+
+    #[test]
+    fn parts_are_sensors_with_colors() {
+        const PARTS: Control = Control::Parts {
+            at_least: 2,
+            at_most: 3,
+        };
+        let read = |value: &str| {
+            let properties = const { &[property("parts", PARTS, None)] };
+            read(properties, &format!("parts = {value}"))
+        };
+        const X: &str = "{ sensor = \"a/x\", color = \"#010203\" }";
+        const Y: &str = "{ sensor = \"a/y\", color = \"#01020304\" }";
+        let values = read(&format!("[{X}, {Y}]")).unwrap();
+        let part = |sensor: &str, color| Part {
+            sensor: sensor.into(),
+            color,
+        };
+        let expected = [part("a/x", [1, 2, 3, 255]), part("a/y", [1, 2, 3, 4])];
+        assert_eq!(values.parts("parts"), expected);
+        assert!(values.sensors().eq(["a/x", "a/y"]));
+        assert!(read(&format!("[{X}, {Y}, {X}]")).is_ok());
+
+        let number = "`parts` must have at least 2 and at most 3 parts";
+        for (bad, message) in [
+            ("[]".into(), number),
+            (format!("[{X}]"), number),
+            (format!("[{X}, {X}, {X}, {X}]"), number),
+            (
+                format!("[{X}, {}]", Y.replace("a/y", "y")),
+                "\"y\" is not a sensor id of the form <group>/<sensor> in `parts`",
+            ),
+            (
+                format!("[{X}, {}]", Y.replace("#01", "#0")),
+                "bad color \"#0020304\": expected #rrggbb or #rrggbbaa in `parts`",
+            ),
+            (
+                format!("[{X}, {}]", Y.replace("color", "colour")),
+                "unknown field `colour`, expected `sensor` or `color` in `parts`",
+            ),
+            (
+                format!("[{X}, {{ sensor = \"a/y\" }}]"),
+                "missing field `color` in `parts`",
+            ),
+            (
+                "5".into(),
+                "invalid type: integer `5`, expected a sequence in `parts`",
+            ),
+        ] {
+            assert_eq!(read(&bad).unwrap_err(), message, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_limit_is_a_number_or_a_sensor() {
+        let read = |value: &str| {
+            let properties = const { &[property("total", Control::Limit, Some("100"))] };
+            read(properties, &format!("total = {value}"))
+        };
+        let fixed = read("7.5").unwrap();
+        assert_eq!(fixed.limit("total"), &Limit::Number(7.5));
+        assert_eq!(fixed.sensors().count(), 0);
+        let sensor = read("\"a/z\"").unwrap();
+        assert_eq!(sensor.limit("total"), &Limit::Sensor("a/z".into()));
+        assert!(sensor.sensors().eq(["a/z"]));
+        for (bad, message) in [
+            ("inf", "`total` must be finite"),
+            ("nan", "`total` must be finite"),
+            ("true", "a number or a sensor id in `total`"),
+            (
+                "\"z\"",
+                "\"z\" is not a sensor id of the form <group>/<sensor>",
+            ),
+        ] {
+            assert_eq!(read(bad).unwrap_err(), message, "{bad}");
+        }
     }
 
     #[test]
