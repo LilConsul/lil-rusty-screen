@@ -1,5 +1,3 @@
-//! The `ping` collector: round-trip time and packet loss to one host.
-
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
@@ -13,51 +11,41 @@ use windows::Win32::NetworkManagement::IpHelper::{
 use crate::collector::{Collector, CollectorError, Output};
 use crate::model::{GroupKind, Kind};
 
-/// Number of recent echoes the loss figure is computed over.
 const WINDOW: usize = 20;
-/// Size of the echo payload in bytes.
 const PAYLOAD_SIZE: usize = 32;
-/// How long to wait for a reply, in milliseconds.
 const TIMEOUT_MS: u32 = 1000;
-/// Size of the reply buffer: the documentation asks for room for the reply struct, the
-/// payload and 8 bytes of ICMP error data.
+/// The docs ask for room for the reply struct, the payload and 8 bytes of ICMP error data.
 const REPLY_SIZE: usize = size_of::<ICMP_ECHO_REPLY>() + PAYLOAD_SIZE + 8;
-/// How often a name that has an address is resolved again.
 const LOOKUP_INTERVAL: Duration = Duration::from_secs(60);
-/// Offsets of the fields read from an `ICMP_ECHO_REPLY` (`Address` comes first).
+/// Field offsets in `ICMP_ECHO_REPLY`.
 const STATUS_OFFSET: usize = 4;
 const ROUND_TRIP_OFFSET: usize = 8;
 
-/// An open ICMP handle, closed on drop.
 struct IcmpHandle(HANDLE);
 
-// SAFETY: an ICMP handle is a plain kernel object handle with no thread affinity; it
-// is only used from the collector's own thread and moved there with the collector.
+// SAFETY: a kernel handle with no thread affinity, used by one thread at a time.
 unsafe impl Send for IcmpHandle {}
 
 impl IcmpHandle {
     fn open() -> windows::core::Result<Self> {
-        // SAFETY: the call has no preconditions; it returns a new handle or an error.
+        // SAFETY: the call has no preconditions.
         unsafe { IcmpCreateFile() }.map(Self)
     }
 }
 
 impl Drop for IcmpHandle {
     fn drop(&mut self) {
-        // SAFETY: the handle came from `IcmpCreateFile` and is closed exactly once here.
-        // A failure to close cannot be handled meaningfully in a destructor.
+        // SAFETY: the handle came from `IcmpCreateFile` and is closed once.
         let _ = unsafe { IcmpCloseHandle(self.0) };
     }
 }
 
-/// The outcome of the last [`WINDOW`] echoes, for the loss percentage.
 #[derive(Debug, Default)]
 pub(crate) struct LossWindow {
     answered: VecDeque<bool>,
 }
 
 impl LossWindow {
-    /// Records one echo; the oldest one falls out once [`WINDOW`] are held.
     pub(crate) fn record(&mut self, answered: bool) {
         if self.answered.len() == WINDOW {
             self.answered.pop_front();
@@ -65,7 +53,6 @@ impl LossWindow {
         self.answered.push_back(answered);
     }
 
-    /// Percentage of unanswered echoes among those recorded, `None` when there are none.
     pub(crate) fn loss(&self) -> Option<f64> {
         if self.answered.is_empty() {
             return None;
@@ -75,27 +62,18 @@ impl LossWindow {
     }
 }
 
-/// Measures latency and packet loss to one host with ICMP echo requests.
-///
-/// Publishes the group `ping` with the target, its resolved IPv4 address, the round-trip
-/// time of the last echo (`None` on timeout) and the loss over the last 20 echoes.
-///
-/// The name is resolved again every minute so a changing DNS answer is followed. If that
-/// fails the last known address stays in use: an outage, which usually takes DNS down as
-/// well, must show as packet loss instead of removing the group. Only a target that has
-/// never been resolved is a discovery error, retried every 10 seconds.
+/// The name is re-resolved every minute. On failure the last address stays in use: an
+/// outage usually takes DNS down too, and must show as packet loss, not a missing group.
 pub struct PingCollector {
     target: String,
-    /// The last address the target resolved to.
     address: Option<Ipv4Addr>,
-    /// When the target was last looked up, successfully or not.
+    /// Last lookup, successful or not.
     looked_up: Option<Instant>,
     handle: Option<IcmpHandle>,
     window: LossWindow,
 }
 
 impl PingCollector {
-    /// Creates a collector for `target` (a host name or an IP address); it does no I/O.
     #[must_use]
     pub fn new(target: impl Into<String>) -> Self {
         Self {
@@ -107,7 +85,6 @@ impl PingCollector {
         }
     }
 
-    /// Looks up the target's IPv4 address.
     fn resolve(&self) -> Result<Ipv4Addr, CollectorError> {
         (self.target.as_str(), 0)
             .to_socket_addrs()
@@ -121,18 +98,16 @@ impl PingCollector {
             .ok_or_else(|| CollectorError::new(format!("{} has no IPv4 address", self.target)))
     }
 
-    /// Sends one echo and returns its round-trip time in milliseconds, or `None` if
-    /// there was no (successful) reply.
     fn echo(&self) -> Option<f64> {
         let handle = self.handle.as_ref()?;
         let address = self.address?;
         let payload = [b'a'; PAYLOAD_SIZE];
         // `u64` elements keep the reply aligned for the pointers in `ICMP_ECHO_REPLY`.
         let mut reply = [0u64; REPLY_SIZE.div_ceil(8)];
-        // IPv4 addresses are passed in network byte order, i.e. the octets as they lie in memory.
+        // Network byte order: the octets as they lie in memory.
         let destination = u32::from_ne_bytes(address.octets());
-        // SAFETY: `payload` and `reply` are live for the call and at least as long as the
-        // sizes passed, `reply` is aligned for its struct, and no options are supplied.
+        // SAFETY: `payload` and `reply` are live and at least as long as the sizes passed,
+        // `reply` is aligned, and no options are supplied.
         let replies = unsafe {
             IcmpSendEcho(
                 handle.0,
@@ -148,21 +123,16 @@ impl PingCollector {
         if replies == 0 {
             return None;
         }
-        // SAFETY: `reply` holds at least `REPLY_SIZE` initialized bytes and any byte
-        // pattern is a valid `u8`.
+        // SAFETY: `reply` holds `REPLY_SIZE` initialized bytes.
         let bytes = unsafe { std::slice::from_raw_parts(reply.as_ptr().cast::<u8>(), REPLY_SIZE) };
         parse_reply(bytes)
     }
 }
 
-/// Whether to look the name up now, given the `known` address and the time since the last
-/// lookup. Without an address every discovery tries.
 fn lookup_due(known: Option<Ipv4Addr>, since_last: Option<Duration>) -> bool {
     known.is_none() || since_last.is_none_or(|since| since >= LOOKUP_INTERVAL)
 }
 
-/// The address to use after a lookup: the new one, else the one known from before. An
-/// error only when there has never been an address.
 fn choose_address(
     known: Option<Ipv4Addr>,
     lookup: Result<Ipv4Addr, CollectorError>,
@@ -170,8 +140,6 @@ fn choose_address(
     lookup.or_else(|err| known.ok_or(err))
 }
 
-/// Reads the round-trip time from an `ICMP_ECHO_REPLY` buffer, `None` unless the reply
-/// reports success.
 fn parse_reply(reply: &[u8]) -> Option<f64> {
     let field = |offset: usize| {
         let bytes = reply.get(offset..offset + 4)?;
@@ -184,6 +152,10 @@ fn parse_reply(reply: &[u8]) -> Option<f64> {
 }
 
 impl Collector for PingCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("ping/")
+    }
+
     fn name(&self) -> &'static str {
         "ping"
     }
@@ -192,8 +164,7 @@ impl Collector for PingCollector {
         Duration::from_secs(5)
     }
 
-    /// Shorter than [`LOOKUP_INTERVAL`] so that a name that has never resolved is retried
-    /// soon, for example when the program starts before the network is up.
+    /// Short, so a never-resolved name is retried soon (e.g. started before the network is up).
     fn discover_interval(&self) -> Option<Duration> {
         Some(Duration::from_secs(10))
     }
@@ -271,7 +242,6 @@ mod tests {
     fn lookup_is_repeated_every_minute_once_an_address_is_known() {
         let ago = Duration::from_secs;
         assert!(lookup_due(None, None));
-        // Without an address every discover tries again.
         assert!(lookup_due(None, Some(ago(5))));
         assert!(!lookup_due(Some(OLD), Some(ago(59))));
         assert!(lookup_due(Some(OLD), Some(ago(60))));
@@ -284,7 +254,6 @@ mod tests {
         let err = collector.discover().unwrap_err().to_string();
         assert!(err.starts_with("cannot resolve bad"), "{err}");
 
-        // The name resolved earlier and does not any more.
         collector.address = Some(Ipv4Addr::LOCALHOST);
         collector.looked_up = None;
         collector.discover().unwrap();

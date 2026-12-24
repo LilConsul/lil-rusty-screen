@@ -1,5 +1,3 @@
-//! The `processes` collector: the busiest and the largest processes, grouped by name.
-
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::thread::available_parallelism;
@@ -11,83 +9,56 @@ use windows::Win32::Foundation::{STATUS_INFO_LENGTH_MISMATCH, STATUS_NO_MEMORY};
 use crate::collector::{Collector, CollectorError, Output};
 use crate::model::{Group, GroupKind, Kind};
 
-/// Number of slots in each ranking.
 const TOP: usize = 5;
-/// The shortest time between two samples that gives a meaningful load. Process times
-/// advance in scheduler ticks of up to 15.6 ms, so a shorter span is mostly rounding.
+/// Process times advance in ticks of up to 15.6 ms; shorter spans are mostly rounding.
 const MIN_ELAPSED: Duration = Duration::from_millis(200);
-/// The process that holds compressed memory pages. It is part of how Windows manages
-/// memory, not something to close, and Task Manager does not list it either.
+/// Holds compressed memory pages. Not something to close; Task Manager hides it too.
 const MEMORY_COMPRESSION: &str = "Memory Compression";
-/// The System Idle Process: the unused CPU, not a consumer.
 const IDLE_PID: u64 = 0;
 
-/// Names with a value each, highest first.
 type Ranking = Vec<(String, f64)>;
 
-/// What identifies a process over time: `(pid, creation time)`, because Windows reuses
-/// the pid alone.
+/// Windows reuses pids, so the creation time is part of the identity.
 type ProcessKey = (u64, i64);
 
-/// Ranks the heaviest processes by CPU load and by memory.
-///
-/// Publishes one group, `processes`, with the top five names by CPU
-/// (`top_cpu/{1..=5}/name|load`) and by memory (`top_ram/{1..=5}/name|used`). Instances
-/// of the same executable are summed, as Task Manager groups apps. The lists always have
-/// five slots; unfilled ones have no value. Memory is the private working set, the figure
-/// Task Manager shows; like there, the "Memory Compression" system process is left out of
-/// the memory ranking. CPU load is normalised to the whole machine and needs two samples,
-/// so the CPU slots are empty on the first `collect`.
+/// Top processes by CPU load and private working set, summed by executable name.
 #[derive(Default)]
 pub struct ProcessesCollector {
-    /// `None` until the first successful [`discover`](Collector::discover).
     state: Option<State>,
 }
 
-/// What is kept between two samples.
 struct State {
-    /// Logical processors, to turn processor time into a whole-machine percentage.
     logical_cpus: usize,
     query: ProcessQuery,
     previous: Option<Sample>,
 }
 
-/// The processor time every process had used at one moment.
 struct Sample {
     taken: Instant,
     cpu_times: HashMap<ProcessKey, i64>,
 }
 
 impl ProcessesCollector {
-    /// Creates the collector; it does no I/O.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 }
 
-/// Asks Windows for all processes at once, which needs neither a handle per process nor
-/// admin rights.
+/// Lists all processes at once: no handle per process, no admin rights.
 #[derive(Default)]
 struct ProcessQuery {
-    /// Reused between calls. `u64` elements keep the records 8-byte aligned.
+    /// `u64` elements keep the records 8-byte aligned.
     buffer: Vec<u64>,
 }
 
 impl ProcessQuery {
-    /// Limits of the room added to the size Windows asks for, see [`grown`](Self::grown).
     const MIN_HEADROOM: usize = 64 * 1024;
     const MAX_HEADROOM: usize = 256 * 1024;
-    /// Far above what any real machine needs (a few hundred bytes per process and 80 per
-    /// thread), so a nonsensical size is an error instead of a huge allocation.
+    /// Far above real needs, so a nonsensical size is an error, not a huge allocation.
     const MAX_BYTES: usize = 32 * 1024 * 1024;
     const ATTEMPTS: usize = 4;
 
-    /// The size in bytes of the buffer that replaces one of `capacity` bytes when Windows
-    /// asks for `needed`; `None` if that would exceed [`MAX_BYTES`](Self::MAX_BYTES).
-    ///
-    /// The headroom, a quarter within fixed limits, lets the process count grow for a
-    /// long time without another reallocation, while the unused part stays small.
     fn grown(needed: usize, capacity: usize) -> Option<usize> {
         // Grow even if the reported size would have fitted, so that retrying helps.
         let base = needed.max(capacity);
@@ -96,7 +67,6 @@ impl ProcessQuery {
             .filter(|&bytes| bytes <= Self::MAX_BYTES)
     }
 
-    /// The current `SYSTEM_PROCESS_INFORMATION` records, for [`Processes`].
     fn run(&mut self) -> windows::core::Result<&[u8]> {
         for _ in 0..Self::ATTEMPTS {
             let capacity = self.buffer.len() * 8;
@@ -126,8 +96,7 @@ impl ProcessQuery {
             let Some(bytes) = Self::grown(needed, capacity) else {
                 break;
             };
-            // Free the old buffer before allocating the new one, so that both never exist
-            // at once: its contents are not needed.
+            // Free first, so both buffers never exist at once.
             self.buffer = Vec::new();
             self.buffer = vec![0; bytes.div_ceil(8)];
         }
@@ -135,8 +104,7 @@ impl ProcessQuery {
     }
 }
 
-/// An executable name as the UTF-16LE bytes in the query buffer. Borrowing it saves a
-/// `String` per process and sample; only the few ranked names are converted.
+/// UTF-16LE bytes in the query buffer, borrowed to avoid a `String` per process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Name<'a>(&'a [u8]);
 
@@ -152,13 +120,12 @@ impl Name<'_> {
     }
 }
 
-/// What is read about one process.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Process<'a> {
     pid: u64,
-    /// Creation time, in 100 ns units.
+    /// In 100 ns units.
     created: i64,
-    /// User plus kernel time used so far, in 100 ns units.
+    /// User plus kernel, in 100 ns units.
     cpu_time: i64,
     /// Private working set in bytes.
     memory: i64,
@@ -171,16 +138,12 @@ impl Process<'_> {
     }
 }
 
-/// Walks the `SYSTEM_PROCESS_INFORMATION` records in a query result.
-///
-/// Every field is copied out of the byte slice after a bounds check, so no reference to a
-/// record is ever formed and malformed data ends the walk instead of being followed. A
-/// record whose name lies outside the data is skipped.
+/// Walks the `SYSTEM_PROCESS_INFORMATION` records. Fields are copied out after bounds
+/// checks, so no reference to a record is formed and malformed data ends the walk.
 struct Processes<'a> {
     bytes: &'a [u8],
-    /// The address the records were written to, which their name pointers refer to.
+    /// Where the records were written; their name pointers refer to it.
     base: u64,
-    /// Offset of the next record; `None` at the end.
     next: Option<usize>,
 }
 
@@ -193,7 +156,6 @@ impl<'a> Processes<'a> {
         }
     }
 
-    /// The `length` bytes at address `pointer`, if they lie within the data.
     fn name(&self, pointer: u64, length: u16) -> Option<Name<'a>> {
         let start = usize::try_from(pointer.checked_sub(self.base)?).ok()?;
         let end = start.checked_add(usize::from(length))?;
@@ -201,26 +163,22 @@ impl<'a> Processes<'a> {
     }
 }
 
-/// Field offsets in the 64-bit `SYSTEM_PROCESS_INFORMATION`. The `windows` crate declares
-/// the structure too, but hides the memory and time fields in a reserved array.
+/// 64-bit `SYSTEM_PROCESS_INFORMATION` offsets. The `windows` crate hides the memory and
+/// time fields in a reserved array.
 mod offsets {
     pub(super) const NEXT_ENTRY: usize = 0;
     pub(super) const WORKING_SET_PRIVATE: usize = 8;
     pub(super) const CREATE_TIME: usize = 32;
     pub(super) const USER_TIME: usize = 40;
     pub(super) const KERNEL_TIME: usize = 48;
-    /// `UNICODE_STRING::Length`, in bytes.
     pub(super) const NAME_LENGTH: usize = 56;
-    /// `UNICODE_STRING::Buffer`.
     pub(super) const NAME_POINTER: usize = 64;
     pub(super) const PID: usize = 80;
-    /// End of the last field read.
     pub(super) const END: usize = 88;
 
     const _: () = assert!(size_of::<usize>() == 8, "the layout is the 64-bit one");
 }
 
-/// `N` bytes at `offset`, or `None` if they would run past the end.
 fn read<const N: usize>(bytes: &[u8], offset: usize) -> Option<[u8; N]> {
     bytes.get(offset..)?.first_chunk().copied()
 }
@@ -236,8 +194,7 @@ impl<'a> Iterator for Processes<'a> {
             let long = |offset| read(record, offset).map(i64::from_le_bytes);
 
             let step = u32::from_le_bytes(read(record, offsets::NEXT_ENTRY)?) as usize;
-            // Zero marks the last record. Anything else shorter than a record would
-            // overlap this one, so it is malformed and ends the walk as well.
+            // Zero marks the last record. A shorter step would overlap this one: malformed.
             if step >= offsets::END {
                 self.next = start.checked_add(step);
             }
@@ -258,26 +215,21 @@ impl<'a> Iterator for Processes<'a> {
     }
 }
 
-/// Processor time a process used since the sample in `previous`, in 100 ns units.
-///
-/// A process that was not there yet counts as 0: when it used its time is unknown.
+/// In 100 ns units. A process new since `previous` counts as 0: when it ran is unknown.
 fn cpu_time_since(previous: &HashMap<ProcessKey, i64>, process: &Process<'_>) -> i64 {
     previous
         .get(&process.key())
         .map_or(0, |before| process.cpu_time.saturating_sub(*before).max(0))
 }
 
-/// Share of the whole machine that `cpu_time` (100 ns units) is over `elapsed`, in percent.
-///
-/// Limited to 0..=100 %: times sampled at slightly different moments can add up to more
-/// than the machine has, and a `Load` must stay within its range.
+/// `cpu_time` is in 100 ns units. Clamped because times sampled at slightly different
+/// moments can add up to more than the machine has.
 fn load_percent(cpu_time: i64, elapsed: Duration, logical_cpus: usize) -> f64 {
     let available = elapsed.as_secs_f64() * 1e7 * logical_cpus as f64;
     (cpu_time as f64 / available * 100.0).clamp(0.0, 100.0)
 }
 
-/// The `n` largest entries, highest first; ties are ordered by name so the ranking does
-/// not flicker between refreshes.
+/// Ties are ordered by name so the ranking does not flicker.
 fn top<'a>(totals: impl Iterator<Item = (Name<'a>, f64)>, n: usize) -> Ranking {
     let mut sorted: Vec<_> = totals.collect();
     sorted.sort_by(|a, b| {
@@ -291,8 +243,6 @@ fn top<'a>(totals: impl Iterator<Item = (Name<'a>, f64)>, n: usize) -> Ranking {
         .collect()
 }
 
-/// Sums what processes of the same name use and ranks the names, as `(cpu, ram)`. `cpu`
-/// is `None` without a `baseline`: the previous processor times and the time since then.
 fn rankings<'a>(
     processes: impl Iterator<Item = Process<'a>>,
     baseline: Option<(&HashMap<ProcessKey, i64>, Duration)>,
@@ -328,8 +278,6 @@ fn rankings<'a>(
     (cpu, ram)
 }
 
-/// Builds the group. `cpu` is `None` while no CPU load is known; the ranking would be
-/// meaningless, so its names are left empty too.
 fn build_group(cpu: Option<&[(String, f64)]>, ram: &[(String, f64)]) -> Group {
     let mut group = Group::new("processes", GroupKind::Processes, "Processes");
     for slot in 0..TOP {
@@ -366,6 +314,10 @@ fn build_group(cpu: Option<&[(String, f64)]>, ram: &[(String, f64)]) -> Group {
 }
 
 impl Collector for ProcessesCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("processes/")
+    }
+
     fn name(&self) -> &'static str {
         "processes"
     }
@@ -426,7 +378,6 @@ mod tests {
     use super::*;
     use crate::model::{Value, is_valid_group_id, is_valid_id};
 
-    /// Address the synthetic buffers pretend to be at.
     const BASE: u64 = 0x1_0000;
 
     fn pairs(items: &[(&str, f64)]) -> Vec<(String, f64)> {
@@ -441,8 +392,7 @@ mod tests {
         bytes[offset..offset + field.len()].copy_from_slice(field);
     }
 
-    /// Records as Windows lays them out, each followed by its name: `(pid, created, user,
-    /// kernel, private working set, name)`. Also returns where each record starts.
+    /// `(pid, created, user, kernel, private working set, name)`; also returns record offsets.
     fn records(processes: &[(u64, i64, i64, i64, i64, &str)]) -> (Vec<u8>, Vec<usize>) {
         const RECORD: usize = 256;
         let mut bytes = Vec::new();
@@ -511,7 +461,6 @@ mod tests {
     fn name_outside_the_data_skips_only_that_process() {
         let (mut bytes, starts) = records(&[(4, 1, 0, 0, 0, "a"), (8, 1, 0, 0, 0, "b")]);
         let end = BASE + bytes.len() as u64;
-        // Before the data, past it, across its end, and near the end of the address space.
         for pointer in [0, BASE - 1, end, end - 1, u64::MAX] {
             put(&mut bytes, starts[0] + 64, &pointer.to_le_bytes());
             assert_eq!(pids(&bytes), [8], "{pointer:#x}");
@@ -538,7 +487,6 @@ mod tests {
         };
         let previous = HashMap::from([((8, 100), 50)]);
         assert_eq!(cpu_time_since(&previous, &process(8, 100, 80)), 30);
-        // The pid was reused by a younger process.
         assert_eq!(cpu_time_since(&previous, &process(8, 200, 80)), 0);
         assert_eq!(cpu_time_since(&previous, &process(12, 100, 80)), 0);
         assert_eq!(cpu_time_since(&previous, &process(8, 100, 20)), 0);
@@ -547,7 +495,6 @@ mod tests {
     #[test]
     fn load_is_a_share_of_all_processors() {
         let second = Duration::from_secs(1);
-        // One of four processors busy for the whole second.
         assert_eq!(load_percent(10_000_000, second, 4), 25.0);
         assert_eq!(load_percent(50_000_000, second, 4), 100.0);
         assert_eq!(load_percent(0, second, 4), 0.0);
@@ -613,7 +560,6 @@ mod tests {
         assert_eq!(headroom(100 * KB), 64 * KB);
         assert_eq!(headroom(800 * KB), 200 * KB);
         assert_eq!(headroom(10_000 * KB), 256 * KB);
-        // A retry always gets a larger buffer, whatever size Windows reports.
         assert!(ProcessQuery::grown(0, 500 * KB).unwrap() > 500 * KB);
         assert_eq!(ProcessQuery::grown(ProcessQuery::MAX_BYTES, 0), None);
         assert_eq!(ProcessQuery::grown(usize::MAX, 0), None);

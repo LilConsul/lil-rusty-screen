@@ -1,5 +1,3 @@
-//! The processor's marketing name, from the registry.
-
 use windows::core::w;
 
 use crate::collectors::windows::registry;

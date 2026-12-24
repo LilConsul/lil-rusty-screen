@@ -1,62 +1,20 @@
-//! An extensible hardware sensor catalog for lil-rusty-screen.
+//! Hardware sensor catalog: [`Group`]s of [`Sensor`]s, filled by [`Collector`]s that
+//! [`Sensors`] runs.
 //!
-//! # Model
+//! Ids use `[a-z0-9_.:-]` with `/` between segments. A group id is a single segment, so
+//! `<group id>/<sensor id>` is unambiguous.
 //!
-//! Readings are organised as **groups of sensors**. A [`Group`] is a hardware
-//! component or logical source (a CPU, one GPU, a volume, a ping target) and holds an
-//! ordered list of [`Sensor`]s. Ids are lowercase ASCII made of `[a-z0-9_.:-]`, with
-//! `/` separating segments; a group id is a single segment ([`is_valid_group_id`]) so
-//! the full address of a reading, `<group id>/<sensor id>`, is unambiguous.
+//! A sensor the device can never provide is absent, usually with a [`Diagnostic`] saying
+//! why. One with no value right now stays present with `value: None`.
 //!
-//! Every sensor has a [`Kind`] that fixes the unit of its numbers (%, °C, MHz, MT/s, W,
-//! bytes, bytes/s, RPM, s, ms, count; see [`Kind::unit`]) and a [`Value`] that is a
-//! number, text or a series of samples.
+//! A group's *primary* collector publishes it with [`Output::group`]. *Secondary*
+//! collectors add sensors to it with [`Output::extend`].
 //!
-//! The shape of the catalog is stable: a sensor that a device can never provide (no
-//! fan, no power telemetry without the driver that reports it) is absent, and the
-//! reason is usually given as a [`Diagnostic`]; a sensor the device does provide but
-//! that has no value this sample stays present with `value: None`.
+//! [`only_for`] keeps the collectors that some ids need. Each one claims ids by their group
+//! id, matched exactly (`cpu`) or by prefix (`gpu` and digits, `disk:`, `vol:`, `net:`). Wi-Fi
+//! claims only the `wifi/` sensors of network groups.
 //!
-//! # Collectors
-//!
-//! A source of readings implements [`Collector`]: [`discover`](Collector::discover)
-//! finds the devices (and may be repeated to follow hot-plugging) and
-//! [`collect`](Collector::collect) writes the current readings into an [`Output`].
-//! Failures to discover are reported as a [`CollectorError`] and never stop other
-//! collectors. [`collectors::fake::Fake`] is a hardware-free implementation covering
-//! every kind.
-//!
-//! A group has one *primary* collector, the one that publishes it with
-//! [`Output::group`]. A *secondary* collector can add sensors to it with
-//! [`Output::extend`] (for example disk health next to disk throughput): the runtime
-//! appends them to the group with the same id and kind. Nothing is added if the primary
-//! does not publish that group, and the primary wins on a sensor id clash.
-//!
-//! # Runtime
-//!
-//! [`Sensors::start`] takes a list of collectors, runs each on its own thread at its
-//! own interval, and serves the latest merged catalog through [`Sensors::snapshot`] as
-//! a [`Snapshot`]. Problems (a collector that cannot discover its hardware, a missing
-//! optional driver) surface as [`Diagnostic`]s in the snapshot. [`default_collectors`]
-//! builds the standard set from [`Options`].
-//!
-//! The collectors that read hardware live in `collectors::windows`, which exists only on
-//! Windows; the model, the collector trait and the runtime are platform-independent.
-//!
-//! # Dependency rule
-//!
-//! Third-party types stay inside the collector that uses them: nothing in this crate's
-//! public API exposes types from `windows` or `nvml-wrapper`. System
-//! components that are loaded at run time (drivers, DLLs) and may be absent are never
-//! hard errors; their absence becomes a diagnostic.
-//!
-//! The design is described in `docs/superpowers/specs/2026-12-03-sensor-system-design.md`.
-//!
-//! # Features
-//!
-//! - `serde`: derives `serde::Serialize` for the data model.
-
-#![warn(missing_docs)]
+//! Third-party types (`windows`, `nvml-wrapper`) never appear in the public API.
 
 pub mod collectors;
 
@@ -66,29 +24,17 @@ mod runtime;
 
 pub use collector::*;
 pub use model::*;
-pub use runtime::{Diagnostic, Sensors, Snapshot};
+pub use runtime::{Diagnostic, Sensors, Snapshot, Waker};
 
-/// Settings for [`default_collectors`].
-///
-/// Each option enables or tunes one collector; the defaults give the standard set.
-///
-/// Non-exhaustive so options can be added without breaking callers: start from
-/// [`Options::default`].
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct Options {
-    /// Reads the GPU power draw in watts through NVIDIA's NVML. Off by default: loading
-    /// NVML costs about 20 MB of memory (the Windows data has the power only as a
-    /// percentage of the limit). Has no effect without an NVIDIA GPU.
+    /// Power in watts through NVML. Opt-in because loading NVML costs about 20 MB.
     pub gpu_power_watts: bool,
-    /// Host name or IP address to measure latency to; adds the `ping` collector when set.
+    /// Host name or IP address.
     pub ping_target: Option<String>,
 }
 
-/// Builds the standard set of collectors for this machine, ready for
-/// [`Sensors::start`].
-///
-/// The list is empty on systems other than Windows.
 #[must_use]
 #[cfg_attr(not(windows), allow(unused_mut, unused_variables))]
 pub fn default_collectors(options: &Options) -> Vec<Box<dyn Collector>> {
@@ -134,5 +80,53 @@ mod tests {
             ..Options::default()
         };
         assert_eq!(names(&options).last(), Some(&"ping"));
+    }
+
+    fn with_ping() -> Vec<Box<dyn Collector>> {
+        default_collectors(&Options {
+            ping_target: Some("127.0.0.1".into()),
+            ..Options::default()
+        })
+    }
+
+    #[test]
+    fn only_for_keeps_what_the_ids_need() {
+        let needed = |ids: &[&str]| -> Vec<&'static str> {
+            only_for(with_ping(), ids.iter().copied())
+                .iter()
+                .map(|c| c.name())
+                .collect()
+        };
+        assert_eq!(
+            needed(&["cpu/load/total", "gpu0/temp/core", "memory/load"]),
+            ["cpu", "memory", "gpu"]
+        );
+        assert_eq!(needed(&["disk:0/temp"]), ["disk-io", "disk-health"]);
+        assert_eq!(needed(&["vol:c/used"]), ["volume"]);
+        assert_eq!(needed(&["net:a/down"]), ["network"]);
+        assert_eq!(needed(&["net:a/wifi/signal"]), ["network", "wifi"]);
+        assert_eq!(
+            needed(&["system/uptime", "processes/top_cpu/1/name", "ping/latency"]),
+            ["system", "processes", "ping"]
+        );
+        assert!(needed(&[]).is_empty());
+        assert!(needed(&["nope/x", "cpux/load", "gpu/load", "gpux/load", "cpu"]).is_empty());
+    }
+
+    #[test]
+    fn every_published_id_is_claimed() {
+        for mut collector in with_ping() {
+            if collector.discover().is_err() {
+                continue;
+            }
+            let mut out = Output::default();
+            collector.collect(&mut out);
+            for group in out.groups().iter().chain(out.extensions()) {
+                for sensor in &group.sensors {
+                    let id = format!("{}/{}", group.id, sensor.id);
+                    assert!(collector.may_provide(&id), "{}: {id}", collector.name());
+                }
+            }
+        }
     }
 }

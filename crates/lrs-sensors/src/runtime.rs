@@ -1,30 +1,53 @@
-//! The threaded runtime: [`Sensors`] drives each [`Collector`] on its own thread and
-//! serves the latest readings of all of them as a [`Snapshot`].
-
 use std::any::Any;
 use std::convert::Infallible;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::collector::{Collector, Output};
 use crate::model::Group;
 
-/// Runs a set of [`Collector`]s, each on its own thread, and serves their latest readings.
-///
-/// A slow, failing or panicking collector never delays or stops the others. Dropping
-/// `Sensors` stops every thread and waits for them to exit; a thread in the middle of a
-/// `discover` or `collect` call finishes that call first.
+/// A slow or panicking collector never stalls the others. Dropping `Sensors` joins every
+/// thread, so it waits for a running `discover` or `collect` to finish.
 pub struct Sensors {
-    /// One slot per collector, in registration order.
     slots: Vec<Arc<Mutex<Slot>>>,
     workers: Vec<Worker>,
+    changes: Arc<Changes>,
 }
 
-/// The handles needed to stop and join one collector thread.
+/// The generation advances when published readings change, or on [`Waker::wake`].
+#[derive(Default)]
+struct Changes {
+    generation: Mutex<u64>,
+    advanced: Condvar,
+}
+
+impl Changes {
+    fn advance(&self) {
+        *lock(&self.generation) += 1;
+        self.advanced.notify_all();
+    }
+}
+
+/// Interrupts [`Sensors::wait`] from another thread.
+#[derive(Clone)]
+pub struct Waker(Arc<Changes>);
+
+impl Waker {
+    pub fn wake(&self) {
+        self.0.advance();
+    }
+}
+
+impl fmt::Debug for Waker {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Waker").finish_non_exhaustive()
+    }
+}
+
 struct Worker {
     /// Never sends anything: dropping it disconnects the channel, which is the stop signal.
     stop: Sender<Infallible>,
@@ -32,44 +55,61 @@ struct Worker {
 }
 
 impl Sensors {
-    /// Starts one thread per collector.
-    ///
-    /// Each thread runs [`Collector::discover`] first, then [`Collector::collect`] every
-    /// [`Collector::interval`], and repeats `discover` every
-    /// [`Collector::discover_interval`]. A collector contributes nothing to
-    /// [`snapshot`](Self::snapshot) until its first `collect` completes.
-    ///
     /// # Panics
     ///
     /// If the operating system cannot spawn a thread.
     #[must_use]
     pub fn start(collectors: Vec<Box<dyn Collector>>) -> Self {
+        let changes = Arc::new(Changes::default());
         let (slots, workers) = collectors
             .into_iter()
             .map(|collector| {
                 let name = collector.name();
                 let slot = Arc::new(Mutex::new(Slot::new(name)));
                 let shared = Arc::clone(&slot);
+                let changed = Arc::clone(&changes);
                 let (stop, stopped) = mpsc::channel();
                 let thread = thread::Builder::new()
                     .name(format!("lrs-sensors:{name}"))
-                    .spawn(move || run(collector, &shared, &stopped))
+                    .spawn(move || run(collector, &shared, &changed, &stopped))
                     .expect("failed to spawn a collector thread");
                 (slot, Worker { stop, thread })
             })
             .unzip();
-        Self { slots, workers }
+        Self {
+            slots,
+            workers,
+            changes,
+        }
     }
 
-    /// Copies the latest readings of every collector.
-    ///
-    /// Groups come in collector registration order, and within a collector in the order
-    /// it produced them. Extensions ([`Output::extend`]) are then appended to the group
-    /// with the same id and kind, whichever collector owns it. If several extensions add
-    /// the same new sensor id, the first in registration order wins.
-    ///
-    /// Diagnostics follow the same order: a collector's status (failed discovery or
-    /// panic) first, then the notes of its last `collect`.
+    /// Blocks until the generation differs from `seen` or `timeout` passes, and returns the
+    /// current one. It starts at 0.
+    #[must_use]
+    pub fn wait(&self, seen: u64, timeout: Option<Duration>) -> u64 {
+        let generation = lock(&self.changes.generation);
+        let unchanged = |current: &mut u64| *current == seen;
+        let advanced = &self.changes.advanced;
+        match timeout {
+            Some(timeout) => {
+                *advanced
+                    .wait_timeout_while(generation, timeout, unchanged)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+            }
+            None => *advanced
+                .wait_while(generation, unchanged)
+                .unwrap_or_else(PoisonError::into_inner),
+        }
+    }
+
+    #[must_use]
+    pub fn waker(&self) -> Waker {
+        Waker(Arc::clone(&self.changes))
+    }
+
+    /// Groups and diagnostics follow collector registration order, then extensions are merged
+    /// (see [`Output::extend`]).
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         let mut snapshot = Snapshot::default();
@@ -96,11 +136,7 @@ impl Sensors {
     }
 }
 
-/// Appends each extension's sensors to the group with the same id and kind.
-///
-/// An extension without such a group is dropped, and so is a sensor whose id the group
-/// already has: the collector that owns the group wins. Between extensions, the earlier
-/// one wins.
+/// On a sensor id clash the group's owner wins, then the earlier extension.
 fn merge_extensions(groups: &mut [Group], extensions: Vec<Group>) {
     for extension in extensions {
         let Some(group) = groups
@@ -128,7 +164,7 @@ impl fmt::Debug for Sensors {
 
 impl Drop for Sensors {
     fn drop(&mut self) {
-        // Signal every thread before joining any, so they all wind down in parallel.
+        // Signal all before joining any, so they stop in parallel.
         let threads: Vec<_> = self
             .workers
             .drain(..)
@@ -138,54 +174,39 @@ impl Drop for Sensors {
             })
             .collect();
         for thread in threads {
-            // Collector panics are caught on the thread itself, so a join error cannot
-            // carry anything actionable, and a destructor has nowhere to report it.
+            // Collector panics are caught on the thread, so there is nothing to report.
             let _ = thread.join();
         }
     }
 }
 
-/// The latest readings of every collector, as returned by [`Sensors::snapshot`].
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Snapshot {
-    /// Every published group, in collector registration order.
     pub groups: Vec<Group>,
-    /// Why some readings may be missing: failed discoveries, panics and collector notes.
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// A human-readable message attributed to the collector it came from.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Diagnostic {
-    /// [`Collector::name`] of the collector concerned.
     pub collector: &'static str,
-    /// What went wrong or is unavailable.
     pub message: String,
 }
 
-/// What one collector last published, shared between its thread and [`Sensors`].
 struct Slot {
     name: &'static str,
     status: Status,
     groups: Vec<Group>,
-    /// Sensors added to other collectors' groups; see [`Output::extend`].
     extensions: Vec<Group>,
-    /// Notes of the last `collect`.
     notes: Vec<String>,
 }
 
-/// Where a collector is in its lifecycle.
 enum Status {
-    /// Not discovered yet.
     Pending,
-    /// Discovered; `collect` runs every interval.
     Active,
-    /// The last `discover` failed with this message; publishes nothing until a retry
-    /// (every discover interval) succeeds.
     Inactive(String),
-    /// `discover` or `collect` panicked with this message; never called again.
+    /// Never called again.
     Panicked(String),
 }
 
@@ -200,27 +221,47 @@ impl Slot {
         }
     }
 
-    /// Enters `status` and withdraws everything published so far.
-    fn reset(&mut self, status: Status) {
+    /// Returns whether the readings changed.
+    fn publish(&mut self, out: Output) -> bool {
+        let (groups, extensions, notes) = out.into_parts();
+        let changed = self.groups != groups || self.extensions != extensions;
+        self.groups = groups;
+        self.extensions = extensions;
+        self.notes = notes;
+        changed
+    }
+
+    /// Returns whether there were readings to withdraw.
+    fn reset(&mut self, status: Status) -> bool {
         self.status = status;
+        self.notes.clear();
+        let withdrawn = !self.groups.is_empty() || !self.extensions.is_empty();
         self.groups.clear();
         self.extensions.clear();
-        self.notes.clear();
+        withdrawn
     }
 }
 
-/// Locks a slot, ignoring poisoning: collector code never runs while the lock is held,
-/// so a panic cannot leave a slot half-updated.
-fn lock(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
-    slot.lock().unwrap_or_else(PoisonError::into_inner)
+/// Poisoning is ignored: no collector code runs under the lock.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The body of one collector thread; returns when `stop` disconnects or the collector panics.
-fn run(mut collector: Box<dyn Collector>, slot: &Mutex<Slot>, stop: &Receiver<Infallible>) {
+fn run(
+    mut collector: Box<dyn Collector>,
+    slot: &Mutex<Slot>,
+    changes: &Changes,
+    stop: &Receiver<Infallible>,
+) {
+    let withdraw = |status| {
+        if lock(slot).reset(status) {
+            changes.advance();
+        }
+    };
     let interval = collector.interval();
     let discover_interval = collector.discover_interval();
     let mut active = false;
-    // Deadlines; `None` means never (not scheduled, or too far away to represent).
+    // `None` means never: not scheduled, or too far away to represent.
     let mut next_discover = Some(Instant::now());
     let mut next_collect: Option<Instant> = None;
 
@@ -229,8 +270,7 @@ fn run(mut collector: Box<dyn Collector>, slot: &Mutex<Slot>, stop: &Receiver<In
             match guarded(|| collector.discover()) {
                 Ok(Ok(())) => {
                     if !active {
-                        // The slot is empty here: Pending never published, and the `Err`
-                        // arm below withdrew everything when the collector went inactive.
+                        // The slot is already empty: it was never filled, or `reset` cleared it.
                         active = true;
                         lock(slot).status = Status::Active;
                         next_collect = Some(Instant::now());
@@ -238,13 +278,12 @@ fn run(mut collector: Box<dyn Collector>, slot: &Mutex<Slot>, stop: &Receiver<In
                 }
                 Ok(Err(err)) => {
                     active = false;
-                    // The devices may be gone: stale readings shown as live are worse
-                    // than a gap.
-                    lock(slot).reset(Status::Inactive(err.to_string()));
+                    // Stale readings shown as live are worse than a gap.
+                    withdraw(Status::Inactive(err.to_string()));
                     next_collect = None;
                 }
                 Err(message) => {
-                    lock(slot).reset(Status::Panicked(message));
+                    withdraw(Status::Panicked(message));
                     return;
                 }
             }
@@ -255,23 +294,19 @@ fn run(mut collector: Box<dyn Collector>, slot: &Mutex<Slot>, stop: &Receiver<In
             let mut out = Output::default();
             match guarded(|| collector.collect(&mut out)) {
                 Ok(()) => {
-                    let (groups, extensions, notes) = out.into_parts();
-                    let mut slot = lock(slot);
-                    slot.groups = groups;
-                    slot.extensions = extensions;
-                    slot.notes = notes;
+                    // Publish before advancing, so a woken reader sees the new values.
+                    if lock(slot).publish(out) {
+                        changes.advance();
+                    }
                 }
                 Err(message) => {
-                    lock(slot).reset(Status::Panicked(message));
+                    withdraw(Status::Panicked(message));
                     return;
                 }
             }
             next_collect = next_tick(due, interval);
         }
 
-        // Sleep until the earliest deadline, or indefinitely if nothing is scheduled
-        // (for example discovery failed and is never retried): only the stop signal can
-        // wake us then.
         let signal = match next_discover.into_iter().chain(next_collect).min() {
             Some(wake) => stop.recv_timeout(wake.saturating_duration_since(Instant::now())),
             None => stop.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -284,12 +319,8 @@ fn run(mut collector: Box<dyn Collector>, slot: &Mutex<Slot>, stop: &Receiver<In
     }
 }
 
-/// The deadline after `due` for a task repeating every `period`: one period after `due`,
-/// or one period from now if the task overran. A collector slower than its interval thus
-/// keeps a pause between runs instead of looping back to back to catch up.
-///
-/// `None` if the deadline cannot be represented (a period like `Duration::MAX`): such a
-/// task never runs again rather than panicking the thread outside `catch_unwind`.
+/// One period after `due`, or after now if the task overran, so a slow collector never
+/// runs back to back. `None` (e.g. `Duration::MAX`) avoids an overflow panic.
 fn next_tick(due: Instant, period: Duration) -> Option<Instant> {
     let now = Instant::now();
     match due.checked_add(period) {
@@ -298,14 +329,11 @@ fn next_tick(due: Instant, period: Duration) -> Option<Instant> {
     }
 }
 
-/// Runs collector code, turning a panic into its message.
 fn guarded<T>(f: impl FnOnce() -> T) -> Result<T, String> {
-    // AssertUnwindSafe: after a panic the collector is never called again and its partial
-    // `Output` is dropped, so no state broken by the unwind is ever observed.
+    // A panicked collector is never called again, so broken state is never observed.
     panic::catch_unwind(AssertUnwindSafe(f)).map_err(|payload| panic_message(&*payload))
 }
 
-/// Extracts the message of a `panic!` payload (a `&str` or a `String`).
 fn panic_message(payload: &(dyn Any + Send)) -> String {
     payload
         .downcast_ref::<&str>()
@@ -317,7 +345,7 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -328,7 +356,6 @@ mod tests {
     type Discover = Box<dyn FnMut() -> Result<(), CollectorError> + Send>;
     type Collect = Box<dyn FnMut(&mut Output) + Send>;
 
-    /// A collector whose behavior is scripted by closures.
     struct Scripted {
         name: &'static str,
         interval: Duration,
@@ -338,7 +365,6 @@ mod tests {
     }
 
     impl Scripted {
-        /// Discovers once, successfully, then runs `collect` every `interval`.
         fn new(
             name: &'static str,
             interval: Duration,
@@ -353,7 +379,6 @@ mod tests {
             }
         }
 
-        /// Emits one group `name` with a `count` sensor that increases on every collect.
         fn counter(name: &'static str, interval: Duration) -> Self {
             let mut n = 0.0;
             Self::new(name, interval, move |out| {
@@ -373,6 +398,10 @@ mod tests {
     }
 
     impl Collector for Scripted {
+        fn may_provide(&self, _id: &str) -> bool {
+            true
+        }
+
         fn name(&self) -> &'static str {
             self.name
         }
@@ -397,7 +426,6 @@ mod tests {
     const TICK: Duration = Duration::from_millis(10);
     const PATIENCE: Duration = Duration::from_secs(2);
 
-    /// Polls `snapshot()` every 5 ms until `cond` holds, then returns that snapshot.
     fn wait_until(
         sensors: &Sensors,
         timeout: Duration,
@@ -421,7 +449,6 @@ mod tests {
         snap.groups.iter().map(|g| g.id.as_str()).collect()
     }
 
-    /// The `count` reading of group `id`, if published.
     fn count(snap: &Snapshot, id: &str) -> Option<f64> {
         let group = snap.groups.iter().find(|g| g.id == id)?;
         match group.sensor("count")?.value {
@@ -450,7 +477,6 @@ mod tests {
         wait_until(&sensors, PATIENCE, |s| group_ids(s) == ["a", "b1", "b2"]);
     }
 
-    /// Publishes group `id` of `kind` with one number sensor per `(sensor, value)` pair.
     fn primary(
         name: &'static str,
         id: &'static str,
@@ -465,7 +491,6 @@ mod tests {
         })
     }
 
-    /// Extends group `id` of `kind` with one number sensor per `(sensor, value)` pair.
     fn secondary(
         name: &'static str,
         id: &'static str,
@@ -509,7 +534,6 @@ mod tests {
         });
     }
 
-    /// A group `id` of `kind` holding one number sensor per `(sensor, value)` pair.
     fn group_with(id: &str, kind: GroupKind, sensors: &[(&str, f64)]) -> Group {
         let mut group = Group::new(id, kind, "");
         for &(sensor, value) in sensors {
@@ -661,11 +685,104 @@ mod tests {
     }
 
     #[test]
+    fn wait_returns_on_a_new_value() {
+        let sensors = Sensors::start(vec![Scripted::counter("c", TICK).boxed()]);
+        let first = sensors.wait(0, Some(PATIENCE));
+        assert_ne!(first, 0);
+        assert_ne!(sensors.wait(first, Some(PATIENCE)), first);
+    }
+
+    #[test]
+    fn wait_times_out() {
+        let sensors = Sensors::start(Vec::new());
+        assert_eq!(sensors.wait(0, Some(TICK)), 0);
+    }
+
+    #[test]
+    fn equal_values_do_not_wake() {
+        let collector = Counted::new(TICK, None);
+        let collects = Arc::clone(&collector.collects);
+        let sensors = collector.start();
+        assert_eq!(sensors.wait(0, Some(PATIENCE)), 1);
+
+        let deadline = Instant::now() + PATIENCE;
+        while collects.load(Ordering::Relaxed) < 5 {
+            assert!(Instant::now() < deadline, "the collector thread stopped");
+            thread::sleep(TICK);
+        }
+        assert_eq!(sensors.wait(1, Some(TICK)), 1);
+    }
+
+    #[test]
+    fn losing_a_device_wakes() {
+        let gone = Arc::new(AtomicBool::new(false));
+        let unplugged = Arc::clone(&gone);
+        let collector = Scripted {
+            discover_interval: Some(TICK),
+            discover: Box::new(move || {
+                if unplugged.load(Ordering::Relaxed) {
+                    Err(CollectorError::new("device gone"))
+                } else {
+                    Ok(())
+                }
+            }),
+            ..Scripted::new("s", TICK, |out| {
+                out.group("s", GroupKind::System, "S");
+            })
+        };
+        let sensors = Sensors::start(vec![collector.boxed()]);
+        assert_eq!(sensors.wait(0, Some(PATIENCE)), 1);
+
+        gone.store(true, Ordering::Relaxed);
+        assert_eq!(sensors.wait(1, Some(PATIENCE)), 2);
+        assert!(sensors.snapshot().groups.is_empty());
+        // The discovery keeps failing the same way.
+        assert_eq!(sensors.wait(2, Some(TICK * 10)), 2);
+    }
+
+    #[test]
+    fn a_panic_that_withdraws_readings_wakes() {
+        let mut calls = 0;
+        let collector = Scripted::new("s", TICK, move |out| {
+            calls += 1;
+            assert!(calls == 1, "boom");
+            out.group("s", GroupKind::System, "S");
+        });
+        let sensors = Sensors::start(vec![collector.boxed()]);
+        let deadline = Instant::now() + PATIENCE;
+        let mut seen = 0;
+        while seen < 2 {
+            assert!(Instant::now() < deadline, "stuck at generation {seen}");
+            seen = sensors.wait(seen, Some(PATIENCE));
+        }
+        assert!(sensors.snapshot().groups.is_empty());
+    }
+
+    #[test]
+    fn waker_interrupts_an_endless_wait() {
+        let sensors = Sensors::start(Vec::new());
+        let waker = sensors.waker();
+        let waking = thread::spawn(move || {
+            thread::sleep(TICK * 5);
+            waker.wake();
+        });
+        assert_eq!(sensors.wait(0, None), 1);
+        waking.join().unwrap();
+    }
+
+    #[test]
+    fn a_change_before_wait_is_not_lost() {
+        let sensors = Sensors::start(Vec::new());
+        sensors.waker().wake();
+        assert_eq!(sensors.wait(0, None), 1);
+    }
+
+    #[test]
     fn drop_stops_threads_promptly() {
         let collector = Counted::new(Duration::from_secs(10), None);
         let collects = Arc::clone(&collector.collects);
         let sensors = collector.start();
-        // Wait for the first collect so the thread is parked until its next tick.
+        // Park the thread until its next tick.
         wait_until(&sensors, PATIENCE, |s| !s.groups.is_empty());
 
         assert_drops_promptly(sensors);
@@ -692,7 +809,6 @@ mod tests {
         assert_eq!(collects.load(Ordering::Relaxed), 1);
     }
 
-    /// A collector counting its `discover` and `collect` calls.
     struct Counted {
         collector: Scripted,
         discovers: Arc<AtomicUsize>,

@@ -1,8 +1,8 @@
 # AGENTS.md
 
 lil-rusty-screen is a small, fast system monitor for Turing Smart Screen 3.5" and similar USB
-displays, written in Rust for Windows. Sensors work and print to the console; drawing on the
-display and themes come next.
+displays, written in Rust for Windows. Sensors print to the console, and themes draw them on the
+display.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) for the commit format. This file covers the rest.
 
@@ -11,16 +11,24 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the commit format. This file covers 
 - `just check`: formatting, clippy and tests, the same as CI. Run it before calling work done.
 - `just fmt`: format the code.
 - `just run --list`: print every sensor once and exit. Add `--fake` to work without real hardware.
+- `just run --theme themes/default --preview target/preview.png`: write one frame of a theme to a file.
+  It needs no display.
 - `cargo test -p lrs-sensors <name>`: run part of the tests.
 
 `just run` without `--list` or `--json` is a live view that never exits; do not wait for it.
+`--theme` without `--preview` opens the display's serial port and never exits, and `--refresh`
+opens it too, so ask the owner before you run them.
 
 ## Layout
 
-- `crates/lil-rusty-screen`: the program (arguments, console output).
+- `crates/lil-rusty-screen`: the program (arguments, console output, showing a theme).
 - `crates/lrs-sensors`: sensor catalog. The model and rules are in the `src/lib.rs` docs; each
   Windows source is a `Collector` in `src/collectors/windows/`, registered in `default_collectors`.
-- `crates/lrs-lcd`: serial protocol of the display.
+- `crates/lrs-lcd`: display drivers (the `Display` trait and the revision A serial protocol). To
+  support a new display, implement `Display` and add a `Model` to the list in `models()`; the
+  program never names a model.
+- `crates/lrs-theme`: theme files, value formatting, rendering and finding changed rectangles.
+- `themes/`: one folder per theme, each with a `theme.toml`.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
   `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.
 
@@ -38,10 +46,17 @@ Add a crate only when there is real code for it.
   Anything else that costly must be opt-in too.
 - Tests must pass on a machine without a GPU or display, because CI has neither.
 
+## Display rules
+
+- A 6-byte command and its pixels are separate writes: joined writes hang the display.
+- Never send the reset command (101).
+- Every pixel sent costs time, so only changed rectangles are sent.
+
 ## Code
 
 - Use the newest stable Rust and the latest crate versions. Versions are set once, in the root
   `Cargo.toml`. Prefer the standard library or the Windows API to a new dependency.
-- Write idiomatic Rust. Code, comments and documentation are in English; comments explain why.
-- Public items in `lrs-sensors` need rustdoc. Every `unsafe` block needs a `// SAFETY:` comment.
+- Write idiomatic Rust. Code, comments and documentation are in English.
+- Comment only what is hard or important, and say why; let the code describe itself.
+- Every `unsafe` block needs a `// SAFETY:` comment.
 - Keep the README short; the owner extends it.

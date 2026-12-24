@@ -1,7 +1,4 @@
-//! Driver-reported GPU telemetry through the D3DKMT kernel thunks (WDDM 2.4+).
-//!
-//! This is where Task Manager gets GPU temperature: every WDDM driver can
-//! report it, regardless of the vendor.
+//! GPU telemetry through the D3DKMT thunks (WDDM 2.4+), vendor-neutral.
 
 use std::ffi::c_void;
 
@@ -14,19 +11,18 @@ use windows::Wdk::Graphics::Direct3D::{
 };
 use windows::Win32::Foundation::LUID;
 
-/// What the driver says it can report. A zero maximum means "not supported".
+/// A zero maximum means "not supported".
 #[derive(Debug, Clone, Copy)]
 pub struct Caps {
     pub max_fan_rpm: u32,
     pub max_temperature_deci_c: u32,
 }
 
-/// Raw adapter-wide telemetry, in the units the driver uses.
 #[derive(Debug, Clone, Copy)]
 pub struct PerfData {
     pub temperature_deci_c: u32,
     pub fan_rpm: u32,
-    /// Power draw in tenths of a percent of the power limit.
+    /// Tenths of a percent of the power limit.
     pub power_deci_percent: u32,
     pub memory_frequency_hz: u64,
 }
@@ -41,7 +37,7 @@ impl KmtAdapter {
             AdapterLuid: luid,
             ..Default::default()
         };
-        // SAFETY: `open` is a valid, initialized struct the call fills in.
+        // SAFETY: `open` is an initialized struct the call fills in.
         unsafe { D3DKMTOpenAdapterFromLuid(&mut open) }.ok()?;
         Ok(Self {
             handle: open.hAdapter,
@@ -68,14 +64,13 @@ impl KmtAdapter {
         })
     }
 
-    /// The adapter's PCI location as `(bus, device)`.
     pub fn pci_address(&self) -> windows::core::Result<(u32, u32)> {
         let mut address = D3DKMT_ADAPTERADDRESS::default();
         self.query(KMTQAITYPE_ADAPTERADDRESS, &mut address)?;
         Ok((address.BusNumber, address.DeviceNumber))
     }
 
-    /// Current clock of engine node 0 (the 3D engine) in Hz.
+    /// Engine node 0 is the 3D engine.
     pub fn core_frequency_hz(&self) -> windows::core::Result<u64> {
         let mut node = D3DKMT_NODE_PERFDATA::default();
         self.query(KMTQAITYPE_NODEPERFDATA, &mut node)?;
@@ -89,8 +84,7 @@ impl KmtAdapter {
             pPrivateDriverData: out as *mut T as *mut c_void,
             PrivateDriverDataSize: size_of::<T>() as u32,
         };
-        // SAFETY: the handle is open, and the private data pointer and size
-        // describe `out`, which stays borrowed for the whole synchronous call.
+        // SAFETY: the handle is open; pointer and size describe `out` for the synchronous call.
         unsafe { D3DKMTQueryAdapterInfo(&mut query) }.ok()
     }
 }
@@ -100,7 +94,7 @@ impl Drop for KmtAdapter {
         let close = D3DKMT_CLOSEADAPTER {
             hAdapter: self.handle,
         };
-        // SAFETY: we own the adapter handle and close it exactly once, here.
+        // SAFETY: we own the handle and close it once.
         let _ = unsafe { D3DKMTCloseAdapter(&close) };
     }
 }

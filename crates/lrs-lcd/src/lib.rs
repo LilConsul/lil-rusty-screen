@@ -1,82 +1,78 @@
-//! Serial protocol for Turing Smart Screen 3.5" (revision A) displays.
-//!
-//! Every command is 6 bytes: four 10-bit coordinates (x, y, end x, end y)
-//! packed into 5 bytes, then the command code. Bitmaps follow a
-//! `DisplayBitmap` command as raw RGB565 little-endian pixels.
+//! Drivers for Turing Smart Screen 3.5" and similar USB displays.
 
-/// Native resolution in portrait orientation.
-pub const WIDTH: u16 = 320;
-pub const HEIGHT: u16 = 480;
+use std::io;
 
-/// USB identity used to find the display among serial ports.
-pub const USB_VID: u16 = 0x1A86;
-pub const USB_PID: u16 = 0x5722;
-pub const USB_SERIAL_NUMBER: &str = "USB35INCHIPSV2";
+mod model;
+mod rev_a;
+#[cfg(windows)]
+mod serial;
+
+pub use model::{Model, models};
+pub use rev_a::{
+    Command, HEIGHT, RevA, USB_PID, USB_SERIAL_NUMBER, USB_VID, WIDTH, encode_command,
+    rgb888_to_rgb565_le,
+};
+#[cfg(windows)]
+pub use serial::SerialPort;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Command {
-    Reset = 101,
-    Clear = 102,
-    ScreenOff = 108,
-    ScreenOn = 109,
-    SetBrightness = 110,
-    SetOrientation = 121,
-    DisplayBitmap = 197,
+pub struct Size {
+    pub width: u16,
+    pub height: u16,
 }
 
-/// Packs a command and a rectangle `(x, y)..=(end_x, end_y)` into the 6-byte wire format.
-pub fn encode_command(command: Command, x: u16, y: u16, end_x: u16, end_y: u16) -> [u8; 6] {
-    [
-        (x >> 2) as u8,
-        (((x & 3) << 6) + (y >> 4)) as u8,
-        (((y & 15) << 4) + (end_x >> 6)) as u8,
-        (((end_x & 63) << 2) + (end_y >> 8)) as u8,
-        (end_y & 255) as u8,
-        command as u8,
-    ]
+/// `(x, y)` is the top left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
 }
 
-/// Converts tightly packed RGB888 pixels to RGB565 little-endian, as the display expects.
-pub fn rgb888_to_rgb565_le(rgb: &[u8]) -> Vec<u8> {
-    let (pixels, _partial) = rgb.as_chunks::<3>();
-    pixels
-        .iter()
-        .flat_map(|&[r, g, b]| {
-            let (r, g, b) = (u16::from(r), u16::from(g), u16::from(b));
-            (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)).to_le_bytes()
-        })
-        .collect()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PixelFormat {
+    Rgb565,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn full_screen_bitmap_command() {
-        let bytes = encode_command(Command::DisplayBitmap, 0, 0, WIDTH - 1, HEIGHT - 1);
-        assert_eq!(bytes, [0, 0, 4, 253, 223, 197]);
+impl PixelFormat {
+    /// Drops the bits the display ignores, so that colors it shows alike compare equal.
+    pub fn quantize(self, rgb: [u8; 3]) -> [u8; 3] {
+        let [r, g, b] = rgb;
+        match self {
+            Self::Rgb565 => [r & 0xF8, g & 0xFC, b & 0xF8],
+        }
     }
+}
 
-    #[test]
-    fn arbitrary_rectangle_matches_reference_packing() {
-        // Values computed with the original Python implementation.
-        let bytes = encode_command(Command::DisplayBitmap, 10, 20, 100, 200);
-        assert_eq!(bytes, [2, 129, 65, 144, 200, 197]);
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Update {
+    Rects {
+        /// In pixels of transfer time.
+        command_cost: u32,
+        max_pixels: u32,
+    },
+    FullFrame,
+}
 
-    #[test]
-    fn primary_colors_convert_to_rgb565_le() {
-        let rgb = [255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255];
-        assert_eq!(
-            rgb888_to_rgb565_le(&rgb),
-            [0xFF, 0xFF, 0x00, 0xF8, 0xE0, 0x07, 0x1F, 0x00]
-        );
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Info {
+    /// In portrait orientation.
+    pub size: Size,
+    pub format: PixelFormat,
+    pub update: Update,
+}
 
-    #[test]
-    fn trailing_partial_pixel_is_ignored() {
-        assert_eq!(rgb888_to_rgb565_le(&[0, 0, 0, 255, 255]), [0, 0]);
-    }
+pub trait Display {
+    fn info(&self) -> Info;
+
+    /// Values above 100 mean 100.
+    fn set_brightness(&mut self, percent: u8) -> io::Result<()>;
+
+    fn set_screen(&mut self, on: bool) -> io::Result<()>;
+
+    /// `rgb` is RGB888, row by row. An empty or off-screen `rect`, or a wrong
+    /// length, is [`io::ErrorKind::InvalidInput`] with nothing sent.
+    fn draw(&mut self, rect: Rect, rgb: &[u8]) -> io::Result<()>;
 }

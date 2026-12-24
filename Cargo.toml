@@ -11,14 +11,21 @@ rust-version = "1.100"
 
 # Versions are pinned here once; crates refer to them with `workspace = true`.
 [workspace.dependencies]
+lrs-lcd = { path = "crates/lrs-lcd" }
 lrs-sensors = { path = "crates/lrs-sensors" }
+lrs-theme = { path = "crates/lrs-theme" }
 
+ab_glyph = "0.2.33"
 nvml-wrapper = "0.13.0"
+png = "0.18.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 windows = { version = "0.101", features = [
     "Wdk_Graphics_Direct3D",
     "Wdk_System_SystemInformation",
+    "Win32_Devices_Communication",
+    "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",
     "Win32_NetworkManagement_IpHelper",

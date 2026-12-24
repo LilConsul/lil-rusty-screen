@@ -1,7 +1,5 @@
-//! Physical disk enumeration shared by the disk collectors.
-//!
-//! Disks are probed through `\\.\PhysicalDriveN` handles opened with zero desired
-//! access, which Windows allows without administrator rights for device queries.
+//! Disks are probed through `\\.\PhysicalDriveN` handles with zero desired access,
+//! which Windows allows without administrator rights for device queries.
 
 use std::collections::HashMap;
 use std::mem::size_of;
@@ -17,36 +15,26 @@ use windows::Win32::System::Ioctl::{
 };
 use windows::core::HSTRING;
 
-/// How many `\\.\PhysicalDriveN` indexes are probed.
 const MAX_DISKS: u32 = 32;
 
-/// Room for the fixed descriptor plus its vendor, product, revision and serial strings.
 const DESCRIPTOR_BUFFER: usize = 1024;
 
-/// A physical disk as reported by the storage stack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PhysicalDisk {
-    /// The `N` of `\\.\PhysicalDriveN`.
     pub index: u32,
-    /// Stable group id, unique among the listed disks, see [`identify`].
     pub id: String,
-    /// Vendor and product, e.g. `Samsung SSD 990 PRO 2TB`, or `Disk N` if not reported.
     pub model: String,
 }
 
-/// What the device descriptor says about a disk. Unreported strings are empty.
 #[derive(Debug, PartialEq, Eq)]
 struct Descriptor {
-    /// Vendor and product.
     model: String,
     serial: String,
 }
 
-/// An open `\\.\PhysicalDriveN` handle, closed on drop.
 pub(crate) struct DiskHandle(HANDLE);
 
 impl DiskHandle {
-    /// The raw handle, for `DeviceIoControl` calls. Valid while `self` is alive.
     pub(crate) fn raw(&self) -> HANDLE {
         self.0
     }
@@ -54,16 +42,14 @@ impl DiskHandle {
 
 impl Drop for DiskHandle {
     fn drop(&mut self) {
-        // SAFETY: we own the handle and close it exactly once. A failure to close
-        // leaves nothing to recover.
+        // SAFETY: we own the handle and close it once.
         let _ = unsafe { CloseHandle(self.0) };
     }
 }
 
-/// Opens physical drive `index` with zero desired access (no admin rights needed).
 pub(crate) fn open(index: u32) -> windows::core::Result<DiskHandle> {
     let path = HSTRING::from(format!(r"\\.\PhysicalDrive{index}"));
-    // SAFETY: `path` is a valid null-terminated wide string that outlives the call.
+    // SAFETY: `path` is a null-terminated wide string that outlives the call.
     let handle = unsafe {
         CreateFileW(
             &path,
@@ -78,7 +64,6 @@ pub(crate) fn open(index: u32) -> windows::core::Result<DiskHandle> {
     Ok(DiskHandle(handle))
 }
 
-/// Lists the physical disks that answer a device descriptor query, in index order.
 pub(crate) fn physical_disks() -> Vec<PhysicalDisk> {
     let found = (0..MAX_DISKS)
         .filter_map(|index| {
@@ -90,17 +75,13 @@ pub(crate) fn physical_disks() -> Vec<PhysicalDisk> {
     identify(found)
 }
 
-/// Gives each disk, found as `(index, descriptor)`, its group id and display name.
-///
-/// The id is `disk:` and the sanitized serial number, which survives re-enumeration and
-/// re-ordering. It is `disk:<index>` when there is no usable serial, and for every disk
-/// whose serial is not unique (some USB bridges report the same one for all their disks):
-/// favouring one of them would let the id move to another disk.
+/// Ids are `disk:<serial>`, stable across re-ordering. Without a usable serial, or if it is
+/// not unique (some USB bridges report one for all their disks), `disk:<index>`; picking
+/// one of the duplicates could let the id move to another disk.
 fn identify(found: Vec<(u32, Descriptor)>) -> Vec<PhysicalDisk> {
     let slugs: Vec<_> = found.iter().map(|(_, disk)| slug(&disk.serial)).collect();
     let mut uses = HashMap::<&str, usize>::new();
-    // A serial that reads like the index of a listed disk could clash with that disk's
-    // fallback id, so the indexes count as taken.
+    // A serial that reads like a listed index could clash with that disk's fallback id.
     let indexes: Vec<_> = found.iter().map(|(index, _)| index.to_string()).collect();
     for taken in slugs.iter().chain(&indexes) {
         *uses.entry(taken).or_default() += 1;
@@ -124,7 +105,6 @@ fn identify(found: Vec<(u32, Descriptor)>) -> Vec<PhysicalDisk> {
         .collect()
 }
 
-/// The serial number reduced to the characters allowed in an id; empty if none are left.
 fn slug(serial: &str) -> String {
     let mut slug = String::new();
     for c in serial.chars() {
@@ -138,7 +118,6 @@ fn slug(serial: &str) -> String {
     slug.trim_matches('-').to_owned()
 }
 
-/// Runs `IOCTL_STORAGE_QUERY_PROPERTY` for the device descriptor.
 fn query_descriptor(handle: &DiskHandle) -> windows::core::Result<Vec<u8>> {
     let query = STORAGE_PROPERTY_QUERY {
         PropertyId: StorageDeviceProperty,
@@ -147,8 +126,7 @@ fn query_descriptor(handle: &DiskHandle) -> windows::core::Result<Vec<u8>> {
     };
     let mut buffer = vec![0u8; DESCRIPTOR_BUFFER];
     let mut returned = 0u32;
-    // SAFETY: the input is a valid query of the size passed, and the output buffer
-    // is `DESCRIPTOR_BUFFER` bytes; `returned` is a valid out-pointer.
+    // SAFETY: the sizes match the buffers; `returned` is a valid out-pointer.
     unsafe {
         DeviceIoControl(
             handle.raw(),
@@ -165,15 +143,13 @@ fn query_descriptor(handle: &DiskHandle) -> windows::core::Result<Vec<u8>> {
     Ok(buffer)
 }
 
-/// Offsets of the string offset fields inside `STORAGE_DEVICE_DESCRIPTOR`.
+/// Offsets in `STORAGE_DEVICE_DESCRIPTOR`.
 const VENDOR_ID_OFFSET: usize = 12;
 const PRODUCT_ID_OFFSET: usize = 16;
 const SERIAL_NUMBER_OFFSET: usize = 24;
-/// Size of the fixed part up to and including `BusType`.
+/// The fixed part up to and including `BusType`.
 const DESCRIPTOR_MIN_LEN: usize = 28;
 
-/// Extracts the model and serial number from the bytes of a `STORAGE_DEVICE_DESCRIPTOR`.
-/// Every offset is bounds-checked against the bytes the driver returned.
 fn parse_descriptor(bytes: &[u8]) -> Option<Descriptor> {
     if bytes.len() < DESCRIPTOR_MIN_LEN {
         return None;
@@ -194,8 +170,7 @@ fn parse_descriptor(bytes: &[u8]) -> Option<Descriptor> {
     Some(Descriptor { model, serial })
 }
 
-/// The trimmed NUL-terminated string at `offset`; empty for offset 0 (field absent)
-/// or an offset outside the buffer.
+/// Offset 0 means the field is absent.
 fn c_string(bytes: &[u8], offset: usize) -> String {
     let Some(tail) = bytes.get(offset..).filter(|_| offset != 0) else {
         return String::new();
@@ -209,7 +184,6 @@ mod tests {
     use super::*;
     use crate::model::is_valid_group_id;
 
-    /// The ids [`identify`] gives to disks with these indexes and serials.
     fn ids(disks: &[(u32, &str)]) -> Vec<String> {
         let found = disks
             .iter()
@@ -276,7 +250,6 @@ mod tests {
         let mut bytes = vec![0u8; 64];
         bytes[VENDOR_ID_OFFSET..VENDOR_ID_OFFSET + 4].copy_from_slice(&40u32.to_ne_bytes());
         bytes[PRODUCT_ID_OFFSET..PRODUCT_ID_OFFSET + 4].copy_from_slice(&48u32.to_ne_bytes());
-        // A serial offset past the end of the buffer is treated as absent.
         bytes[SERIAL_NUMBER_OFFSET..SERIAL_NUMBER_OFFSET + 4]
             .copy_from_slice(&9999u32.to_ne_bytes());
         bytes[40..44].copy_from_slice(b"ACME");

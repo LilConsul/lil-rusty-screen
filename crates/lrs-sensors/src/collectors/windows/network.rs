@@ -1,6 +1,3 @@
-//! The `network` collector: per active network adapter, its throughput, traffic
-//! totals, link speed, addresses and MAC.
-
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
@@ -20,30 +17,17 @@ use windows::core::GUID;
 use crate::collector::{Collector, CollectorError, Output};
 use crate::model::{GroupKind, Kind};
 
-/// `FilterInterface` in `MIB_IF_ROW2::InterfaceAndOperStatusFlags` (bit 1): the row
-/// is a lightweight filter driver layered on a real adapter, not an adapter.
+/// `FilterInterface` bit of `InterfaceAndOperStatusFlags`: a filter driver, not an adapter.
 const FILTER_INTERFACE: u8 = 0b10;
 
-/// `ReceiveLinkSpeed` value meaning "unknown".
 const LINK_SPEED_UNKNOWN: u64 = u64::MAX;
 
-/// Reads the state and traffic of the active network adapters.
-///
-/// Publishes one group per adapter that is up, excluding loopback, filter drivers
-/// and tunnel pseudo-adapters (Teredo, 6to4, IP-HTTPS); VPN adapters stay. The group
-/// id comes from the adapter GUID (see [`group_id`]). Adapters are listed on every
-/// [`collect`](Collector::collect), so a plugged or unplugged adapter appears or
-/// disappears without a rediscovery. Rates are computed from the byte counters of the
-/// previous `collect`, so the first sample of an adapter has no `down`/`up`.
-///
-/// [`new`](Self::new) does no I/O.
+/// Adapters are listed on every `collect`, so hot-plugging needs no rediscovery.
 #[derive(Debug, Default)]
 pub struct NetworkCollector {
-    /// Counters of the previous sample, by adapter GUID.
     previous: HashMap<u128, Sample>,
 }
 
-/// Byte counters of one adapter at one instant.
 #[derive(Debug, Clone, Copy)]
 struct Sample {
     at: Instant,
@@ -52,19 +36,13 @@ struct Sample {
 }
 
 impl NetworkCollector {
-    /// Creates the collector.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 }
 
-/// The id of the group of the adapter `guid`: `net:` followed by the GUID in
-/// lowercase hyphenated hex without braces, for example
-/// `net:4d36e972-e325-11ce-bfc1-08002be10318`.
-///
-/// Every collector that publishes or extends a network adapter group (`network`,
-/// `wifi`) must use this function so the ids agree.
+/// `wifi` must use this too, so both collectors agree on the id.
 pub(crate) fn group_id(guid: &GUID) -> String {
     let v = guid.to_u128();
     format!(
@@ -77,7 +55,6 @@ pub(crate) fn group_id(guid: &GUID) -> String {
     )
 }
 
-/// Parses an `IP_ADAPTER_ADDRESSES::AdapterName` (`"{GUID}"`).
 fn parse_adapter_name(name: &str) -> Option<GUID> {
     let hex: String = name
         .trim()
@@ -92,14 +69,12 @@ fn parse_adapter_name(name: &str) -> Option<GUID> {
     u128::from_str_radix(&hex, 16).ok().map(GUID::from_u128)
 }
 
-/// Bytes per second between two counter readings; `None` when no time passed or the
-/// counter went backwards (an adapter reset).
+/// `None` if no time passed or the counter went backwards (adapter reset).
 fn rate(previous: u64, current: u64, elapsed: Duration) -> Option<f64> {
     let seconds = elapsed.as_secs_f64();
     (seconds > 0.0 && current >= previous).then(|| (current - previous) as f64 / seconds)
 }
 
-/// A MAC address as `aa:bb:cc:dd:ee:ff`; `None` for an adapter without one.
 fn mac(bytes: &[u8]) -> Option<String> {
     if bytes.is_empty() {
         return None;
@@ -108,12 +83,10 @@ fn mac(bytes: &[u8]) -> Option<String> {
     Some(parts.join(":"))
 }
 
-/// Whether the address is in `fe80::/10`.
 fn is_link_local(address: &Ipv6Addr) -> bool {
     address.segments()[0] & 0xffc0 == 0xfe80
 }
 
-/// The first IPv6 address that is not link-local, else the first link-local one.
 fn pick_v6(addresses: &[Ipv6Addr]) -> Option<Ipv6Addr> {
     addresses
         .iter()
@@ -122,30 +95,24 @@ fn pick_v6(addresses: &[Ipv6Addr]) -> Option<Ipv6Addr> {
         .copied()
 }
 
-/// Decodes a NUL-terminated UTF-16 buffer.
 fn from_wide(buffer: &[u16]) -> String {
     let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..end])
 }
 
-/// Converts a socket address to an IP address; `None` for other families or a
-/// truncated structure.
-///
 /// # Safety
 ///
-/// `address.lpSockaddr` must be null or point to at least `address.iSockaddrLength`
-/// readable bytes.
+/// `address.lpSockaddr` must be null or readable for `address.iSockaddrLength` bytes.
 unsafe fn ip_from_socket_address(address: &SOCKET_ADDRESS) -> Option<IpAddr> {
     if address.lpSockaddr.is_null() {
         return None;
     }
     let length = usize::try_from(address.iSockaddrLength).ok()?;
-    // The family field must be inside the reported bytes before it is read.
     if length < size_of::<ADDRESS_FAMILY>() {
         return None;
     }
-    // SAFETY: the pointer is non-null and, per the contract, covers `length` bytes,
-    // which is checked against each structure's size before it is read.
+    // SAFETY: non-null and readable for `length` bytes, which is checked against each
+    // structure's size before it is read.
     unsafe {
         let family = address.lpSockaddr.cast::<ADDRESS_FAMILY>().read_unaligned();
         if family == AF_INET && length >= size_of::<SOCKADDR_IN>() {
@@ -162,7 +129,6 @@ unsafe fn ip_from_socket_address(address: &SOCKET_ADDRESS) -> Option<IpAddr> {
     }
 }
 
-/// The unicast addresses of one adapter.
 #[derive(Debug, Default)]
 struct Addresses {
     v4: Option<Ipv4Addr>,
@@ -170,24 +136,19 @@ struct Addresses {
 }
 
 impl Addresses {
-    /// Whether the adapter has any unicast address. An adapter without one (the
-    /// "WAN Miniport" pseudo-interfaces, for example) is up but carries no traffic
-    /// a user cares about, so it is not published; a connected VPN has an address
-    /// and stays.
+    /// Adapters without an address (the "WAN Miniport" pseudo-interfaces) are up but carry
+    /// no traffic a user cares about.
     fn any(&self) -> bool {
         self.v4.is_some() || !self.v6.is_empty()
     }
 }
 
-/// Reads the unicast addresses of every adapter, by adapter GUID.
-///
-/// Fails with the Win32 error code when the list cannot be read.
 fn read_addresses() -> Result<HashMap<u128, Addresses>, u32> {
     let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
     let mut size = 16 * 1024_u32;
     // `u64` elements give the 8-byte alignment `IP_ADAPTER_ADDRESSES_LH` needs.
     let mut buffer: Vec<u64> = Vec::new();
-    // The adapter list can grow between the sizing and the filling call.
+    // The list can grow between the sizing and the filling call.
     for _ in 0..4 {
         buffer.resize((size as usize).div_ceil(8), 0);
         let head = buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
@@ -199,7 +160,6 @@ fn read_addresses() -> Result<HashMap<u128, Addresses>, u32> {
             continue;
         }
         if status == ERROR_NO_DATA.0 {
-            // No adapters at all is a legitimate answer.
             return Ok(HashMap::new());
         }
         if status != 0 {
@@ -208,8 +168,7 @@ fn read_addresses() -> Result<HashMap<u128, Addresses>, u32> {
         let mut result = HashMap::new();
         let mut adapter = head.cast_const();
         while !adapter.is_null() {
-            // SAFETY: the API filled a valid linked list inside `buffer`, which is
-            // alive for the whole walk; `Next` is null at the end.
+            // SAFETY: a valid null-terminated list inside `buffer`, alive for the whole walk.
             let row = unsafe { &*adapter };
             // SAFETY: `AdapterName` is a NUL-terminated ANSI string in `buffer`.
             let name = unsafe { row.AdapterName.to_string() }.unwrap_or_default();
@@ -226,8 +185,6 @@ fn read_addresses() -> Result<HashMap<u128, Addresses>, u32> {
     Err(ERROR_BUFFER_OVERFLOW.0)
 }
 
-/// Collects the IPv4 (first) and IPv6 unicast addresses of an adapter row.
-///
 /// # Safety
 ///
 /// The row's `FirstUnicastAddress` list must be valid and null-terminated.
@@ -250,7 +207,6 @@ unsafe fn unicast_addresses(row: &IP_ADAPTER_ADDRESSES_LH) -> Addresses {
     addresses
 }
 
-/// Owns a table returned by `GetIfTable2` and frees it on drop.
 struct IfTable(*mut MIB_IF_TABLE2);
 
 impl IfTable {
@@ -269,8 +225,7 @@ impl IfTable {
     }
 
     fn rows(&self) -> &[MIB_IF_ROW2] {
-        // SAFETY: the table is live until `self` drops and holds `NumEntries` rows
-        // laid out contiguously from `Table`.
+        // SAFETY: the table is live and holds `NumEntries` contiguous rows from `Table`.
         unsafe {
             let first = std::ptr::addr_of!((*self.0).Table).cast::<MIB_IF_ROW2>();
             std::slice::from_raw_parts(first, (*self.0).NumEntries as usize)
@@ -285,7 +240,7 @@ impl Drop for IfTable {
     }
 }
 
-/// Whether the row is a user-visible adapter that is up.
+/// Drops tunnel pseudo-adapters (Teredo, 6to4, IP-HTTPS); VPN adapters stay.
 fn is_published(row: &MIB_IF_ROW2) -> bool {
     row.OperStatus == IfOperStatusUp
         && row.Type != IF_TYPE_SOFTWARE_LOOPBACK
@@ -294,6 +249,10 @@ fn is_published(row: &MIB_IF_ROW2) -> bool {
 }
 
 impl Collector for NetworkCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("net:")
+    }
+
     fn name(&self) -> &'static str {
         "network"
     }
@@ -302,7 +261,6 @@ impl Collector for NetworkCollector {
         Duration::from_secs(1)
     }
 
-    /// Never rediscovers: `collect` lists the adapters itself.
     fn discover_interval(&self) -> Option<Duration> {
         None
     }
@@ -319,8 +277,7 @@ impl Collector for NetworkCollector {
                 return;
             }
         };
-        // Without the address list the "has an address" filter cannot be applied;
-        // publish every adapter (addresses `None`) rather than none for this tick.
+        // If the address list failed, publish every adapter rather than none.
         let addresses = match read_addresses() {
             Ok(map) => Some(map),
             Err(code) => {
@@ -337,7 +294,6 @@ impl Collector for NetworkCollector {
             if addresses.is_some() && !found.is_some_and(Addresses::any) {
                 continue;
             }
-            // Duplicate GUIDs keep the first row.
             if !seen.insert(key) {
                 continue;
             }
@@ -398,7 +354,7 @@ impl Collector for NetworkCollector {
             }
         }
 
-        // Forget adapters that went away so a returning one starts without a rate.
+        // A returning adapter starts without a rate.
         self.previous.retain(|key, _| seen.contains(key));
     }
 }
@@ -465,14 +421,12 @@ mod tests {
         assert!(v6.any());
     }
 
-    /// Runs the converter over `bytes` as if they were a socket address of `length`.
     fn convert(bytes: &mut [u8], length: i32) -> Option<IpAddr> {
         let address = SOCKET_ADDRESS {
             lpSockaddr: bytes.as_mut_ptr().cast(),
             iSockaddrLength: length,
         };
-        // SAFETY: callers pass a buffer that covers `length` bytes (or a length
-        // too small to be read at all).
+        // SAFETY: callers' buffers cover `length`, or it is too small to be read at all.
         unsafe { ip_from_socket_address(&address) }
     }
 

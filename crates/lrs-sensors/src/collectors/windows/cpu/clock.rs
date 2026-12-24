@@ -1,9 +1,5 @@
-//! Current CPU clock, the way Task Manager computes its "Speed".
-//!
-//! `Processor Frequency` is the fixed base clock and `% Processor Performance`
-//! is how far above (turbo) or below (power saving) it the cores run right now.
-//! Their product is the effective clock. The `Cpu::frequency` reported by other
-//! libraries is usually just the base clock and never changes.
+//! Effective clock as Task Manager computes it: base frequency times
+//! `% Processor Performance` (above 100 under turbo).
 
 use windows::core::w;
 
@@ -31,7 +27,6 @@ impl CpuClock {
         })
     }
 
-    /// Takes a new sample. The performance counter is a rate, so it needs two samples.
     pub(super) fn collect(&mut self) {
         self.query.collect();
     }

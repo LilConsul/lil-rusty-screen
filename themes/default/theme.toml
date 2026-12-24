@@ -1,0 +1,111 @@
+name = "Default"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "text"
+text = "lil-rusty-screen"
+at = [160, 52]
+align = "center"
+font = "segoeuib.ttf"
+font_size = 24
+color = "#ebeef5"
+
+[[element]]
+type = "text"
+text = "CPU"
+at = [20, 118]
+font = "segoeuib.ttf"
+font_size = 26
+color = "#828ca0"
+
+[[element]]
+type = "text"
+text = "{cpu/load/total|0}%"
+at = [300, 118]
+align = "right"
+font = "segoeuib.ttf"
+font_size = 40
+color = "#ebeef5"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/total"
+at = [20, 134]
+size = [280, 18]
+color = "#46a0ff"
+track = "#222734"
+
+[[element]]
+type = "text"
+text = "{cpu/clock/effective}"
+at = [20, 180]
+font = "segoeuib.ttf"
+font_size = 22
+color = "#828ca0"
+
+[[element]]
+type = "text"
+text = "GPU"
+at = [20, 248]
+font = "segoeuib.ttf"
+font_size = 26
+color = "#828ca0"
+
+[[element]]
+type = "text"
+text = "{gpu0/load/total|0}%"
+at = [300, 248]
+align = "right"
+font = "segoeuib.ttf"
+font_size = 40
+color = "#ebeef5"
+
+[[element]]
+type = "bar"
+sensor = "gpu0/load/total"
+at = [20, 264]
+size = [280, 18]
+color = "#5adc8c"
+track = "#222734"
+
+[[element]]
+type = "text"
+text = "{gpu0/temp/core}  {gpu0/clock/core}"
+at = [20, 310]
+font = "segoeuib.ttf"
+font_size = 22
+color = "#828ca0"
+
+[[element]]
+type = "text"
+text = "RAM"
+at = [20, 378]
+font = "segoeuib.ttf"
+font_size = 26
+color = "#828ca0"
+
+[[element]]
+type = "text"
+text = "{memory/load|0}%"
+at = [300, 378]
+align = "right"
+font = "segoeuib.ttf"
+font_size = 40
+color = "#ebeef5"
+
+[[element]]
+type = "bar"
+sensor = "memory/load"
+at = [20, 394]
+size = [280, 18]
+color = "#ff9646"
+track = "#222734"
+
+[[element]]
+type = "text"
+text = "{memory/used} / {memory/total}"
+at = [20, 440]
+font = "segoeuib.ttf"
+font_size = 22
+color = "#828ca0"

@@ -1,6 +1,3 @@
-//! Small safe wrapper over Windows performance counters (PDH), the data
-//! source behind Task Manager and Performance Monitor.
-
 use std::marker::PhantomData;
 
 use windows::Win32::Foundation::{ERROR_SUCCESS, WIN32_ERROR};
@@ -13,7 +10,6 @@ use windows::Win32::System::Performance::{
 };
 use windows::core::PCWSTR;
 
-/// How to read a counter's value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Format {
     Double,
@@ -29,13 +25,11 @@ impl Format {
     }
 }
 
-/// A counter added to a [`Query`]. Only meaningful together with that query,
-/// which frees it on drop.
+/// Only meaningful with the query it was added to.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Counter(PDH_HCOUNTER);
 
-// SAFETY: a counter handle is an opaque id into its query, which is `Send`;
-// it is only dereferenced by PDH while that query is alive.
+// SAFETY: an opaque id into a `Send` query, used by PDH only while that query is alive.
 unsafe impl Send for Counter {}
 
 pub(crate) struct Query {
@@ -45,13 +39,12 @@ pub(crate) struct Query {
 impl Query {
     pub(crate) fn open() -> windows::core::Result<Self> {
         let mut handle = PDH_HQUERY::default();
-        // SAFETY: a null data source means "live data"; `handle` receives the query.
+        // SAFETY: a null data source means live data; `handle` receives the query.
         pdh_ok(unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut handle) })?;
         Ok(Self { handle })
     }
 
-    /// Adds a counter by its English path, e.g. `\Processor Information(_Total)\% Processor Performance`,
-    /// so it works on any Windows display language.
+    /// Takes the English path, so it works in any Windows display language.
     pub(crate) fn add(&mut self, path: PCWSTR) -> windows::core::Result<Counter> {
         let mut counter = PDH_HCOUNTER::default();
         // SAFETY: the query is open and `path` is a valid null-terminated wide string.
@@ -59,13 +52,12 @@ impl Query {
         Ok(Counter(counter))
     }
 
-    /// Takes a new sample. Rate counters need two samples before they have a value.
+    /// Rate counters need two samples before they have a value.
     pub(crate) fn collect(&mut self) {
         // SAFETY: the query handle is open for the lifetime of `self`.
         unsafe { PdhCollectQueryData(self.handle) };
     }
 
-    /// The value of a single-instance counter, or `None` if it has no valid value yet.
     pub(crate) fn value(&self, counter: Counter, format: Format) -> Option<f64> {
         let mut value = PDH_FMT_COUNTERVALUE::default();
         // SAFETY: `counter` belongs to this open query and `value` is a valid out-pointer.
@@ -76,15 +68,12 @@ impl Query {
             .then(|| unsafe { read_union(&value, format) })
     }
 
-    /// The instances of a wildcard counter that have a valid value, as
-    /// `(instance name, value)`. `None` if PDH returns no array, as for a rate counter
-    /// after its first sample.
+    /// Valid instances only. `None` if there is no array, as for a rate counter's first sample.
     pub(crate) fn values(&self, counter: Counter, format: Format) -> Option<Vec<(String, f64)>> {
         self.formatted(counter, format).ok()
     }
 
-    /// Like [`values`](Self::values), but tells "no instance has a valid value yet" (an
-    /// empty list) from a failure of the counter.
+    /// Unlike [`values`](Self::values), "nothing valid yet" is an empty list, not an error.
     pub(crate) fn try_values(
         &self,
         counter: Counter,
@@ -96,29 +85,25 @@ impl Query {
         }
     }
 
-    /// The names of all instances of a wildcard counter in the last sample, whether or not
-    /// they have a valid value. Unlike the values of a rate counter, they are known from
-    /// the first sample on.
+    /// All instance names, valid or not; known from the first sample, unlike rate values.
     pub(crate) fn instances(&self, counter: Counter) -> windows::core::Result<Vec<String>> {
         let array = Array::<PDH_RAW_COUNTER_ITEM_W>::read(|size, count, items| {
-            // SAFETY: `counter` belongs to this open query; `read` passes valid
-            // out-pointers and either no buffer or one of `size` bytes.
+            // SAFETY: `counter` belongs to this open query; `read` passes valid out-pointers
+            // and either no buffer or one of `size` bytes.
             unsafe { PdhGetRawCounterArrayW(counter.0, size, count, items) }
         })
         .map_err(pdh_error)?;
         let names = array.items().iter().map(|item| {
-            // SAFETY: PDH set `szName` to a null-terminated wide string inside the buffer
-            // that `array` keeps alive.
+            // SAFETY: a null-terminated string inside the buffer `array` keeps alive.
             unsafe { item.szName.to_string() }.unwrap_or_default()
         });
         Ok(names.collect())
     }
 
-    /// The valid values of a wildcard counter, or the PDH status if there is no array.
     fn formatted(&self, counter: Counter, format: Format) -> Result<Vec<(String, f64)>, u32> {
         let array = Array::<PDH_FMT_COUNTERVALUE_ITEM_W>::read(|size, count, items| {
-            // SAFETY: `counter` belongs to this open query; `read` passes valid
-            // out-pointers and either no buffer or one of `size` bytes.
+            // SAFETY: `counter` belongs to this open query; `read` passes valid out-pointers
+            // and either no buffer or one of `size` bytes.
             unsafe { PdhGetFormattedCounterArrayW(counter.0, format.pdh(), size, count, items) }
         })?;
         let values = array
@@ -126,8 +111,7 @@ impl Query {
             .iter()
             .filter(|item| item.FmtValue.CStatus == ERROR_SUCCESS.0)
             .map(|item| {
-                // SAFETY: PDH set `szName` to a null-terminated wide string inside the
-                // buffer that `array` keeps alive.
+                // SAFETY: a null-terminated string inside the buffer `array` keeps alive.
                 let name = unsafe { item.szName.to_string() }.unwrap_or_default();
                 // SAFETY: the union variant matches the format we asked for.
                 (name, unsafe { read_union(&item.FmtValue, format) })
@@ -136,26 +120,21 @@ impl Query {
     }
 }
 
-/// The items PDH wrote for a wildcard counter, followed by the names they point to.
 struct Array<T> {
-    /// `u64` elements keep the buffer aligned for the items, which contain pointers.
+    /// `u64` elements keep the pointer-bearing items aligned.
     buffer: Vec<u64>,
     count: usize,
     item: PhantomData<T>,
 }
 
 impl<T> Array<T> {
-    /// Fills an array with `get`, one of the `PdhGet…CounterArrayW` functions for items of
-    /// type `T`, called as `get(size in bytes, item count, buffer)`. `Err` is the PDH
-    /// status.
     fn read(get: impl Fn(&mut u32, &mut u32, Option<*mut T>) -> u32) -> Result<Self, u32> {
         const { assert!(align_of::<T>() <= align_of::<u64>()) };
-        // The instance set can grow between sizing and filling (a process starts using
-        // the GPU), which PDH reports as `PDH_MORE_DATA`: size again, once.
+        // The instance set can grow between sizing and filling (`PDH_MORE_DATA`):
+        // size again, once.
         let mut attempts = 2;
         loop {
             let (mut size, mut count) = (0u32, 0u32);
-            // A first call with no buffer only reports the required size.
             let status = get(&mut size, &mut count, None);
             if size == 0 {
                 return Err(if status == ERROR_SUCCESS.0 {
@@ -183,20 +162,18 @@ impl<T> Array<T> {
     }
 
     fn items(&self) -> &[T] {
-        // SAFETY: on success PDH wrote `count` items of type `T` at the start of the
-        // buffer, which is aligned for them and lives as long as the returned slice.
+        // SAFETY: PDH wrote `count` aligned items of `T` at the start of the buffer.
         unsafe { std::slice::from_raw_parts(self.buffer.as_ptr().cast(), self.count) }
     }
 }
 
-// SAFETY: PDH query handles are process-wide and PDH serializes access to them
-// internally; the query is only ever used by one owner at a time, so it may be
-// moved to another thread (a collector thread).
+// SAFETY: PDH query handles are process-wide, PDH serializes access to them, and
+// the query has a single owner.
 unsafe impl Send for Query {}
 
 impl Drop for Query {
     fn drop(&mut self) {
-        // SAFETY: we own the query handle and close it exactly once; this also frees its counters.
+        // SAFETY: we own the handle and close it once; this also frees its counters.
         unsafe { PdhCloseQuery(self.handle) };
     }
 }
@@ -205,7 +182,6 @@ fn pdh_ok(status: u32) -> windows::core::Result<()> {
     WIN32_ERROR(status).ok()
 }
 
-/// The error for a failure `status` of a PDH call.
 fn pdh_error(status: u32) -> windows::core::Error {
     WIN32_ERROR(status).into()
 }

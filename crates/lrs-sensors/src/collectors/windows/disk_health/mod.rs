@@ -1,7 +1,3 @@
-//! The `disk-health` collector: per physical disk, the drive temperature and, for
-//! NVMe drives, wear, spare capacity, lifetime traffic, power-on time and health,
-//! added to the `disk:*` groups of the `disk-io` collector.
-
 mod nvme;
 
 use std::fmt;
@@ -21,18 +17,9 @@ use crate::collector::{Collector, CollectorError, Output};
 use crate::model::{GroupKind, Kind};
 use nvme::HealthLog;
 
-/// Room for the temperature descriptor and a few sensor entries.
 const TEMPERATURE_BUFFER: usize = 256;
 
-/// Reads drive temperature and NVMe SMART / health data.
-///
-/// Owns no group: it extends each `disk:<serial>` group of the `disk-io` collector
-/// (see [`Output::extend`]) with `temp`, and for NVMe drives `health`, `wear`,
-/// `spare`, `written`, `read_total` and `power_on`. What a disk supports is probed by
-/// [`discover`](Collector::discover); a disk whose queries are refused for lack of
-/// administrator rights gets a note on every `collect`.
-///
-/// [`new`](Self::new) does no I/O. Disks are re-enumerated every minute.
+/// Extends the `disk:*` groups of `disk-io`; owns no group.
 #[derive(Default)]
 pub struct DiskHealthCollector {
     disks: Vec<Disk>,
@@ -46,31 +33,24 @@ impl fmt::Debug for DiskHealthCollector {
     }
 }
 
-/// A physical disk and the health data it answered for when probed.
 struct Disk {
     info: PhysicalDisk,
-    /// The storage stack reports a temperature (`StorageDeviceTemperatureProperty`).
     temperature: bool,
-    /// The drive returns the NVMe SMART / Health Information log page.
     nvme: bool,
-    /// A probe was refused for lack of administrator rights.
     denied: bool,
 }
 
 impl DiskHealthCollector {
-    /// Creates the collector; the disks are probed by [`discover`](Collector::discover).
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 }
 
-/// `true` if `err` means Windows wants administrator rights for the query.
 fn is_access_denied(err: &windows::core::Error) -> bool {
     err.code() == ERROR_ACCESS_DENIED.to_hresult()
 }
 
-/// Probes which health queries `info` answers.
 fn probe(info: PhysicalDisk) -> Disk {
     let mut disk = Disk {
         info,
@@ -92,9 +72,7 @@ fn probe(info: PhysicalDisk) -> Disk {
     disk
 }
 
-/// The drive temperature in °C from `StorageDeviceTemperatureProperty`: the first
-/// entry, which Windows documents as the device's overall temperature. `Ok(None)` if
-/// the reply holds no entry or the entry has no value.
+/// The first entry, which Windows documents as the device's overall temperature.
 fn temperature(disk: &DiskHandle) -> windows::core::Result<Option<f64>> {
     let query = STORAGE_PROPERTY_QUERY {
         PropertyId: StorageDeviceTemperatureProperty,
@@ -104,8 +82,7 @@ fn temperature(disk: &DiskHandle) -> windows::core::Result<Option<f64>> {
     // `u64` elements keep the descriptor 8-byte aligned.
     let mut buffer = [0u64; TEMPERATURE_BUFFER / 8];
     let mut returned = 0u32;
-    // SAFETY: the input is a valid query of the size passed, the output buffer is
-    // `TEMPERATURE_BUFFER` bytes, and `returned` is a valid out-pointer.
+    // SAFETY: the input and output sizes match the buffers; `returned` is a valid out-pointer.
     unsafe {
         DeviceIoControl(
             disk.raw(),
@@ -118,8 +95,7 @@ fn temperature(disk: &DiskHandle) -> windows::core::Result<Option<f64>> {
             None,
         )?;
     }
-    // SAFETY: `buffer` is `TEMPERATURE_BUFFER` initialized bytes and any byte pattern
-    // is a valid `u8`.
+    // SAFETY: `buffer` is `TEMPERATURE_BUFFER` initialized bytes.
     let bytes =
         unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), TEMPERATURE_BUFFER) };
     Ok(parse_temperature(
@@ -127,9 +103,6 @@ fn temperature(disk: &DiskHandle) -> windows::core::Result<Option<f64>> {
     ))
 }
 
-/// The first entry's temperature from the bytes of a
-/// `STORAGE_TEMPERATURE_DATA_DESCRIPTOR`, bounds-checked against the reply. `None` for
-/// the marker Windows uses when the drive did not report the temperature.
 fn parse_temperature(reply: &[u8]) -> Option<f64> {
     const INFO_COUNT: usize = offset_of!(STORAGE_TEMPERATURE_DATA_DESCRIPTOR, InfoCount);
     const FIRST: usize = offset_of!(STORAGE_TEMPERATURE_DATA_DESCRIPTOR, TemperatureInfo)
@@ -140,7 +113,6 @@ fn parse_temperature(reply: &[u8]) -> Option<f64> {
     reported.then(|| f64::from(raw.cast_signed()))
 }
 
-/// One sample of a disk's health queries.
 #[derive(Default)]
 struct Reading {
     temperature: Option<f64>,
@@ -148,8 +120,7 @@ struct Reading {
     denied: bool,
 }
 
-/// Runs the queries `disk` answered when probed. A failed query leaves its values
-/// `None`, so the published shape stays the same.
+/// A failed query leaves its values `None`, so the published shape stays the same.
 fn read(disk: &Disk) -> Reading {
     let mut reading = Reading::default();
     let Ok(handle) = storage::open(disk.info.index) else {
@@ -171,6 +142,10 @@ fn read(disk: &Disk) -> Reading {
 }
 
 impl Collector for DiskHealthCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("disk:")
+    }
+
     fn name(&self) -> &'static str {
         "disk-health"
     }
@@ -192,7 +167,6 @@ impl Collector for DiskHealthCollector {
         for disk in &self.disks {
             let reading = read(disk);
             if disk.denied || reading.denied {
-                // The diagnostic carries the collector name, so the message omits it.
                 out.note(format!(
                     "{}: SMART data needs admin rights",
                     disk.info.model

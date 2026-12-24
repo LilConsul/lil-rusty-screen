@@ -1,7 +1,3 @@
-//! The `gpu` collector: every hardware adapter, integrated ones included, read the
-//! way Windows reads it (D3DKMT and performance counters), with NVML on top for
-//! NVIDIA cards when [`GpuCollector::with_power_watts`] asks for it.
-
 mod adapter;
 mod counters;
 mod d3dkmt;
@@ -18,36 +14,19 @@ use adapter::{LuidKey, WindowsGpu};
 use nvidia::NvidiaGpus;
 use values::{GpuValues, merge};
 
-/// Reads every GPU through DXGI, D3DKMT and performance counters. NVIDIA GPUs are
-/// additionally read through NVML, whose values win where both report the same reading,
-/// but only after [`with_power_watts`](Self::with_power_watts): the library costs about
-/// 20 MB and is what adds the power draw in watts.
-///
-/// Publishes one group per hardware adapter, named after it, with the id `gpu{N}`
-/// where `N` is the adapter's index in the DXGI enumeration of hardware adapters (the
-/// primary display adapter first). An adapter that cannot be opened is left out with a
-/// note and leaves a gap in the numbering, so the others keep their ids. The `backend`
-/// sensor says whether NVML contributes (`nvml+windows`) or not (`windows`). When NVML
-/// was requested but is missing, or an NVIDIA adapter cannot be matched to an NVML
-/// device, every `collect` explains why in a note.
+/// Every hardware adapter, as group `gpu{N}` with N its DXGI enumeration index. An adapter
+/// that fails to open leaves a gap, so the others keep their ids.
 #[derive(Default)]
 pub struct GpuCollector {
-    /// Whether NVML may be loaded at all.
     use_nvml: bool,
-    /// The adapters found by the last successful [`discover`](Collector::discover).
     adapters: Vec<Adapter>,
-    /// Loaded once and kept across rediscoveries; `None` until an NVIDIA adapter
-    /// shows up, or while NVML cannot be loaded.
+    /// Kept across rediscoveries once loaded.
     nvml: Option<Box<NvidiaGpus>>,
-    /// Every adapter DXGI listed at the last (re)open, including those that failed to
-    /// open, so rediscovery can tell whether the set changed.
+    /// Includes adapters that failed to open, to tell whether the set changed.
     luids: Vec<LuidKey>,
-    /// Why an adapter or NVML data is missing, reported on every `collect`.
     notes: Vec<String>,
 }
 
-/// Keeps the adapters that opened, each with its enumeration index, and turns each
-/// failure into a note prefixed by the group id the adapter would have had.
 fn split_opened<T>(
     attempts: impl IntoIterator<Item = Result<T, String>>,
     notes: &mut Vec<String>,
@@ -64,15 +43,12 @@ fn split_opened<T>(
         .collect()
 }
 
-/// The group id of the adapter at `index` in the DXGI hardware adapter enumeration.
 fn group_id(index: usize) -> String {
     format!("gpu{index}")
 }
 
-/// Load per engine type, with every type this adapter has reported since it was
-/// opened: `seen` remembers them, and a remembered type missing from `current` (its
-/// counter instances come and go with the processes using it) reads 0 % instead of
-/// disappearing. Sorted by type name.
+/// A type seen before but absent from `current` reads 0: counter instances come and go
+/// with the processes using them.
 fn stable_engine_loads(
     seen: &mut BTreeSet<String>,
     current: &[(String, f32)],
@@ -102,22 +78,18 @@ impl fmt::Debug for GpuCollector {
 }
 
 impl GpuCollector {
-    /// Creates the collector; adapters are opened by [`discover`](Collector::discover).
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Lets the collector load NVML to read the power draw in watts from NVIDIA GPUs.
-    /// Off by default, because NVML costs about 20 MB of memory.
+    /// Loads NVML for the power draw in watts. Off by default: it costs about 20 MB.
     #[must_use]
     pub fn with_power_watts(mut self, enabled: bool) -> Self {
         self.use_nvml = enabled;
         self
     }
 
-    /// Opens every adapter and matches the NVIDIA ones to NVML devices. An adapter that
-    /// fails to open is left out with a note; discovery fails only when none opens.
     fn open_adapters(&mut self) -> Result<(), CollectorError> {
         let attempts = WindowsGpu::all_adapters()
             .map_err(|err| CollectorError::with_source("cannot list the GPU adapters", err))?;
@@ -139,8 +111,7 @@ impl GpuCollector {
                 format!("no GPU adapter could be opened: {}", self.notes.join("; "))
             }));
         }
-        // Remember every listed adapter, failed ones included, so an unchanged set does
-        // not reopen the working adapters; a failed one is retried when the set changes.
+        // Failed adapters are remembered too; they are retried when the set changes.
         self.luids = luids;
 
         if self.use_nvml && self.nvml.is_none() && gpus.iter().any(|(_, gpu)| gpu.is_nvidia()) {
@@ -182,27 +153,20 @@ impl GpuCollector {
     }
 }
 
-/// One hardware adapter and, for an NVIDIA card, its NVML device index.
 struct Adapter {
-    /// `gpu{N}`, from the adapter's DXGI enumeration index.
     id: String,
     gpu: WindowsGpu,
     nvml_index: Option<u32>,
-    /// Every engine type reported since the adapter was opened, so their sensors stay.
+    /// Every engine type reported since opening, so their sensors stay.
     engine_types: BTreeSet<String>,
 }
 
-/// Finds the NVML device at the adapter's PCI `(bus, device)` location.
-///
-/// D3DKMT does not report the PCI domain, so bus and device are compared alone;
-/// consumer machines have a single domain.
+/// D3DKMT reports no PCI domain; consumer machines have only one.
 pub(crate) fn match_nvml(adapter: Option<(u32, u32)>, nvml: &[(u32, u32)]) -> Option<usize> {
     let adapter = adapter?;
     nvml.iter().position(|&location| location == adapter)
 }
 
-/// Turns an engine type from a counter instance name (`3D`, `VideoDecode`) into a
-/// sensor id segment: lowercase, with every character outside `[a-z0-9_.:-]` as `_`.
 fn engine_id(kind: &str) -> String {
     kind.chars()
         .map(|c| c.to_ascii_lowercase())
@@ -214,6 +178,14 @@ fn engine_id(kind: &str) -> String {
 }
 
 impl Collector for GpuCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.strip_prefix("gpu")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(index, _)| {
+                !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
+            })
+    }
+
     fn name(&self) -> &'static str {
         "gpu"
     }
@@ -223,8 +195,7 @@ impl Collector for GpuCollector {
     }
 
     fn discover(&mut self) -> Result<(), CollectorError> {
-        // Listing LUIDs is cheap; reopening D3DKMT, the counters and NVML is not, and
-        // would also reset the load counters. Keep everything while nothing changed.
+        // Reopening is expensive and would reset the load counters.
         let luids = adapter::adapter_luids()
             .map_err(|err| CollectorError::with_source("cannot list the GPU adapters", err))?;
         if luids.is_empty() {
@@ -247,8 +218,6 @@ impl Collector for GpuCollector {
             let id = &adapter.id;
             adapter.gpu.refresh();
 
-            // A failing source contributes nothing this sample; the other one, and
-            // the other adapters, are unaffected.
             let windows = adapter.gpu.read().unwrap_or_else(|err| {
                 out.note(format!("{id}: Windows GPU telemetry unavailable: {err}"));
                 GpuValues::default()
@@ -264,7 +233,7 @@ impl Collector for GpuCollector {
                 _ => None,
             };
             let values = merge(windows, nvml);
-            // An index is only ever assigned while NVML is loaded, and NVML stays loaded.
+            // An index is only assigned while NVML is loaded, and it stays loaded.
             let has_nvml = adapter.nvml_index.is_some();
             let engines =
                 stable_engine_loads(&mut adapter.engine_types, &adapter.gpu.engine_loads());
@@ -275,9 +244,6 @@ impl Collector for GpuCollector {
     }
 }
 
-/// Publishes one adapter's readings. A sensor the backends can never report (no NVML
-/// for power, a driver without temperature or fan support) is left out; one that is
-/// only missing this sample stays with a `None` value.
 fn write_group(
     group: &mut Group,
     gpu: &WindowsGpu,
@@ -295,7 +261,7 @@ fn write_group(
     );
     for (kind, load) in engines {
         let id = format!("load/engine/{}", engine_id(kind));
-        // Two engine types that differ only in case or punctuation would collide.
+        // Engine types differing only in case or punctuation would collide.
         if group.sensor(&id).is_none() {
             group.number(
                 &id,
@@ -385,7 +351,6 @@ mod tests {
             ],
             &mut notes,
         );
-        // The survivors keep their enumeration index, so their group ids do not shift.
         assert_eq!(opened, [(1, "igpu"), (2, "dgpu")]);
         assert_eq!(
             notes,
@@ -411,14 +376,12 @@ mod tests {
             [("3D".to_owned(), 40.0), ("VideoDecode".to_owned(), 10.0)]
         );
 
-        // VideoDecode's counter instances vanished with the process that used it.
         let second = stable_engine_loads(&mut seen, &[("3D".to_owned(), 35.0)]);
         assert_eq!(
             second,
             [("3D".to_owned(), 35.0), ("VideoDecode".to_owned(), 0.0)]
         );
 
-        // A newly seen type joins the set, in name order.
         let third = stable_engine_loads(&mut seen, &[("Copy".to_owned(), 5.0)]);
         assert_eq!(
             third,
