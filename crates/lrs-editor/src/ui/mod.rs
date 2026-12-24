@@ -1,0 +1,103 @@
+//! The views. They draw the state and pass events to it.
+
+pub mod window;
+
+use async_channel::Receiver;
+use gpui_kit::component::{Theme, ThemeMode, TitleBar};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Bounds, Hsla, Pixels, Size, WindowBounds, WindowOptions, px, rgb, size};
+use rust_i18n::t;
+
+use crate::Options;
+use window::EditorWindow;
+
+pub const SMALLEST: Size<Pixels> = size(px(900.0), px(620.0));
+/// Of the column with what can be added and the properties.
+pub const SIDE_WIDTH: Pixels = px(330.0);
+
+/// Around the selected element, as opposed to the accent of the buttons.
+pub const SELECTION: u32 = 0x57a6ff;
+
+/// Call once before the first window opens.
+pub fn init(cx: &mut App) {
+    gpui_kit::init(cx);
+    Theme::change(ThemeMode::Dark, None, cx);
+    Theme::update(cx, |theme| {
+        let color = |hex: u32| Hsla::from(rgb(hex));
+        let [background, panel, raised, line] = [0x15171c, 0x1c1f26, 0x262a33, 0x30353f].map(color);
+        let [text, dim, accent, on_accent] = [0xe8eaf0, 0x969db0, 0xff8a4c, 0x20120a].map(color);
+        let colors = &mut theme.colors;
+        colors.background = background;
+        colors.foreground = text;
+        colors.muted_foreground = dim;
+        colors.border = line;
+        colors.input = line;
+        colors.ring = color(SELECTION);
+        colors.title_bar = panel;
+        colors.title_bar_border = line;
+        colors.sidebar = panel;
+        colors.sidebar_border = line;
+        colors.popover = panel;
+        colors.popover_foreground = text;
+        colors.muted = raised;
+        colors.accent = raised;
+        colors.accent_foreground = text;
+        colors.secondary = raised;
+        colors.secondary_hover = line;
+        colors.secondary_active = line;
+        colors.secondary_foreground = text;
+        for (normal, hover, active, foreground) in [
+            (
+                &mut colors.primary,
+                &mut colors.primary_hover,
+                &mut colors.primary_active,
+                &mut colors.primary_foreground,
+            ),
+            (
+                &mut colors.button_primary,
+                &mut colors.button_primary_hover,
+                &mut colors.button_primary_active,
+                &mut colors.button_primary_foreground,
+            ),
+        ] {
+            *normal = accent;
+            *hover = color(0xff9d69);
+            *active = color(0xe87a3f);
+            *foreground = on_accent;
+        }
+    });
+}
+
+/// Opens the window, and brings it to the front for each message of `asked_to_show`.
+pub fn open(options: Options, asked_to_show: Receiver<()>, cx: &mut App) {
+    init(cx);
+    let bounds = Bounds::centered(None, size(px(1180.0), px(860.0)), cx);
+    let mut window = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(SMALLEST),
+        ..TitleBar::window_options()
+    };
+    if let Some(bar) = &mut window.titlebar {
+        bar.title = Some(t!("window.title").into());
+    }
+    let opened = gpui_kit::open_window(window, cx, move |window, cx| {
+        cx.new(|cx| EditorWindow::new(&options, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let window = match opened.await {
+            Ok((window, _)) => window,
+            Err(error) => {
+                eprintln!("error: no window: {error:#}");
+                cx.update(|cx| cx.quit());
+                return;
+            }
+        };
+        while asked_to_show.recv().await.is_ok() {
+            let shown = cx.update_window(window, |_, window, _| window.activate_window());
+            if shown.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}

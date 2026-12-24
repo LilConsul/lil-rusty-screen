@@ -1,0 +1,25 @@
+[package]
+name = "lrs-editor"
+description = "Theme editor for lil-rusty-screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "lil-rusty-screen-editor"
+path = "src/main.rs"
+
+[dependencies]
+async-channel.workspace = true
+gpui-kit.workspace = true
+lrs-control.workspace = true
+rust-i18n.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

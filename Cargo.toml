@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# `cargo run` starts the console tool.
+default-members = ["crates/lil-rusty-screen"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,8 +19,12 @@ lrs-sensors = { path = "crates/lrs-sensors" }
 lrs-theme = { path = "crates/lrs-theme" }
 
 ab_glyph = "0.2.33"
+async-channel = "2.5.0"
+# GPUI breaks its API between releases.
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["assets", "component", "gpui-pre"] }
 nvml-wrapper = "0.13.0"
 png = "0.18.1"
+rust-i18n = "4.2.4"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
@@ -59,3 +65,10 @@ strip = true
 [profile.dev]
 # Line tables are enough for backtraces and make dev builds faster.
 debug = "line-tables-only"
+
+# Without this, dragging in the editor is too slow to judge.
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.dev.package.lrs-theme]
+opt-level = 1
