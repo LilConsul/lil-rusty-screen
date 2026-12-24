@@ -49,7 +49,8 @@ impl Assets {
         }
     }
 
-    /// Runs `load` for one scene. Afterwards only what it used is kept, or more if it fails.
+    /// Runs `load` for one scene. Afterwards only what it used is kept. If it fails, what was kept
+    /// before stays instead.
     pub(crate) fn for_scene<T>(
         &mut self,
         load: impl FnOnce(&mut Self) -> Result<T, ThemeError>,
@@ -64,8 +65,8 @@ impl Assets {
         let result = load(self);
         if let Some(kept) = &mut self.kept {
             if result.is_err() {
-                kept.fonts.extend(fonts);
-                kept.pictures.extend(pictures);
+                kept.fonts = fonts;
+                kept.pictures = pictures;
             } else {
                 drop(pictures);
             }

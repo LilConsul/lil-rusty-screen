@@ -1222,4 +1222,21 @@ pub(crate) mod tests {
         drop(for_editing(theme(vec![red_bar()]), &mut assets));
         assert_eq!(assets.len(), 0);
     }
+
+    #[test]
+    fn failing_loads_do_not_pile_up() {
+        let folder = folder_with_files("failing");
+        let mut assets = Assets::keeping();
+        drop(for_editing(with_files(&folder), &mut assets));
+        let kept = assets.len();
+        std::fs::write(folder.0.join("broken.png"), "nothing useful").unwrap();
+        // Resizing one image while another one cannot be read.
+        for side in 41..60 {
+            let resized = image("a.png", [0, 0]) + &format!("size = [{side}, {side}]\n");
+            let elements = vec![resized, image("broken.png", [0, 0])];
+            let theme = theme_in(&folder.0, "#000000", elements);
+            assert!(Scene::for_editing(theme, rects(), &mut assets).is_err());
+            assert_eq!(assets.len(), kept);
+        }
+    }
 }
