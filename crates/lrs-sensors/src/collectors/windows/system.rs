@@ -1,5 +1,3 @@
-//! The `system` collector: host identity, uptime, kernel object counts and battery.
-
 use std::mem::size_of;
 use std::time::Duration;
 
@@ -14,22 +12,12 @@ use crate::collector::{Collector, CollectorError, Output};
 use crate::collectors::windows::registry;
 use crate::model::{GroupKind, Kind};
 
-/// `BatteryFlag` value: the machine has no system battery.
 const BATTERY_FLAG_NO_BATTERY: u8 = 128;
-/// `BatteryFlag` bit: the battery is charging.
 const BATTERY_FLAG_CHARGING: u8 = 8;
-/// Marker for "status unknown" in the one-byte power status fields.
 const UNKNOWN_U8: u8 = 255;
-/// The first Windows 11 build.
 const FIRST_WINDOWS_11_BUILD: u32 = 22_000;
 
-/// Reads host identity, uptime, process/thread/handle counts and, on machines that
-/// have one, the battery.
-///
-/// Publishes one group, `system`, named after the computer. The host name and the OS
-/// version cannot change while Windows runs, so they are read once in `discover` and
-/// `discover_interval` is `None`; the battery sensors appear only while a battery is
-/// reported.
+/// Battery sensors appear only while a battery is reported.
 #[derive(Debug, Default)]
 pub struct SystemCollector {
     hostname: Option<String>,
@@ -37,19 +25,16 @@ pub struct SystemCollector {
 }
 
 impl SystemCollector {
-    /// Creates the collector; it does no I/O.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 }
 
-/// Whether a `BatteryFlag` value means a battery is present.
 fn has_battery(flag: u8) -> bool {
     flag != BATTERY_FLAG_NO_BATTERY && flag != UNKNOWN_U8
 }
 
-/// Describes the power source from `ACLineStatus` and `BatteryFlag`.
 fn battery_state(ac_line: u8, flag: u8) -> &'static str {
     if flag & BATTERY_FLAG_CHARGING != 0 {
         "charging"
@@ -62,13 +47,11 @@ fn battery_state(ac_line: u8, flag: u8) -> &'static str {
     }
 }
 
-/// The DNS host name of this computer.
 fn read_hostname() -> Option<String> {
     // A DNS label is at most 63 characters, so this always fits.
     let mut buffer = [0u16; 256];
     let mut len = buffer.len() as u32;
-    // SAFETY: `buffer` is writable for `len` UTF-16 units and `len` is a valid in/out
-    // pointer.
+    // SAFETY: `buffer` is writable for `len` UTF-16 units; `len` is a valid in/out pointer.
     unsafe {
         GetComputerNameExW(
             ComputerNamePhysicalDnsHostname,
@@ -82,7 +65,6 @@ fn read_hostname() -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// The Windows edition, version and build, from the registry.
 fn read_os() -> Option<String> {
     let read =
         |value| registry::read_string(w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), value);
@@ -93,8 +75,6 @@ fn read_os() -> Option<String> {
     )
 }
 
-/// Formats `"<product> <version> (build <build>)"`, leaving out what is missing; `None`
-/// when everything is.
 fn describe_os(
     product: Option<&str>,
     version: Option<&str>,
@@ -143,7 +123,7 @@ impl Collector for SystemCollector {
 
     fn collect(&mut self, out: &mut Output) {
         let mut info = PERFORMANCE_INFORMATION::default();
-        // SAFETY: `info` is a valid out-pointer and the size passed is its size.
+        // SAFETY: `info` is a valid out-pointer of the size passed.
         let counts =
             unsafe { GetPerformanceInfo(&mut info, size_of::<PERFORMANCE_INFORMATION>() as u32) };
         if let Err(err) = &counts {
@@ -152,7 +132,7 @@ impl Collector for SystemCollector {
         let count = |value: u32| counts.is_ok().then_some(f64::from(value));
 
         let mut power = SYSTEM_POWER_STATUS::default();
-        // SAFETY: `power` is a valid out-pointer to a SYSTEM_POWER_STATUS.
+        // SAFETY: `power` is a valid out-pointer.
         let power = match unsafe { GetSystemPowerStatus(&mut power) } {
             Ok(()) => Some(power),
             Err(err) => {
@@ -215,7 +195,6 @@ mod tests {
 
     #[test]
     fn windows_11_is_named_by_its_build() {
-        // The registry still says "Windows 10" on Windows 11.
         assert_eq!(
             describe_os(Some("Windows 10 Pro"), Some("25H2"), Some("26200")).as_deref(),
             Some("Windows 11 Pro 25H2 (build 26200)")

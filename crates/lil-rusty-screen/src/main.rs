@@ -1,5 +1,3 @@
-//! Prints whatever the sensor catalog holds: a live table, a flat list or JSON.
-
 mod args;
 mod console;
 mod format;
@@ -14,11 +12,9 @@ use lrs_sensors::{Collector, Options, Sensors, default_collectors};
 
 use args::Mode;
 
-/// Rates and loads need two samples. The slowest collector with such values, `processes`,
-/// samples every 2 s, so its second sample is ready only after a little more than that.
+/// Rates need two samples, and the slowest such collector (`processes`) samples every 2 s.
 const WARM_UP: Duration = Duration::from_secs(3);
 const REFRESH: Duration = Duration::from_secs(1);
-/// Frames between working-set trims in the live view.
 const TRIM_EVERY: u32 = 30;
 
 fn main() -> ExitCode {
@@ -42,7 +38,7 @@ fn main() -> ExitCode {
 
     match run(&sensors, args.mode) {
         Ok(()) => ExitCode::SUCCESS,
-        // A closed pipe (`| head`) is a normal way to stop; anything else is worth reporting.
+        // A closed pipe (`| head`) is a normal way to stop.
         Err(err) if err.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err}");
@@ -54,7 +50,6 @@ fn main() -> ExitCode {
 fn run(sensors: &Sensors, mode: Mode) -> io::Result<()> {
     match mode {
         Mode::Live => {
-            // The redraw below relies on ANSI escapes, off by default in the Windows 10 console.
             console::enable_ansi();
             let _screen = console::AltScreen::enter()?;
             let mut frames = 0u32;
@@ -92,9 +87,7 @@ fn run(sensors: &Sensors, mode: Mode) -> io::Result<()> {
     }
 }
 
-/// Paints one frame over the previous one. Clearing the whole screen first would make
-/// the view flicker; instead each line erases its own leftovers (`ESC[K`) and the
-/// screen is cleared only below the last line (`ESC[J`).
+/// No full clear, which flickers: `ESC[K` erases line leftovers, `ESC[J` what is below.
 fn draw(lines: &[String]) -> io::Result<()> {
     let mut out = io::stdout().lock();
     write!(out, "\x1b[H")?;

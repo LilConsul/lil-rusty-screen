@@ -1,25 +1,20 @@
-//! One sample of GPU readings, as reported by one backend or merged from several.
-
-/// GPU readings in base units. A field is `None` when the backend does not provide it
-/// or has no value for it this sample (like load on the first sample).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct GpuValues {
     pub load_percent: Option<f32>,
     pub temperature_c: Option<f32>,
     pub fan_rpm: Option<u32>,
     pub power_watts: Option<f32>,
-    /// Power draw relative to the board power limit.
+    /// Relative to the board power limit.
     pub power_percent: Option<f32>,
     pub core_clock_mhz: Option<u32>,
     pub memory_clock_mhz: Option<u32>,
     pub vram_used_bytes: Option<u64>,
     pub vram_total_bytes: Option<u64>,
-    /// System memory the GPU is using (all of it, for an integrated GPU).
+    /// System memory the GPU uses (all of it, for an integrated GPU).
     pub shared_used_bytes: Option<u64>,
 }
 
-/// Combines the Windows readings with NVML's: NVML wins wherever it has a value,
-/// since it reads the driver directly (watts, exact clocks), and Windows fills the gaps.
+/// NVML wins where it has a value: it reads the driver directly.
 pub(crate) fn merge(windows: GpuValues, nvml: Option<GpuValues>) -> GpuValues {
     let Some(nvml) = nvml else {
         return windows;

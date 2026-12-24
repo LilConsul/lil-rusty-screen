@@ -1,41 +1,30 @@
-//! A synthetic collector that exercises every [`Kind`] without touching hardware.
-
 use std::time::Duration;
 
 use crate::collector::{Collector, CollectorError, Output};
 use crate::model::{GroupKind, Kind};
 
-/// Number of bands in the fake spectrum.
 const BANDS: usize = 32;
 
-/// Radians the waveforms advance per `collect` call.
 const STEP: f64 = 0.3;
 
-/// Publishes smoothly varying fake readings, for developing and testing consumers
-/// of the catalog on machines (or CI runners) without the real hardware.
-///
-/// Covers every [`Kind`], two GPU groups (to exercise multi-instance handling), a
-/// 32-band spectrum and a sensor that never has a value.
+/// Fake readings covering every [`Kind`], for developing without the real hardware.
 #[derive(Debug, Default)]
 pub struct Fake {
-    /// Number of completed `collect` calls; drives every waveform.
     tick: u64,
 }
 
 impl Fake {
-    /// Creates the collector.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 }
 
-/// A smooth wave in `0.0..=1.0`; `phase` decorrelates the sensors from each other.
+/// In `0.0..=1.0`.
 fn wave(t: f64, phase: f64) -> f64 {
     0.5 + 0.5 * (t + phase).sin()
 }
 
-/// Maps a wave onto `min..=max`.
 fn scaled(t: f64, phase: f64, min: f64, max: f64) -> f64 {
     min + (max - min) * wave(t, phase)
 }
@@ -59,7 +48,6 @@ impl Collector for Fake {
 
     fn collect(&mut self, out: &mut Output) {
         self.tick += 1;
-        // Precision loss is irrelevant: the tick only feeds a periodic function.
         let t = self.tick as f64 * STEP;
 
         let cpu = out.group("fake-cpu", GroupKind::Cpu, "Fake CPU");
@@ -125,7 +113,6 @@ impl Collector for Fake {
                 Kind::Throughput,
                 Some(scaled(t, phase + 4.0, 0.0, 1.5e9)),
             );
-            // The second GPU has no hotspot probe: a permanently unavailable reading.
             let hotspot = (index == 0).then(|| scaled(t, phase + 5.0, 40.0, 100.0));
             gpu.number("hotspot", "Hotspot", Kind::Temperature, hotspot);
         }

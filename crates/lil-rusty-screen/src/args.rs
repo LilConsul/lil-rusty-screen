@@ -1,30 +1,19 @@
-//! Command-line parsing. Hand-rolled: the program takes a handful of flags.
-
-/// What the program does with the sensor catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// Redraw a table of all sensors every second.
     Live,
-    /// Print every sensor with its full address once, then exit.
     List,
-    /// Print one snapshot as JSON, then exit.
     Json,
 }
 
-/// Parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
-    /// Output mode.
     pub mode: Mode,
-    /// Use the fake collector instead of the real ones.
     pub fake: bool,
-    /// Read the GPU power draw in watts (loads NVML, about 20 MB).
+    /// Loads NVML, about 20 MB.
     pub gpu_power: bool,
-    /// Host to also measure latency to.
     pub ping: Option<String>,
 }
 
-/// Usage text shown after a parse error.
 pub const USAGE: &str = "\
 Usage: lil-rusty-screen [--list | --json] [--fake] [--gpu-power] [--ping <host>]
 
@@ -34,12 +23,6 @@ Usage: lil-rusty-screen [--list | --json] [--fake] [--gpu-power] [--ping <host>]
   --gpu-power    also read the NVIDIA GPU power in watts (loads NVML, ~20 MB more memory)
   --ping <host>  also measure latency to <host>";
 
-/// Parses the arguments that follow the program name.
-///
-/// # Errors
-///
-/// Returns a message for an unknown argument, when both `--list` and `--json` are given,
-/// or when `--ping` has no host or is given twice.
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut mode = None;
     let mut fake = false;

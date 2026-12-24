@@ -1,6 +1,3 @@
-//! The `wifi` collector: SSID, signal quality and link rates of the connected Wi-Fi
-//! adapters, added to the adapters' `network` groups.
-
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
@@ -17,44 +14,29 @@ use crate::collector::{Collector, CollectorError, Output};
 use crate::collectors::windows::network;
 use crate::model::{GroupKind, Kind};
 
-/// The WLAN client API version this collector speaks (Vista and later).
 const CLIENT_VERSION: u32 = 2;
 
-/// Reads the connection of the connected Wi-Fi interfaces.
-///
-/// The sensors are added to the adapter's group published by the `network`
-/// collector (see [`Output::extend`]); a Wi-Fi adapter that `network` does not
-/// publish, for example one without an IP address, shows nothing. A machine without
-/// Wi-Fi (the WLAN AutoConfig service is missing or stopped) publishes nothing and no
-/// note.
-///
-/// [`new`](Self::new) does no I/O.
+/// Extends the groups of the `network` collector, so an adapter it does not publish
+/// shows nothing. Without Wi-Fi (no WLAN AutoConfig service) there is no output or note.
 #[derive(Debug, Default)]
 pub struct WifiCollector {
-    /// The WLAN client, kept open between samples. `None` until `discover` succeeds, on
-    /// a machine without Wi-Fi, and after an enumeration error until the next `discover`
-    /// opens a new one: the handle goes stale when the WLAN service restarts.
+    /// Dropped on enumeration errors: the handle goes stale when the WLAN service restarts.
     client: Option<Client>,
 }
 
 impl WifiCollector {
-    /// Creates the collector.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 }
 
-/// Why the WLAN client could not be opened.
 #[derive(Debug, PartialEq, Eq)]
 enum OpenError {
-    /// This machine has no usable Wi-Fi.
     NoWifi,
-    /// Any other failure, with its Win32 error code.
     Failed(u32),
 }
 
-/// Sorts a `WlanOpenHandle` error code into "no Wi-Fi here" and a real failure.
 fn classify_open_error(code: u32) -> OpenError {
     if code == ERROR_SERVICE_NOT_ACTIVE.0 || code == ERROR_SERVICE_DOES_NOT_EXIST.0 {
         OpenError::NoWifi
@@ -63,7 +45,6 @@ fn classify_open_error(code: u32) -> OpenError {
     }
 }
 
-/// An open WLAN client handle, closed on drop.
 #[derive(Debug)]
 struct Client(HANDLE);
 
@@ -71,8 +52,7 @@ impl Client {
     fn open() -> Result<Self, OpenError> {
         let mut negotiated = 0_u32;
         let mut handle = HANDLE::default();
-        // SAFETY: both out pointers are valid for the call; on success the handle is
-        // owned by the returned wrapper and closed exactly once in `Drop`.
+        // SAFETY: both out-pointers are valid; on success the wrapper owns the handle.
         let status = unsafe { WlanOpenHandle(CLIENT_VERSION, None, &mut negotiated, &mut handle) };
         if status != 0 {
             return Err(classify_open_error(status));
@@ -83,27 +63,23 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        // SAFETY: the handle came from `WlanOpenHandle` and is closed exactly once.
+        // SAFETY: the handle came from `WlanOpenHandle` and is closed once.
         unsafe { WlanCloseHandle(self.0, None) };
     }
 }
 
-// SAFETY: a WLAN client handle is an opaque id into the WLAN service, usable from
-// any thread; the collector is its only owner and never shares it.
+// SAFETY: an opaque id usable from any thread; the collector is its only owner.
 unsafe impl Send for Client {}
 
-/// A buffer allocated by a `Wlan*` function, freed with `WlanFreeMemory` on drop.
 struct WlanMemory(*mut core::ffi::c_void);
 
 impl Drop for WlanMemory {
     fn drop(&mut self) {
-        // SAFETY: the pointer was returned by a `Wlan*` function and is freed once.
+        // SAFETY: the pointer came from a `Wlan*` function and is freed once.
         unsafe { WlanFreeMemory(self.0.cast_const()) };
     }
 }
 
-/// The GUIDs of the interfaces that are connected to a network, or the Win32 error
-/// code when the interfaces cannot be listed.
 fn connected_interfaces(client: &Client) -> Result<Vec<windows::core::GUID>, u32> {
     let mut list = std::ptr::null_mut::<WLAN_INTERFACE_INFO_LIST>();
     // SAFETY: the handle is open and `list` is a valid out pointer.
@@ -115,10 +91,9 @@ fn connected_interfaces(client: &Client) -> Result<Vec<windows::core::GUID>, u32
         return Ok(Vec::new());
     }
     let memory = WlanMemory(list.cast());
-    // SAFETY: the list is live until `memory` drops; its header is always present.
+    // SAFETY: the list is live until `memory` drops.
     let count = unsafe { (*list).dwNumberOfItems } as usize;
-    // SAFETY: the API lays out `dwNumberOfItems` entries contiguously from
-    // `InterfaceInfo`, all inside the allocation owned by `memory`.
+    // SAFETY: `dwNumberOfItems` contiguous entries, inside the allocation `memory` owns.
     let items: &[WLAN_INTERFACE_INFO] = unsafe {
         let first = std::ptr::addr_of!((*list).InterfaceInfo).cast::<WLAN_INTERFACE_INFO>();
         std::slice::from_raw_parts(first, count)
@@ -132,25 +107,19 @@ fn connected_interfaces(client: &Client) -> Result<Vec<windows::core::GUID>, u32
     Ok(guids)
 }
 
-/// The current connection of one interface.
 #[derive(Debug, Clone, PartialEq)]
 struct Connection {
     ssid: String,
-    /// Signal quality, 0-100.
     signal: u32,
-    /// Receive and transmit rates in kbit/s.
     rx_kbit: u32,
     tx_kbit: u32,
 }
 
-/// Whether a `WlanQueryInterface` error code is the expected "the interface
-/// disconnected since it was listed" (`ERROR_INVALID_STATE`) rather than a failure.
 fn is_disconnected(code: u32) -> bool {
     code == ERROR_INVALID_STATE.0
 }
 
-/// The note for a failed `function`. Windows 11 refuses Wi-Fi details to programs without
-/// location access, which the user can fix, so that error is explained.
+/// Windows 11 denies Wi-Fi details without location access, which the user can fix.
 fn failure_note(function: &str, code: u32) -> String {
     if code == ERROR_ACCESS_DENIED.0 {
         "Wi-Fi details need location access (Settings > Privacy & security > Location)".to_owned()
@@ -159,16 +128,13 @@ fn failure_note(function: &str, code: u32) -> String {
     }
 }
 
-/// Queries the current connection of `guid`: `Ok(None)` when the interface
-/// disconnected since it was listed, `Err` with the Win32 error code otherwise
-/// (`ERROR_INVALID_DATA` for a null or too-small result).
 fn query_connection(
     client: &Client,
     guid: &windows::core::GUID,
 ) -> Result<Option<Connection>, u32> {
     let mut size = 0_u32;
     let mut data = std::ptr::null_mut::<core::ffi::c_void>();
-    // SAFETY: the handle is open; `guid`, `size` and `data` are valid for the call.
+    // SAFETY: the handle is open; all pointers are valid for the call.
     let status = unsafe {
         WlanQueryInterface(
             client.0,
@@ -194,8 +160,8 @@ fn query_connection(
     if (size as usize) < size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
         return Err(ERROR_INVALID_DATA.0);
     }
-    // SAFETY: the API returned at least `size_of::<WLAN_CONNECTION_ATTRIBUTES>()`
-    // bytes at `data`, which `memory` keeps alive; the read is unaligned-safe.
+    // SAFETY: the API returned at least the size of the struct at `data`, which `memory`
+    // keeps alive; the read is unaligned-safe.
     let attributes = unsafe { data.cast::<WLAN_CONNECTION_ATTRIBUTES>().read_unaligned() };
     drop(memory);
     let association = attributes.wlanAssociationAttributes;
@@ -210,13 +176,11 @@ fn query_connection(
     }))
 }
 
-/// The SSID: the first `length` bytes of `buffer` (clamped to the buffer), lossy UTF-8.
 fn ssid(buffer: &[u8], length: u32) -> String {
     let length = (length as usize).min(buffer.len());
     String::from_utf8_lossy(&buffer[..length]).into_owned()
 }
 
-/// Converts a rate in kbit/s to bytes per second.
 fn kbit_to_bytes(kbit: u32) -> f64 {
     f64::from(kbit) * 1000.0 / 8.0
 }

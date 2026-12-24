@@ -1,6 +1,3 @@
-//! The `disk-io` collector: per physical disk, active time, read and write
-//! throughput and response time from the `PhysicalDisk` performance counters.
-
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::time::Duration;
@@ -12,19 +9,10 @@ use crate::collector::{Collector, CollectorError, Output};
 use crate::collectors::windows::pdh::{Counter, Format, Query};
 use crate::model::{GroupKind, Kind};
 
-/// Reads physical disk activity.
-///
-/// Publishes one group per physical disk (`disk:<serial>`), named after the model,
-/// with its model, active time, read and write throughput and response time. A disk
-/// is published only when it is both reported by the storage stack and has a
-/// performance counter instance, which hides empty card-reader slots. A disk whose
-/// counters have no valid value, as on the first sample, is published without values.
-///
-/// [`new`](Self::new) does no I/O. [`discover`](Collector::discover) re-enumerates
-/// the disks every time, and opens the counters on its first call.
+/// Publishes a disk only if the storage stack reports it and it has a counter instance,
+/// which hides empty card-reader slots.
 #[derive(Default)]
 pub struct DiskIoCollector {
-    /// `None` until the first successful [`discover`](Collector::discover).
     counters: Option<Counters>,
     disks: Vec<PhysicalDisk>,
 }
@@ -37,7 +25,6 @@ impl fmt::Debug for DiskIoCollector {
     }
 }
 
-/// The wildcard `\PhysicalDisk(*)` counters, one query for all disks.
 struct Counters {
     query: Query,
     idle: Counter,
@@ -58,8 +45,7 @@ impl Counters {
         })
     }
 
-    /// Takes a sample. An error if the disks with counters cannot be listed; a single
-    /// counter that fails is reported in `out` and leaves its values out.
+    /// A single failing counter is noted in `out`; an error means no disk can be listed.
     fn sample(&mut self, out: &mut Output) -> windows::core::Result<Samples> {
         self.query.collect();
         // Any of the counters would do: they all have the same instances.
@@ -85,11 +71,9 @@ impl Counters {
     }
 }
 
-/// One sample of every counter, keyed by physical disk index. A disk that is present but
-/// has no valid value for a counter is missing from that counter's map.
+/// By disk index. A present disk without a valid value is missing from that map.
 #[derive(Default)]
 struct Samples {
-    /// The disks that have a counter instance.
     present: HashSet<u32>,
     idle: HashMap<u32, f64>,
     read: HashMap<u32, f64>,
@@ -98,16 +82,13 @@ struct Samples {
 }
 
 impl DiskIoCollector {
-    /// Creates the collector; the disks and counters are opened by
-    /// [`discover`](Collector::discover).
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 }
 
-/// The disk index at the start of a PDH instance name (`"0 C: D:"` is disk 0);
-/// `None` for `_Total` and anything else that is not a disk.
+/// PDH instance names start with the disk index: `"0 C: D:"` is disk 0.
 fn instance_index(instance: &str) -> Option<u32> {
     let digits = instance
         .split_once(' ')
@@ -115,7 +96,6 @@ fn instance_index(instance: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// The physical disks among the PDH instance names.
 fn indexes(instances: &[String]) -> HashSet<u32> {
     instances
         .iter()
@@ -123,7 +103,6 @@ fn indexes(instances: &[String]) -> HashSet<u32> {
         .collect()
 }
 
-/// Publishes a group for each of `disks` that is present in `samples`.
 fn publish(disks: &[PhysicalDisk], samples: &Samples, out: &mut Output) {
     for disk in disks
         .iter()
@@ -154,8 +133,7 @@ fn publish(disks: &[PhysicalDisk], samples: &Samples, out: &mut Output) {
     }
 }
 
-/// Active time from the idle percentage, as Task Manager shows it. PDH can overshoot
-/// 100 % idle, hence the clamp.
+/// PDH can overshoot 100 % idle, hence the clamp.
 fn active(idle: Option<f64>) -> Option<f64> {
     idle.map(|idle| (100.0 - idle).clamp(0.0, 100.0))
 }
@@ -225,7 +203,6 @@ mod tests {
             ..Samples::default()
         };
         let mut out = Output::default();
-        // Disk 2 has no counter instance: an empty card-reader slot.
         publish(&[disk(0), disk(1), disk(2)], &samples, &mut out);
 
         let groups = out.groups();
@@ -249,7 +226,6 @@ mod tests {
         }
         for sample in 0..2 {
             if sample > 0 {
-                // Rate counters need some time between two samples.
                 std::thread::sleep(Duration::from_millis(200));
             }
             let mut out = Output::default();

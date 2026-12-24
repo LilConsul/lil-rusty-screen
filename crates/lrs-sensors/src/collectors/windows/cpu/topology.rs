@@ -1,5 +1,3 @@
-//! Physical core enumeration.
-
 use std::mem::offset_of;
 
 use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
@@ -8,22 +6,19 @@ use windows::Win32::System::SystemInformation::{
     PROCESSOR_RELATIONSHIP, RelationProcessorCore, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
 };
 
-/// The logical processors of every physical core, in the order Windows reports
-/// them. On hybrid CPUs this covers both performance and efficiency cores; the
-/// mask of a core with Hyper-Threading holds both of its logical processors.
+/// On hybrid CPUs this covers both P and E cores.
 pub(super) fn physical_cores() -> windows::core::Result<Vec<GROUP_AFFINITY>> {
     let mut length = 0u32;
-    // SAFETY: a null buffer with a zero length only asks for the required size.
+    // SAFETY: a null buffer with zero length only asks for the size.
     match unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut length) } {
         Err(err) if err.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult() => {}
         Err(err) => return Err(err),
-        // Nothing to enumerate; cannot happen on a running system.
         Ok(()) => return Ok(Vec::new()),
     }
 
-    // `u64` elements keep the records 8-byte aligned, as the structure requires.
+    // `u64` elements keep the records 8-byte aligned.
     let mut buffer = vec![0u64; (length as usize).div_ceil(8)];
-    // SAFETY: the buffer is at least `length` bytes and suitably aligned.
+    // SAFETY: the buffer is at least `length` bytes and aligned.
     unsafe {
         GetLogicalProcessorInformationEx(
             RelationProcessorCore,
@@ -36,9 +31,7 @@ pub(super) fn physical_cores() -> windows::core::Result<Vec<GROUP_AFFINITY>> {
         )?;
     }
 
-    // SAFETY: the allocation holds at least `length` initialized bytes (the
-    // `u64`s were zeroed, then Windows overwrote the first `length` bytes), and
-    // any byte pattern is a valid `u8`.
+    // SAFETY: the allocation holds at least `length` initialized bytes.
     let bytes =
         unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), length as usize) };
     Ok(parse_core_records(bytes))
@@ -46,11 +39,8 @@ pub(super) fn physical_cores() -> windows::core::Result<Vec<GROUP_AFFINITY>> {
 
 type Record = SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX;
 
-/// Walks the back-to-back, variable-sized records Windows wrote.
-///
-/// A `RelationProcessorCore` record is shorter than `size_of::<Record>()` (its
-/// union is sized by the largest variant), so no reference to a whole record is
-/// ever formed: each field is copied out of the byte slice after a bounds check.
+/// Records are shorter than `size_of::<Record>()` (the union is sized by its largest
+/// variant), so fields are copied out after bounds checks and no `&Record` is formed.
 fn parse_core_records(bytes: &[u8]) -> Vec<GROUP_AFFINITY> {
     const RELATIONSHIP: usize = offset_of!(Record, Relationship);
     const SIZE: usize = offset_of!(Record, Size);
@@ -64,7 +54,6 @@ fn parse_core_records(bytes: &[u8]) -> Vec<GROUP_AFFINITY> {
         let Some(size) = read_field::<u32>(bytes, offset + SIZE).filter(|&size| size != 0) else {
             break;
         };
-        // A record claiming to run past the data is malformed: stop rather than guess.
         let Some(record) = offset
             .checked_add(size as usize)
             .and_then(|end| bytes.get(offset..end))
@@ -73,7 +62,7 @@ fn parse_core_records(bytes: &[u8]) -> Vec<GROUP_AFFINITY> {
         };
         let relationship = read_field::<LOGICAL_PROCESSOR_RELATIONSHIP>(record, RELATIONSHIP);
         if relationship == Some(RelationProcessorCore)
-            // A core always belongs to exactly one group, so `GroupMask[0]` is the mask.
+            // A core belongs to exactly one group, so `GroupMask[0]` is the mask.
             && let Some(mask) = read_field::<GROUP_AFFINITY>(record, GROUP_MASK)
         {
             // Rebuilt rather than copied, so the reserved fields are zero.
@@ -88,32 +77,21 @@ fn parse_core_records(bytes: &[u8]) -> Vec<GROUP_AFFINITY> {
     cores
 }
 
-/// A field-sized value from `bytes[offset..]`, or `None` if it would run past the end.
-///
-/// Restricted to the plain-data field types used above (integers and structs of
-/// integers), for which every bit pattern is a valid value.
 fn read_field<T: PlainData>(bytes: &[u8], offset: usize) -> Option<T> {
     let field = bytes.get(offset..offset.checked_add(size_of::<T>())?)?;
-    // SAFETY: `field` is exactly `size_of::<T>()` in-bounds, initialized bytes;
-    // `read_unaligned` imposes no alignment requirement; `T: PlainData` is valid
-    // for any bit pattern.
+    // SAFETY: in-bounds initialized bytes, an unaligned read, and any pattern is a valid `T`.
     Some(unsafe { field.as_ptr().cast::<T>().read_unaligned() })
 }
 
-/// Types valid for every bit pattern, so they can be read from raw bytes.
-///
 /// # Safety
 ///
-/// Implementors must have no padding, no invalid bit patterns (no `bool`, enum, reference
-/// or pointer with a validity invariant) and no drop glue.
+/// No padding, no invalid bit patterns and no drop glue.
 unsafe trait PlainData: Copy {}
 // SAFETY: a `u32` is valid for every bit pattern.
 unsafe impl PlainData for u32 {}
-// SAFETY: a transparent `i32` newtype, valid for every bit pattern (unknown relationships
-// are simply skipped by the caller).
+// SAFETY: a transparent `i32` newtype; unknown relationships are skipped by the caller.
 unsafe impl PlainData for LOGICAL_PROCESSOR_RELATIONSHIP {}
-// SAFETY: `usize` mask, `u16` group and `[u16; 3]` reserved: valid for every bit pattern,
-// and the `#[repr(C)]` layout has no padding.
+// SAFETY: `repr(C)` integers without padding.
 unsafe impl PlainData for GROUP_AFFINITY {}
 
 #[cfg(test)]
@@ -129,8 +107,7 @@ mod tests {
         assert!(cores.len() <= threads);
     }
 
-    /// A `RelationProcessorCore` record as Windows lays it out: 48 bytes, far
-    /// shorter than `size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>()`.
+    /// A record as Windows lays it out: 48 bytes, far shorter than the Rust struct.
     fn core_record(group: u16, mask: usize) -> Vec<u8> {
         let mut record = vec![0u8; 48];
         record[0..4].copy_from_slice(&RelationProcessorCore.0.to_ne_bytes());

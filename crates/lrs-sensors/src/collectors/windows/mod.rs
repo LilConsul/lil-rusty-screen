@@ -1,5 +1,3 @@
-//! Collectors that read the hardware through Windows.
-
 pub mod cpu;
 pub mod disk_health;
 pub mod disk_io;

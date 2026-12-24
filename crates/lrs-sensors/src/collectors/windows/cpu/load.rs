@@ -1,6 +1,3 @@
-//! CPU load per logical processor and in total, from the same performance
-//! counters Task Manager reads.
-
 use windows::core::w;
 
 use crate::collectors::windows::pdh::{Counter, Format, Query};
@@ -10,7 +7,6 @@ pub(super) struct CpuLoad {
     counter: Counter,
 }
 
-/// One sample: total load and the load of each logical processor, in percent.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Load {
     pub(super) total: Option<f64>,
@@ -25,7 +21,6 @@ impl CpuLoad {
         Ok(Self { query, counter })
     }
 
-    /// Takes a new sample. Load is a rate, so it needs two samples.
     pub(super) fn collect(&mut self) {
         self.query.collect();
     }
@@ -38,10 +33,7 @@ impl CpuLoad {
     }
 }
 
-/// Splits `(instance, percent)` pairs into the total and the logical processors.
-///
-/// Instances are `_Total`, `<group>,_Total` and `<group>,<index>`; the threads are
-/// returned ordered by group, then index.
+/// Instances are `_Total`, `<group>,_Total` and `<group>,<index>`; threads sort by both numbers.
 fn parse(values: &[(String, f64)]) -> Load {
     let mut total = None;
     let mut threads = Vec::new();

@@ -1,5 +1,3 @@
-//! The `cpu` collector: model, core and thread counts, load and effective clock.
-
 mod brand;
 mod clock;
 mod load;
@@ -15,13 +13,8 @@ use crate::model::{GroupKind, Kind};
 use clock::CpuClock;
 use load::CpuLoad;
 
-/// Reads the processor through the registry and performance counters.
-///
-/// Publishes one group, `cpu`, named after the CPU brand, with one `load/thread{N}`
-/// sensor per logical processor.
 #[derive(Default)]
 pub struct CpuCollector {
-    /// `None` until the first successful [`discover`](Collector::discover).
     state: Option<State>,
 }
 
@@ -34,7 +27,6 @@ impl fmt::Debug for CpuCollector {
 }
 
 impl CpuCollector {
-    /// Creates the collector; hardware is opened by [`discover`](Collector::discover).
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -43,10 +35,7 @@ impl CpuCollector {
 
 struct State {
     brand: String,
-    /// Logical processors available to the process's machine.
     threads: usize,
-    /// The logical processors of each physical core, `Err` with the reason when
-    /// they cannot be enumerated.
     cores: Result<Vec<GROUP_AFFINITY>, String>,
     // Optional: performance counters can be disabled on a broken system.
     load: Option<CpuLoad>,

@@ -1,6 +1,3 @@
-//! The `memory` collector: physical memory, commit charge, kernel pools, page file
-//! usage and, from the firmware, the RAM speed, type and module count.
-
 mod smbios;
 
 use std::fmt;
@@ -16,26 +13,16 @@ use crate::collectors::windows::pdh::{Counter, Format, Query};
 use crate::model::{GroupKind, Kind};
 use smbios::SmbiosMemory;
 
-/// Reads system memory through the Win32 memory APIs, a performance counter and the
-/// SMBIOS table.
-///
-/// Publishes one group, `memory`. Page file usage needs a performance counter; when
-/// it is unavailable that sensor is absent and every `collect` explains why in a note.
-///
-/// [`new`](Self::new) does no I/O. The firmware table and the counter are read once,
-/// by the single [`discover`](Collector::discover) call (memory never hot-plugs, so
-/// `discover_interval` is `None`): a counter that fails to open then stays
-/// unavailable until the program restarts.
+/// Discovers once (memory never hot-plugs): a page file counter that fails to open stays
+/// unavailable until restart.
 #[derive(Default)]
 pub struct MemoryCollector {
-    /// `None` until [`discover`](Collector::discover).
     state: Option<State>,
 }
 
 struct State {
-    /// Speed, type and slot population only change across a reboot.
+    // Only changes across a reboot.
     smbios: Option<SmbiosMemory>,
-    /// The page file usage counter, or the reason it is unavailable.
     pagefile: Result<PagefileUsage, String>,
 }
 
@@ -59,7 +46,6 @@ impl PagefileUsage {
         Ok(Self { query, counter })
     }
 
-    /// Percentage of the page file in use, or `None` if the counter has no value.
     fn percent(&mut self) -> Option<f64> {
         self.query.collect();
         self.query.value(self.counter, Format::Double)
@@ -67,15 +53,12 @@ impl PagefileUsage {
 }
 
 impl MemoryCollector {
-    /// Creates the collector; the firmware and the counter are read by
-    /// [`discover`](Collector::discover).
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 }
 
-/// Memory amounts in bytes, as of one instant.
 #[derive(Debug, Clone, Copy)]
 struct Usage {
     total: u64,
