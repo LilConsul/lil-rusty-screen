@@ -19,9 +19,15 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the commit format. This file covers 
 `--theme` without `--preview` opens the display's serial port and never exits, and `--refresh`
 opens it too, so ask the owner before you run them.
 
+`just monitor` opens the port and never exits either. `--data <folder>` keeps it away from the
+owner's settings.
+
 ## Layout
 
-- `crates/lil-rusty-screen`: the program (arguments, console output, showing a theme).
+- `crates/lil-rusty-screen`: the console tool (`main.rs`), the background monitor (`src/bin/`) and what
+  they share (`lib.rs`). Only the drawing loop in `show.rs` opens the display or draws on it; others
+  put the state they want into its `Inbox`.
+- `crates/lrs-control`: `config.toml` and where the user's files are. It does not depend on the display.
 - `crates/lrs-sensors`: sensor catalog. The model and rules are in the `src/lib.rs` docs; each
   Windows source is a `Collector` in `src/collectors/windows/`, registered in `default_collectors`.
 - `crates/lrs-lcd`: display drivers (the `Display` trait and the revision A serial protocol). To
