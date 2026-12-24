@@ -161,6 +161,9 @@ fn resolve_element(
     // A key or a value may hold a line break, but a message is one line.
     let values = Values::read(kind.properties, table, folders)
         .map_err(|message| message.replace('\n', " "))?;
+    if let Some(check) = kind.check {
+        check(&values)?;
+    }
     Ok(ElementSpec { kind, values })
 }
 

@@ -79,6 +79,7 @@ pub(super) const KIND: ElementKind = ElementKind {
         ROTATION,
     ],
     build,
+    check: None,
     group: None,
 };
 

@@ -30,6 +30,10 @@ pub enum Control {
         lowest: Lowest,
         at_most: f64,
     },
+    /// A whole number from 0.
+    Count {
+        at_most: u32,
+    },
     /// One radius for all corners, or four: top left, top right, bottom right, bottom left.
     Corners {
         at_most: f64,
@@ -60,6 +64,12 @@ pub enum Role {
     Round,
     /// Degrees clockwise. The element's selection() has the point it turns around.
     Rotate,
+    /// The angle at which an arc begins, in degrees clockwise from the top.
+    Start,
+    /// The angle at which an arc ends.
+    End,
+    /// From the outer edge of an arc to its inner one.
+    Thickness,
 }
 
 pub(crate) const ROTATION: Property = Property {
@@ -94,6 +104,7 @@ enum Setting {
     Sensor(String),
     Range([Limit; 2]),
     Number(f64),
+    Count(u32),
     Corners([f64; 4]),
     Color([u8; 4]),
     Choice(&'static str),
@@ -185,6 +196,13 @@ impl Values {
         })
     }
 
+    pub fn count(&self, key: &str) -> u32 {
+        self.get(key, |setting| match setting {
+            Setting::Count(count) => Some(*count),
+            _ => None,
+        })
+    }
+
     /// Radii: top left, top right, bottom right, bottom left.
     pub fn corners(&self, key: &str) -> [f64; 4] {
         self.get(key, |setting| match setting {
@@ -267,6 +285,13 @@ impl Property {
             Control::Number { lowest, at_most } => {
                 let number = f64::from(self.convert::<f32>(value)?);
                 Setting::Number(within(key, number, lowest, at_most)?)
+            }
+            Control::Count { at_most } => {
+                let count: u32 = self.convert(value)?;
+                if count > at_most {
+                    return Err(format!("`{key}` must be at most {at_most}"));
+                }
+                Setting::Count(count)
             }
             Control::Corners { at_most } => {
                 let radii = match self.convert(value)? {
@@ -455,6 +480,29 @@ mod tests {
         assert_eq!(read("n = 0").unwrap().number("n"), 0.0);
         let message = read("n = -0.5").unwrap_err();
         assert_eq!(message, "`n` must be at least 0 and at most 9");
+    }
+
+    #[test]
+    fn counts_are_whole_numbers() {
+        const COUNT: Control = Control::Count { at_most: 360 };
+        let read = |value: &str| {
+            let properties = const { &[property("ticks", COUNT, Some("0"))] };
+            read(properties, &format!("ticks = {value}"))
+        };
+        for count in [0, 20, 360] {
+            let values = read(&count.to_string()).unwrap();
+            assert_eq!(values.count("ticks"), count);
+        }
+        for (bad, message) in [
+            ("361", "`ticks` must be at most 360"),
+            (
+                "2.5",
+                "invalid type: floating point `2.5`, expected u32 in `ticks`",
+            ),
+            ("-1", "invalid value: integer `-1`, expected u32 in `ticks`"),
+        ] {
+            assert_eq!(read(bad).unwrap_err(), message);
+        }
     }
 
     #[test]

@@ -22,6 +22,10 @@ use crate::theme::ThemeError;
 /// Makes an element for a screen of the given size.
 pub type Build = fn(&Values, &mut Assets, Size) -> Result<Box<dyn Element>, ThemeError>;
 
+/// Looks at values that are right alone but may not fit each other. The message has no place in it: the
+/// loader adds the file and the line.
+pub type Check = fn(&Values) -> Result<(), String>;
+
 /// What an element kind is: read by the theme loader, and by an editor to offer it.
 #[derive(Debug)]
 pub struct ElementKind {
@@ -30,6 +34,7 @@ pub struct ElementKind {
     pub name: &'static str,
     pub properties: &'static [Property],
     pub build: Build,
+    pub check: Option<Check>,
     pub group: Option<&'static KindGroup>,
 }
 
@@ -292,7 +297,16 @@ pub(crate) mod tests {
             },
         ],
         build: build_stripes,
+        check: Some(check_stripes),
     };
+
+    fn check_stripes(values: &Values) -> Result<(), String> {
+        if values.number("gap") < f64::from(values.size("size").width) {
+            Ok(())
+        } else {
+            Err("`gap` must be less than the width".into())
+        }
+    }
 
     const fn property(
         key: &'static str,
@@ -420,6 +434,22 @@ pub(crate) mod tests {
 
         let message = theme("gap = 51").unwrap_err().to_string();
         let expected = "theme.toml:4: `gap` must be above 0 and at most 50";
+        assert!(message.ends_with(expected), "{message}");
+    }
+
+    #[test]
+    fn kinds_check_their_values_together() {
+        let load = |gap: u8| {
+            let dir = Path::new("");
+            let toml = format!(
+                "{HEAD}\n[[element]]\ntype = \"stripes\"\nsensor = \"a/x\"\nat = [10, 20]\n\
+                 size = [30, 9]\ncolor = \"#ff0000\"\ngap = {gap}"
+            );
+            Theme::parse_with(&[STRIPES], &toml, dir, dir)
+        };
+        assert!(load(29).is_ok());
+        let message = load(30).unwrap_err().to_string();
+        let expected = "theme.toml:5: `gap` must be less than the width";
         assert!(message.ends_with(expected), "{message}");
     }
 
@@ -558,6 +588,15 @@ pub(crate) mod tests {
             );
             let turned: Vec<_> = with_role(Role::Rotate).map(|p| p.control).collect();
             assert!(matches!(turned[..], [] | [Control::Number { .. }]), "{key}");
+            let [start, end, _] = [Role::Start, Role::End, Role::Thickness].map(|role| {
+                let controls: Vec<_> = with_role(role).map(|p| p.control).collect();
+                assert!(
+                    matches!(controls[..], [] | [Control::Number { .. }]),
+                    "{key}: {role:?}"
+                );
+                controls.len()
+            });
+            assert_eq!(start, end, "{key} has only one end");
             if let Some(group) = kind.group {
                 assert!(!group.key.is_empty() && !group.name.is_empty(), "{key}");
                 match groups.iter().find(|known| known.key == group.key) {
