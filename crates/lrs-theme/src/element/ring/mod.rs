@@ -1,13 +1,15 @@
 //! A sensor's value along an arc.
 
 mod arc;
+mod ticks;
 
 use std::time::Instant;
 
 use lrs_lcd::{Rect, Size};
 use lrs_sensors::Snapshot;
 
-use self::arc::Arc;
+use self::arc::{Arc, box_around};
+use self::ticks::{LONG_EVERY, TICK_COLOR, TICK_GAP, TICK_LENGTH, TICK_WIDTH, TICKS, Ticks};
 use super::meter::{COLOR, METERS, Meter, RANGE, SENSOR, TRACK};
 use super::{
     Area, Control, Corner, Element, ElementKind, Lowest, Property, Role, Selection, Values,
@@ -89,6 +91,12 @@ pub(super) const KIND: ElementKind = ElementKind {
         RANGE,
         COLOR,
         TRACK,
+        TICKS,
+        LONG_EVERY,
+        TICK_LENGTH,
+        TICK_WIDTH,
+        TICK_GAP,
+        TICK_COLOR,
     ],
     build,
     check: Some(check),
@@ -111,6 +119,9 @@ struct Ring {
     diameter: f64,
     /// The filled part is painted as a border around the track that is left.
     paint: Paint,
+    ticks: Option<Ticks>,
+    tick_color: [u8; 4],
+    bounds: Area,
     screen: Size,
 }
 
@@ -128,6 +139,14 @@ fn build(
         ["start", "end"].map(|key| values.number(key)),
         values.number("radius"),
     );
+    let ticks = Ticks::new(values, &arc);
+    let boxes = [
+        Some(arc.around(0.0, arc.sweep())),
+        ticks.as_ref().map(Ticks::around),
+    ];
+    let corners = boxes.into_iter().flatten();
+    let around =
+        box_around(corners.flat_map(|[left, top, right, bottom]| [[left, top], [right, bottom]]));
     let length = outer * arc.sweep().to_radians();
     Ok(Box::new(Ring {
         meter: Meter::new(values, length.round().max(1.0) as u16),
@@ -138,15 +157,14 @@ fn build(
             color: values.color("track"),
             border: values.color("color"),
         },
+        ticks,
+        tick_color: values.color(TICK_COLOR.key),
+        bounds: whole_pixels(around, 0.0),
         screen,
     }))
 }
 
 impl Ring {
-    fn area(&self) -> Area {
-        whole_pixels(self.arc.around(0.0, self.arc.sweep()), 0.0)
-    }
-
     fn degrees(&self, steps: u16) -> f64 {
         self.arc.sweep() * f64::from(steps) / f64::from(self.meter.steps())
     }
@@ -197,13 +215,13 @@ impl Element for Ring {
     }
 
     fn bounds(&self) -> Option<Area> {
-        Some(self.area())
+        Some(self.bounds)
     }
 
     fn draw(&self, target: &mut Frame, area: Rect) {
         let steps = self.meter.filled();
         let filled = self.degrees(steps);
-        blend_each(target, area, self.area(), |point| {
+        blend_each(target, area, self.bounds, |point| {
             // The end of an empty or a full ring would be smoothed along the end of the track.
             let inner = if steps == 0 {
                 f32::NEG_INFINITY
@@ -217,6 +235,13 @@ impl Element for Ring {
                 inner,
             })
         });
+        if let Some(ticks) = &self.ticks {
+            let [red, green, blue, alpha] = self.tick_color;
+            blend_each(target, area, self.bounds, |point| {
+                let alpha = f32::from(alpha) * ticks.opacity(point);
+                [red, green, blue, alpha.round() as u8]
+            });
+        }
     }
 
     fn corners(&self) -> Vec<Corner> {

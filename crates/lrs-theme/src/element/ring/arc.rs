@@ -4,11 +4,12 @@
 use crate::element::Corner;
 use crate::placement::Turn;
 
+#[derive(Clone)]
 pub(super) struct Arc {
-    center: [f64; 2],
-    outer: f64,
+    pub center: [f64; 2],
+    pub outer: f64,
     /// 0 for a slice, which has no hole.
-    inner: f64,
+    pub inner: f64,
     /// Clockwise from the top.
     start: f64,
     sweep: f64,
@@ -86,21 +87,13 @@ impl Arc {
         // Between its ends an arc is widest where it crosses a quarter of the circle.
         let quarters = (first / 90.0).ceil() as i32..=(last / 90.0).floor() as i32;
         let angles = quarters.map(|quarter| f64::from(quarter) * 90.0);
-        let [x, y] = self.center;
-        let mut around = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
-        for angle in angles.chain([first, last]) {
-            for radius in [self.inner, self.outer] {
-                let [dx, dy] = Turn::new(angle).apply([0.0, -radius]);
-                let [left, top, right, bottom] = around;
-                around = [
-                    left.min(x + dx),
-                    top.min(y + dy),
-                    right.max(x + dx),
-                    bottom.max(y + dy),
-                ];
-            }
-        }
-        around
+        box_around(angles.chain([first, last]).flat_map(|angle| {
+            let turn = Turn::new(angle);
+            [self.inner, self.outer].map(|radius| {
+                let [dx, dy] = turn.apply([0.0, -radius]);
+                [self.center[0] + dx, self.center[1] + dy]
+            })
+        }))
     }
 
     /// How many degrees before its end the filled part may already begin to bend.
@@ -152,7 +145,7 @@ impl Arc {
     }
 
     /// Clockwise from the top.
-    fn on_screen(&self, angle: f64) -> f64 {
+    pub fn on_screen(&self, angle: f64) -> f64 {
         if self.is_clockwise {
             self.start + angle
         } else {
@@ -162,7 +155,7 @@ impl Arc {
 
     /// The distance from the center and the angle, which is negative or above the sweep in the half of
     /// the gap that is nearer to that end.
-    fn locate(&self, point: [f64; 2]) -> (f64, f64) {
+    pub fn locate(&self, point: [f64; 2]) -> (f64, f64) {
         let [dx, dy] = [0, 1].map(|i| point[i] - self.center[i]);
         let clockwise = dx.atan2(-dy).to_degrees() - self.start;
         let angle = if self.is_clockwise {
@@ -225,6 +218,16 @@ impl Arc {
         }
         -away
     }
+}
+
+/// The box around some points: left, top, right, bottom.
+pub(super) fn box_around(points: impl IntoIterator<Item = [f64; 2]>) -> [f64; 4] {
+    let nothing = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    points
+        .into_iter()
+        .fold(nothing, |[left, top, right, bottom], [x, y]| {
+            [left.min(x), top.min(y), right.max(x), bottom.max(y)]
+        })
 }
 
 /// How far along the line of an end the center of the rounding is that touches it and the outer edge.
