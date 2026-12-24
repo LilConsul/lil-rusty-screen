@@ -318,8 +318,8 @@ default; `--no-shift` switches it off. The numbers are the author's **(call)**.
   offsets on a PC restarted daily, and so would the clock alone: there and back takes exactly 8 hours.
 - **Drawing:** the renderer keeps the picture unmoved and applies the offset to what it sends, so
   there is no second frame. A step compares the picture at the old and new offsets and sends the
-  difference: with the default theme about 15,000 pixels in 300 to 340 rectangles, about 0.2 s by the
-  measured speed instead of 1.9 s for a full frame.
+  difference: with the default theme 13,000 to 15,000 pixels in about 320 rectangles. Measured on the
+  owner's display, a step takes 0.2 s, and a full frame 1.85 s.
 - **Edge:** the uncovered edge repeats the nearest pixels, which also continues a background image.
   Themes should keep 4 pixels free at each edge; whatever is there is cut off at times.
 - **While dark or disconnected:** no steps and no wake-ups. An overdue step is made with the full
