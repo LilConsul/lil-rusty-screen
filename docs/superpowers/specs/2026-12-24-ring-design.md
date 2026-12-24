@@ -155,7 +155,8 @@ code that both use, without a change in how bars look or move.
 ## Done when
 
 - A theme with a full circle, a speedometer with long and short ticks, a half circle, a ring in segments, two
-  rings inside each other and a slice looks right in `--preview` and on the owner's display, and the moving ends leave no marks.
+  rings inside each other and a slice looks right in `--preview` and on the owner's display, and the moving
+  ends leave no marks.
 - The default theme gives the same picture as before.
 - `just check` passes.
 
