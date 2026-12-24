@@ -29,6 +29,14 @@ pub(super) const KIND: ElementKind = ElementKind {
             default: None,
             initial: Some("[20, 20]"),
         },
+        Property {
+            key: "size",
+            name: "Size",
+            control: Control::ImageSize,
+            role: Role::Resize,
+            default: Some(r#""auto""#),
+            initial: None,
+        },
         ROTATION,
     ],
     build,
@@ -46,7 +54,7 @@ fn build(
     assets: &mut Assets,
     _screen: Size,
 ) -> Result<Box<dyn Element>, ThemeError> {
-    let picture = assets.picture(values.file("path"))?;
+    let picture = assets.picture(values.file("path"), values.image_size("size"))?;
     let (at, degrees) = (values.position("at"), values.number("rotation"));
     Ok(Box::new(Image {
         placement: Placement::new(at, picture.size(), degrees),
@@ -229,5 +237,51 @@ mod tests {
             assert!(element.bounds().is_some());
             draw(&*element, part);
         }
+    }
+
+    #[test]
+    fn an_image_without_a_size_is_drawn_as_it_is() {
+        let folder = Folder::new("own-size");
+        write_pattern(&folder);
+        let mut expected = Frame::new(SCREEN_SIZE, [0; 3]);
+        expected.draw(10, 20, &Picture::load(&folder.0.join("a.png")).unwrap());
+        for size in ["", "size = \"auto\"", "size = [40, 30]"] {
+            let element = image(&folder, [10, 20], size);
+            assert!(draw(&*element, SCREEN) == expected, "{size}");
+        }
+    }
+
+    #[test]
+    fn a_scaled_image_fills_its_size() {
+        let folder = Folder::new("scaled");
+        write(&folder, [2, 2], &[[200, 100, 50, 255]; 4]);
+        let element = image(&folder, [10, 20], "size = [30, 20]");
+        let area = Area {
+            at: [10, 20],
+            size: Size {
+                width: 30,
+                height: 20,
+            },
+        };
+        assert_eq!(element.bounds(), Some(area));
+        let mut expected = Frame::new(SCREEN_SIZE, [0; 3]);
+        expected.fill(10, 20, area.size, [200, 100, 50, 255]);
+        assert!(draw(&*element, SCREEN) == expected);
+    }
+
+    #[test]
+    fn one_picture_can_have_many_sizes() {
+        let folder = Folder::new("many-sizes");
+        write_pattern(&folder);
+        let mut assets = Assets::default();
+        let path = folder.0.join("a.png");
+        let size = |width, height| Size { width, height };
+        let small = assets.picture(&path, Some(size(4, 3))).unwrap();
+        let large = assets.picture(&path, Some(size(80, 60))).unwrap();
+        let own = assets.picture(&path, None).unwrap();
+        let sizes = [&small, &large, &own].map(|picture| picture.size());
+        assert_eq!(sizes, [size(4, 3), size(80, 60), size(40, 30)]);
+        let again = assets.picture(&path, Some(size(4, 3))).unwrap();
+        assert!(Arc::ptr_eq(&small, &again));
     }
 }

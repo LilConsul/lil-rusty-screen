@@ -4,6 +4,7 @@ use lrs_lcd::Size;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::frame::MAX_PICTURE_SIDE;
 use crate::template::{Template, check_id};
 
 /// One setting of an element kind, as a theme file writes it and an editor shows it.
@@ -45,6 +46,8 @@ pub enum Control {
     Font,
     Position,
     Size,
+    /// A size, or `"auto"` for the picture's own.
+    ImageSize,
 }
 
 /// The lower limit of a number.
@@ -98,6 +101,19 @@ enum Radii {
     Four([f32; 4]),
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Sides {
+    Auto(Auto),
+    Given([u32; 2]),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Auto {
+    Auto,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum Setting {
     Template(Template),
@@ -111,6 +127,7 @@ enum Setting {
     File(PathBuf),
     Position([i32; 2]),
     Size(Size),
+    ImageSize(Option<Size>),
 }
 
 /// The checked properties of one element, in the order of its description.
@@ -248,6 +265,14 @@ impl Values {
         })
     }
 
+    /// `None` for `"auto"`.
+    pub fn image_size(&self, key: &str) -> Option<Size> {
+        self.get(key, |setting| match setting {
+            Setting::ImageSize(size) => Some(*size),
+            _ => None,
+        })
+    }
+
     fn get<'a, T>(&'a self, key: &str, pick: impl Fn(&'a Setting) -> Option<T>) -> T {
         self.0
             .iter()
@@ -325,6 +350,20 @@ impl Property {
             }
             Control::Position => Setting::Position(self.convert(value)?),
             Control::Size => Setting::Size(non_zero(key, self.convert(value)?)?),
+            Control::ImageSize => {
+                let form = |_| format!("`{key}` must be \"auto\" or [width, height]");
+                Setting::ImageSize(match value.try_into().map_err(form)? {
+                    Sides::Auto(Auto::Auto) => None,
+                    Sides::Given(sides) => {
+                        // Scaling costs memory, unlike the size of a shape.
+                        if sides.iter().any(|&side| side > MAX_PICTURE_SIDE) {
+                            let most = MAX_PICTURE_SIDE;
+                            return Err(format!("`{key}` must be at most {most}x{most}"));
+                        }
+                        Some(non_zero(key, sides.map(|side| side as u16))?)
+                    }
+                })
+            }
         })
     }
 
@@ -546,5 +585,32 @@ mod tests {
         );
         let values = values.unwrap();
         assert!(values.sensors().eq(["a/x", "a/y", "a/x", "a/z"]));
+    }
+
+    #[test]
+    fn image_sizes_are_checked() {
+        let read = |value: &str| {
+            let properties = const { &[property("size", Control::ImageSize, Some("\"auto\""))] };
+            read(properties, &format!("size = {value}"))
+        };
+        assert_eq!(read("\"auto\"").unwrap().image_size("size"), None);
+        let size = Size {
+            width: 4096,
+            height: 1,
+        };
+        let values = read("[4096, 1]").unwrap();
+        assert_eq!(values.image_size("size"), Some(size));
+        let form = "`size` must be \"auto\" or [width, height]";
+        for (bad, message) in [
+            ("[0, 5]", "`size` must not be zero"),
+            ("[5000, 10]", "`size` must be at most 4096x4096"),
+            ("[10, 70000]", "`size` must be at most 4096x4096"),
+            ("\"big\"", form),
+            ("[1, 2, 3]", form),
+            ("[-1, 5]", form),
+            ("30", form),
+        ] {
+            assert_eq!(read(bad).unwrap_err(), message, "{bad}");
+        }
     }
 }

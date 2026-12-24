@@ -15,7 +15,7 @@ pub use rev_a::{
 #[cfg(windows)]
 pub use serial::SerialPort;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Size {
     pub width: u16,
     pub height: u16,

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
 use ab_glyph::{FontArc, FontVec};
+use lrs_lcd::Size;
 
 use crate::frame::Picture;
 use crate::theme::ThemeError;
@@ -12,8 +13,8 @@ use crate::theme::ThemeError;
 #[derive(Default)]
 pub struct Assets {
     fonts: HashMap<PathBuf, FontArc>,
-    /// Weak, so that a picture is freed once it is part of the base.
-    pictures: HashMap<PathBuf, Weak<Picture>>,
+    /// By file and wanted size. Weak, so that a picture is freed once it is part of the base.
+    pictures: HashMap<(PathBuf, Option<Size>), Weak<Picture>>,
 }
 
 impl Assets {
@@ -29,14 +30,28 @@ impl Assets {
         Ok(font)
     }
 
-    pub(crate) fn picture(&mut self, path: &Path) -> Result<Arc<Picture>, ThemeError> {
-        if let Some(picture) = self.pictures.get(path).and_then(Weak::upgrade) {
+    /// In its own size without `size`.
+    pub(crate) fn picture(
+        &mut self,
+        path: &Path,
+        size: Option<Size>,
+    ) -> Result<Arc<Picture>, ThemeError> {
+        let key = (path.to_owned(), size);
+        if let Some(picture) = self.pictures.get(&key).and_then(Weak::upgrade) {
             return Ok(picture);
         }
-        let picture = Picture::load(path).map_err(|err| ThemeError::new(path, err))?;
-        let picture = Arc::new(picture);
-        self.pictures
-            .insert(path.to_owned(), Arc::downgrade(&picture));
+        let picture = match size {
+            None => Arc::new(Picture::load(path).map_err(|err| ThemeError::new(path, err))?),
+            Some(size) => {
+                let original = self.picture(path, None)?;
+                if original.size() == size {
+                    original
+                } else {
+                    Arc::new(original.scaled(size))
+                }
+            }
+        };
+        self.pictures.insert(key, Arc::downgrade(&picture));
         Ok(picture)
     }
 }

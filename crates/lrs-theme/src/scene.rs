@@ -60,7 +60,7 @@ impl Scene {
         let mut base = Frame::new(size, [0; 3]);
         match &theme.background {
             Background::Color(color) => base.fill(0, 0, size, *color),
-            Background::Image(path) => base.draw(0, 0, &*assets.picture(path)?),
+            Background::Image(path) => base.draw(0, 0, &*assets.picture(path, None)?),
         }
 
         let mut sensors: Vec<String> = Vec::new();

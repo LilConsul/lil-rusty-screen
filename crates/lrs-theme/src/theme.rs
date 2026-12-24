@@ -496,8 +496,8 @@ track = "#222734"
                  `color`, `rotation`",
             ),
             (
-                add(IMAGE, "size = [1, 1]"),
-                "unknown field `size`, expected one of `path`, `at`, `rotation`",
+                add(IMAGE, "width = 1"),
+                "unknown field `width`, expected one of `path`, `at`, `size`, `rotation`",
             ),
             (BAR.replace("at = [0, 0]\n", ""), "missing field `at`"),
             (BAR.replace("type = \"bar\"\n", ""), "missing `type`"),

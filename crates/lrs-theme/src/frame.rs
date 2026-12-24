@@ -6,7 +6,7 @@ use std::path::Path;
 use lrs_lcd::{Rect, Size};
 use png::{BitDepth, ColorType, Decoder, Encoder, Transformations};
 
-const MAX_PICTURE_SIDE: u32 = 4096;
+pub(crate) const MAX_PICTURE_SIDE: u32 = 4096;
 
 /// RGB pixels in rows.
 #[derive(Clone, PartialEq)]
@@ -202,6 +202,29 @@ impl Picture {
         self.size
     }
 
+    pub(crate) fn scaled(&self, size: Size) -> Self {
+        let columns = shares(self.size.width, size.width);
+        let rows = shares(self.size.height, size.height);
+        let mut rgba = Vec::with_capacity(columns.len() * rows.len() * 4);
+        for (first_row, row_shares) in rows {
+            // The source rows of this one row mixed, still in the old width.
+            let mut row = vec![[0.0; 4]; self.size.width.into()];
+            for (y, share) in (first_row..).zip(row_shares) {
+                for (x, sum) in row.iter_mut().enumerate() {
+                    add(sum, premultiplied(self.pixel(x, y)), share);
+                }
+            }
+            for (first, column_shares) in &columns {
+                let mut sum = [0.0; 4];
+                for (&color, &share) in row[*first..].iter().zip(column_shares) {
+                    add(&mut sum, color, share);
+                }
+                rgba.extend(straight(sum));
+            }
+        }
+        Self { size, rgba }
+    }
+
     /// The color at a point in pixels from the top left, mixed from the four nearest pixels.
     /// Beyond the picture its edge pixels continue.
     pub(crate) fn sample(&self, point: [f64; 2]) -> [u8; 4] {
@@ -240,6 +263,60 @@ impl Picture {
         color.copy_from_slice(&self.rgba[start..start + 4]);
         color
     }
+}
+
+/// For each new pixel along one side: the first old one that it shows, and how much it and the next ones
+/// count. The shares of a pixel add up to 1.
+fn shares(old: u16, new: u16) -> Vec<(usize, Vec<f32>)> {
+    let ratio = f64::from(old) / f64::from(new);
+    let last = usize::from(old) - 1;
+    let shrunk = |i: u16| {
+        let (from, to) = (f64::from(i) * ratio, f64::from(i + 1) * ratio);
+        let first = (from as usize).min(last);
+        // Rounding must not give a sliver of a pixel beyond the last one.
+        let end = ((to.ceil() as usize).max(first + 1)).min(last + 1);
+        let covered = |at: usize| to.min(at as f64 + 1.0) - from.max(at as f64);
+        let shares = (first..end).map(|at| (covered(at) / ratio) as f32);
+        (first, shares.collect())
+    };
+    let enlarged = |i: u16| {
+        let at = ((f64::from(i) + 0.5) * ratio - 0.5).clamp(0.0, last as f64);
+        let next = at.fract() as f32;
+        let shares = if next == 0.0 {
+            vec![1.0]
+        } else {
+            vec![1.0 - next, next]
+        };
+        (at as usize, shares)
+    };
+    (0..new)
+        .map(|i| if old > new { shrunk(i) } else { enlarged(i) })
+        .collect()
+}
+
+fn add(sum: &mut [f32; 4], color: [f32; 4], share: f32) {
+    for (sum, channel) in sum.iter_mut().zip(color) {
+        *sum += channel * share;
+    }
+}
+
+/// Colors count as much as they are opaque, or those of transparent pixels would show.
+fn premultiplied([r, g, b, alpha]: [u8; 4]) -> [f32; 4] {
+    let opacity = f32::from(alpha) / 255.0;
+    [
+        f32::from(r) * opacity,
+        f32::from(g) * opacity,
+        f32::from(b) * opacity,
+        f32::from(alpha),
+    ]
+}
+
+fn straight([r, g, b, alpha]: [f32; 4]) -> [u8; 4] {
+    if alpha == 0.0 {
+        return [0; 4];
+    }
+    let color = |channel: f32| (channel * 255.0 / alpha).round() as u8;
+    [color(r), color(g), color(b), alpha.round() as u8]
 }
 
 fn broken(error: png::DecodingError) -> io::Error {
@@ -504,5 +581,65 @@ mod tests {
         );
         let error = Picture::load(&file.0).err().unwrap();
         assert!(error.to_string().contains("4096"), "{error}");
+    }
+
+    fn picture(width: u16, height: u16, color: impl Fn(u16, u16) -> [u8; 4]) -> Picture {
+        let color = &color;
+        let pixels = (0..height).flat_map(|y| (0..width).map(move |x| color(x, y)));
+        Picture {
+            size: size(width, height),
+            rgba: pixels.flatten().collect(),
+        }
+    }
+
+    fn pixels(picture: &Picture) -> impl Iterator<Item = [u8; 4]> {
+        picture.rgba.as_chunks::<4>().0.iter().copied()
+    }
+
+    #[test]
+    fn shrinking_averages() {
+        let board = picture(100, 100, |x, y| {
+            let light = if (x + y) % 2 == 0 { 255 } else { 0 };
+            [light, light, light, 255]
+        });
+        // 7 does not divide 100, so some pixels count in part.
+        for side in [10, 7] {
+            for [r, g, b, alpha] in pixels(&board.scaled(size(side, side))) {
+                assert!((120..=135).contains(&r) && r == g && g == b, "{side}: {r}");
+                assert_eq!(alpha, 255);
+            }
+        }
+    }
+
+    #[test]
+    fn enlarging_is_smooth_and_keeps_the_ends() {
+        let steps = picture(2, 1, |x, _| [x as u8 * 200, 0, 0, 255]);
+        let wide: Vec<_> = pixels(&steps.scaled(size(8, 3))).map(|p| p[0]).collect();
+        for &row in wide.as_chunks::<8>().0 {
+            assert_eq!(row, [0, 0, 25, 75, 125, 175, 200, 200]);
+        }
+    }
+
+    #[test]
+    fn transparent_pixels_do_not_bleed() {
+        let halves = picture(20, 4, |x, _| match x {
+            0..10 => [255, 0, 0, 255],
+            _ => [0, 255, 0, 0],
+        });
+        for target in [size(7, 3), size(50, 9), size(3, 40)] {
+            let scaled = halves.scaled(target);
+            assert!(pixels(&scaled).any(|[.., alpha]| (1..255).contains(&alpha)));
+            for [r, g, _, alpha] in pixels(&scaled) {
+                assert!(alpha == 0 || (r, g) == (255, 0), "{target:?}: {r} {g}");
+            }
+        }
+    }
+
+    #[test]
+    fn extreme_sizes_can_be_scaled() {
+        let line = picture(MAX_PICTURE_SIDE as u16, 1, |_, _| [9, 8, 7, 255]);
+        let turned = line.scaled(size(1, MAX_PICTURE_SIDE as u16));
+        assert_eq!(turned.rgba.len(), MAX_PICTURE_SIDE as usize * 4);
+        assert!(pixels(&turned).all(|pixel| pixel == [9, 8, 7, 255]));
     }
 }
