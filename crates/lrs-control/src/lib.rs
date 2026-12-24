@@ -7,6 +7,11 @@ mod config;
 )]
 mod message;
 mod paths;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the server and the client follow")
+)]
+mod pipe;
 
 pub use config::{Config, ConfigError, Loaded, OffWhen};
 pub use message::{
