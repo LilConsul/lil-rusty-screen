@@ -3,11 +3,21 @@
 A tiny, fast system monitor for Turing Smart Screen 3.5" and other USB mini displays, written in
 Rust for Windows.
 
-> Work in progress: sensors print to the console; drawing on the display comes next.
+> Work in progress: sensors print to the console, and themes draw on the display.
 
 ```powershell
+# Sensors in the console
 cargo run
+# A theme on the display
+cargo run --release -- --theme themes/default
+# A preview of a theme, no display needed
+cargo run --release -- --theme themes/default --preview preview.png
 ```
+
+A theme is a folder with a `theme.toml`; editing it needs no rebuild.
+
+The supported display is the Turing Smart Screen 3.5" revision A. Only one program can use it at
+a time, so close any other monitor first.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development.
 
