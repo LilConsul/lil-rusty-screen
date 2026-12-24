@@ -471,7 +471,7 @@ track = "#222734"
             (
                 add(BAR, "width = 1"),
                 "unknown field `width`, expected one of `sensor`, `at`, `size`, `range`, `color`, \
-                 `track`, `direction`",
+                 `track`, `direction`, `rotation`",
             ),
             (
                 add(TEXT, "size = 1"),
@@ -533,7 +533,7 @@ track = "#222734"
             (
                 add(BAR, "\"a\\nb\" = 1"),
                 "unknown field `a b`, expected one of `sensor`, `at`, `size`, `range`, `color`, \
-                 `track`, `direction`",
+                 `track`, `direction`, `rotation`",
             ),
             (TEXT.replace("a.ttf", "b.ttf"), "file \"b.ttf\" not found"),
             (
