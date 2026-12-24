@@ -15,7 +15,8 @@ use crate::text::Text;
 use crate::theme::{self, Background, Direction, Element, Limit, Theme, ThemeError};
 
 pub const ANIMATION: Duration = Duration::from_millis(400);
-const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+// Two Windows timer ticks of 15.6 ms; waiting 33 ms would take three.
+const FRAME_INTERVAL: Duration = Duration::from_millis(30);
 
 /// Pixels to send to the display, as RGB rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -791,7 +792,7 @@ mod tests {
         scene.set_values(&x(100.0), now);
         for elapsed in [0, 50, 90] {
             scene.render(now + ms(elapsed));
-            assert_eq!(scene.next_frame(), Some(now + ms(elapsed + 33)));
+            assert_eq!(scene.next_frame(), Some(now + ms(elapsed + 30)));
         }
     }
 
