@@ -4,6 +4,7 @@ mod bar;
 mod image;
 mod meter;
 pub(crate) mod property;
+mod ring;
 mod shapes;
 mod text;
 
@@ -59,6 +60,7 @@ pub fn element_kinds() -> &'static [ElementKind] {
     &[
         text::KIND,
         bar::KIND,
+        ring::KIND,
         image::KIND,
         shapes::rectangle::KIND,
         shapes::ellipse::KIND,
@@ -204,6 +206,19 @@ pub(crate) mod tests {
         let mut frame = Frame::new(size, [0; 3]);
         element.draw(&mut frame, area);
         frame
+    }
+
+    /// Takes an element all the way to `value` of the sensor `a/x` and returns what it reports as changed.
+    pub(crate) fn show(element: &mut dyn Element, value: f64) -> Option<Rect> {
+        let mut group = Group::new("a", GroupKind::Cpu, "A");
+        group.number("x", "x", Kind::Load, Some(value));
+        let snapshot = Snapshot {
+            groups: vec![group],
+            diagnostics: vec![],
+        };
+        let now = Instant::now();
+        element.set_values(&snapshot, now);
+        element.advance(now + ANIMATION)
     }
 
     /// Draws tiles of 7x11 and compares each with the same part of the whole.
@@ -541,8 +556,14 @@ pub(crate) mod tests {
                 }
 
                 if turn.is_none() {
-                    let [left, top] = [left, top].map(f64::from);
-                    let [width, height] = [size.width, size.height].map(f64::from);
+                    // A ring's frame is the whole circle, also around a part of it.
+                    let ([left, top], [width, height]) = if key == "ring" {
+                        let at = values.position("at").map(f64::from);
+                        (at, [values.number("diameter"); 2])
+                    } else {
+                        let size = [size.width, size.height].map(f64::from);
+                        ([left, top].map(f64::from), size)
+                    };
                     let [right, bottom] = [left + width, top + height];
                     // Text turns around its `at`, the other kinds around their center.
                     let pivot = if key == "text" {

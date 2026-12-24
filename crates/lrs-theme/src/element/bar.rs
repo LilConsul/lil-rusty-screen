@@ -223,12 +223,9 @@ impl Element for Bar {
 
 #[cfg(test)]
 mod tests {
-    use lrs_sensors::{Group, GroupKind, Kind};
-
     use super::*;
-    use crate::ANIMATION;
     use crate::element::tests::{
-        SCREEN, assert_leaves_no_marks, assert_parts_equal_the_whole, build, draw,
+        SCREEN, assert_leaves_no_marks, assert_parts_equal_the_whole, build, draw, show,
     };
 
     const DIRECTIONS: [&str; 4] = ["right", "down", "left", "up"];
@@ -246,19 +243,6 @@ mod tests {
         ));
         show(&mut *bar, value);
         bar
-    }
-
-    /// Takes the bar all the way to `value` and returns what it reports as changed.
-    fn show(bar: &mut dyn Element, value: f64) -> Option<Rect> {
-        let mut group = Group::new("a", GroupKind::Cpu, "A");
-        group.number("x", "x", Kind::Load, Some(value));
-        let snapshot = Snapshot {
-            groups: vec![group],
-            diagnostics: vec![],
-        };
-        let now = Instant::now();
-        bar.set_values(&snapshot, now);
-        bar.advance(now + ANIMATION)
     }
 
     #[test]
