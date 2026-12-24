@@ -117,13 +117,12 @@ impl Outline for Rectangle {
 mod tests {
     use lrs_lcd::{Rect, Size};
 
-    use super::super::tests::{SCREEN, draw};
+    use super::super::tests::{BLACK, SCREEN, draw};
     use super::*;
     use crate::element::Area;
     use crate::element::tests::build;
     use crate::frame::Frame;
 
-    const BLACK: [u8; 3] = [0; 3];
     const WHITE: [u8; 4] = [255; 4];
 
     fn rectangle(at: [i32; 2], size: [u16; 2], more: &str) -> Box<dyn Element> {

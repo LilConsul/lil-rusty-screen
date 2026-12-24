@@ -1,6 +1,9 @@
 //! Shapes. Each one only measures the distance to its outline; turning and coloring are shared.
 
+pub(super) mod ellipse;
+pub(super) mod line;
 pub(super) mod rectangle;
+pub(super) mod triangle;
 
 use lrs_lcd::{Rect, Size};
 
@@ -86,6 +89,19 @@ trait Outline: Send {
     fn corners(&self) -> Vec<Corner> {
         Vec::new()
     }
+}
+
+/// The distance from a point to the segment between two others, which may be the same point.
+fn to_segment([x, y]: [f32; 2], from: [f32; 2], to: [f32; 2]) -> f32 {
+    let [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+    let (px, py) = (x - from[0], y - from[1]);
+    let length_squared = dx * dx + dy * dy;
+    let along = if length_squared > 0.0 {
+        ((px * dx + py * dy) / length_squared).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (px - dx * along).hypot(py - dy * along)
 }
 
 /// The place of a box on the screen, turned around its center.
@@ -225,7 +241,10 @@ mod tests {
     use lrs_lcd::{Info, PixelFormat, Update};
     use lrs_sensors::{Group, GroupKind, Kind, Snapshot};
 
+    use super::ellipse::Ellipse;
+    use super::line::Line;
     use super::rectangle::Rectangle;
+    use super::triangle::Triangle;
     use super::*;
     use crate::element::tests::build;
     use crate::scene::tests::fonts;
@@ -238,6 +257,15 @@ mod tests {
         width: 120,
         height: 160,
     };
+
+    pub(super) const BLACK: [u8; 3] = [0; 3];
+
+    /// A white shape at `[10, 10]`.
+    pub(super) fn white(kind: &str, size: [u16; 2], more: &str) -> Box<dyn Element> {
+        build(&format!(
+            "type = \"{kind}\"\nat = [10, 10]\nsize = {size:?}\ncolor = \"#ffffff\"\n{more}"
+        ))
+    }
 
     /// Draws the part inside `area` on black.
     pub(super) fn draw(element: &dyn Element, area: Rect) -> Frame {
@@ -256,6 +284,22 @@ mod tests {
          color = \"#46a0ff80\"\nborder = \"#ff0000\"\nborder_width = 3",
         "type = \"rectangle\"\nat = [-7, 100]\nsize = [90, 90]\nradius = [30, 5, 60, 0]\n\
          color = \"#46a0ff80\"\nborder = \"#ff0000\"\nborder_width = 3\nrotation = 30",
+        "type = \"ellipse\"\nat = [-7, 100]\nsize = [60, 60]\ncolor = \"#46a0ff80\"\n\
+         border = \"#ff0000\"\nborder_width = 3",
+        "type = \"ellipse\"\nat = [30, 50]\nsize = [120, 12]\ncolor = \"#46a0ff\"\nrotation = 30",
+        "type = \"ellipse\"\nat = [-3, -2]\nsize = [9, 5]\ncolor = \"#46a0ff\"\n\
+         border = \"#ff0000\"\nrotation = 45",
+        "type = \"line\"\nat = [-7, 100]\nsize = [90, 90]\ncolor = \"#46a0ff80\"",
+        "type = \"line\"\nat = [50, -10]\nsize = [90, 40]\ncolor = \"#46a0ff\"\nthickness = 7\n\
+         direction = \"up\"\nrotation = 7",
+        "type = \"triangle\"\nat = [-7, 100]\nsize = [90, 90]\ncolor = \"#46a0ff80\"\n\
+         border = \"#ff0000\"\nborder_width = 3",
+        "type = \"triangle\"\nat = [70, -10]\nsize = [60, 40]\ncolor = \"#46a0ff\"\n\
+         direction = \"right\"\nradius = 6\nrotation = 7",
+        "type = \"triangle\"\nat = [-20, 20]\nsize = [60, 40]\ncolor = \"#46a0ff\"\n\
+         direction = \"down\"\nradius = 1000\nrotation = 30",
+        "type = \"triangle\"\nat = [90, 130]\nsize = [60, 40]\ncolor = \"#46a0ff\"\n\
+         direction = \"left\"\nradius = 6\nborder = \"#ff0000\"",
     ];
 
     fn outlines() -> Vec<(Size, Box<dyn Outline>)> {
@@ -264,12 +308,26 @@ mod tests {
             height: 40,
         };
         let radii = [[0.0; 4], [12.0; 4], [40.0, 0.0, 40.0, 0.0], [1000.0; 4]];
-        radii
-            .map(|radii| {
-                let outline: Box<dyn Outline> = Box::new(Rectangle::new(size, radii, 2.0));
-                (size, outline)
-            })
-            .into()
+        let mut outlines: Vec<(Size, Box<dyn Outline>)> = Vec::new();
+        for radii in radii {
+            outlines.push((size, Box::new(Rectangle::new(size, radii, 2.0))));
+        }
+        for [width, height] in [[60, 60], [120, 12], [9, 5]] {
+            let size = Size { width, height };
+            outlines.push((size, Box::new(Ellipse::new(size, 2.0))));
+        }
+        for thickness in [2.0, 7.0] {
+            for direction in ["down", "up"] {
+                outlines.push((size, Box::new(Line::new(size, thickness, direction))));
+            }
+        }
+        for radius in [0.0, 6.0, 1000.0] {
+            for direction in ["up", "right", "down", "left"] {
+                let triangle = Triangle::new(size, direction, radius, 2.0);
+                outlines.push((size, Box::new(triangle)));
+            }
+        }
+        outlines
     }
 
     #[test]
@@ -313,14 +371,21 @@ mod tests {
                 for y in top..top + i32::from(size.height) {
                     for x in left..left + i32::from(size.width) {
                         let (x, y) = (f64::from(x), f64::from(y));
+                        let center = outer(x + 0.5, y + 0.5);
+                        // Far from the edge the corners tell enough, at a fraction of the time.
+                        let points: &[f64] = if center.abs() > 2.0 {
+                            &[0.0, 1.0]
+                        } else {
+                            &offsets
+                        };
                         let mut inside = 0_u32;
-                        for &down in &offsets {
-                            for &right in &offsets {
+                        for &down in points {
+                            for &right in points {
                                 inside += u32::from(outer(x + right, y + down) < 0.0);
                             }
                         }
-                        let share = inside as f32 * (step * step) as f32;
-                        let opacity = (0.5 - outer(x + 0.5, y + 0.5)).clamp(0.0, 1.0);
+                        let share = inside as f32 / (points.len() * points.len()) as f32;
+                        let opacity = (0.5 - center).clamp(0.0, 1.0);
                         let error = (opacity - share).abs();
                         let place = format!("outline {index}, {degrees} degrees, ({x}, {y})");
                         assert!(error <= 0.3, "{place}: off by {error}");
@@ -340,16 +405,24 @@ mod tests {
             width: 8,
             height: 8,
         };
-        for size in [1, 65535] {
-            for [x, y] in [[i32::MIN, i32::MAX], [i32::MAX, i32::MIN], [0, 0]] {
-                for rotation in [0, 45] {
-                    let element = build(&format!(
-                        "type = \"rectangle\"\nat = [{x}, {y}]\nsize = [{size}, {size}]\n\
-                         color = \"#ffffff\"\nradius = 1000\nrotation = {rotation}"
-                    ));
-                    assert!(element.bounds().is_some());
-                    assert_eq!(element.corners().len(), 4);
-                    draw(&*element, part);
+        let kinds = [
+            ("rectangle", "radius = 1000", 4),
+            ("ellipse", "border_width = 100", 0),
+            ("line", "thickness = 100", 0),
+            ("triangle", "radius = 1000", 3),
+        ];
+        for (kind, more, corners) in kinds {
+            for size in [1, 65535] {
+                for [x, y] in [[i32::MIN, i32::MAX], [i32::MAX, i32::MIN], [0, 0]] {
+                    for rotation in [0, 45] {
+                        let element = build(&format!(
+                            "type = \"{kind}\"\nat = [{x}, {y}]\nsize = [{size}, {size}]\n\
+                             color = \"#ffffff\"\n{more}\nrotation = {rotation}"
+                        ));
+                        assert!(element.bounds().is_some());
+                        assert_eq!(element.corners().len(), corners);
+                        draw(&*element, part);
+                    }
                 }
             }
         }
