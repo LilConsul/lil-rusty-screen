@@ -474,7 +474,7 @@ mod tests {
             width: 8,
             height: 8,
         };
-        for at in [[i32::MIN, i32::MAX], [i32::MAX, i32::MIN]] {
+        for at in [[i32::MIN, i32::MAX], [i32::MAX, i32::MIN], [0, 0]] {
             for side in [1, u16::MAX] {
                 for value in [0.0, 50.0, 100.0] {
                     for direction in DIRECTIONS {
