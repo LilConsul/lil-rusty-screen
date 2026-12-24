@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -56,11 +57,20 @@ impl Publisher {
         lock(&self.0).latest.clone()
     }
 
-    /// The returned status and those that `outbox` gets later have no gap.
-    fn add(&self, client: ClientId, outbox: &Arc<Outbox>) -> Status {
+    /// Answers `hello`, and gives `outbox` every later status if the client `is_new`.
+    fn welcome(
+        &self,
+        client: ClientId,
+        outbox: &Arc<Outbox>,
+        is_new: bool,
+        answer: impl FnOnce(Status) -> FromMonitor,
+    ) {
         let mut published = lock(&self.0);
-        published.readers.push((client, Arc::clone(outbox)));
-        published.latest.clone()
+        if is_new {
+            published.readers.push((client, Arc::clone(outbox)));
+        }
+        // Still under the lock, so that a newer status cannot be sent before this one.
+        outbox.put_answer(answer(published.latest.clone()));
     }
 
     fn remove(&self, client: ClientId) {
@@ -240,16 +250,21 @@ impl Shared {
                 }) => {
                     let is_new = protocol.is_none();
                     let theirs = *protocol.get_or_insert(theirs);
-                    let status = (theirs == PROTOCOL).then(|| match is_new {
-                        true => self.publisher.add(client, outbox),
-                        false => self.publisher.latest(),
-                    });
-                    let welcome = Welcome {
-                        protocol: PROTOCOL,
-                        version: env!("CARGO_PKG_VERSION").into(),
-                        status,
+                    let answer = |status| FromMonitor::Reply {
+                        id,
+                        outcome: Outcome::Ok(Answer::Welcome(Welcome {
+                            protocol: PROTOCOL,
+                            version: env!("CARGO_PKG_VERSION").into(),
+                            status,
+                        })),
                     };
-                    (id, Outcome::Ok(Answer::Welcome(welcome)))
+                    if theirs == PROTOCOL {
+                        let answer = |status| answer(Some(status));
+                        self.publisher.welcome(client, outbox, is_new, answer);
+                    } else {
+                        outbox.put_answer(answer(None));
+                    }
+                    continue;
                 }
                 Ok(ToMonitor {
                     id,
@@ -257,7 +272,11 @@ impl Shared {
                 }) => {
                     let result = match (&command, *protocol) {
                         (Command::Stop, _) | (_, Some(PROTOCOL)) => {
-                            self.handler.run(client, command)
+                            // Else a theme that breaks the loader would stay on the display.
+                            catch_unwind(AssertUnwindSafe(|| self.handler.run(client, command)))
+                                .unwrap_or_else(|_| {
+                                    Err("the monitor failed at this request".to_owned().into())
+                                })
                         }
                         (_, None) => Err("say `hello` first".to_owned().into()),
                         (_, Some(theirs)) => Err(format!(
@@ -424,6 +443,9 @@ pub(crate) mod tests {
     impl Handler for Recorder {
         fn run(&self, client: ClientId, command: Command) -> Result<u64, Problem> {
             thread::sleep(self.slow);
+            if matches!(&command, Command::ShowDraft { text, .. } if text == "panic") {
+                panic!("a test");
+            }
             let is_bad = matches!(&command, Command::ShowDraft { text, .. } if text == "bad");
             let _ = lock(&self.calls).send(Call::Run(client, command));
             match is_bad {
@@ -809,5 +831,43 @@ pub(crate) mod tests {
         let rig = Rig::new("exit");
         let (client, _events) = rig.client();
         assert!(!client.wait_for_exit(Duration::from_millis(50)));
+    }
+
+    /// Else the client could take the status first and the older welcome after it.
+    #[test]
+    fn no_status_comes_between_the_welcome_and_its_status() {
+        let publisher = Publisher::new(status(1));
+        let outbox = Arc::<Outbox>::default();
+        let mut setter = None;
+        publisher.welcome(1, &outbox, true, |first| {
+            assert_eq!(first, status(1));
+            let publisher = publisher.clone();
+            setter = Some(thread::spawn(move || publisher.set(status(2))));
+            thread::sleep(Duration::from_millis(100));
+            assert_eq!(lock(&outbox.state).status, None);
+            FromMonitor::Status { status: first }
+        });
+        setter.unwrap().join().unwrap();
+        for wanted in [1, 2] {
+            let status = status(wanted);
+            assert_eq!(outbox.next(), Some(FromMonitor::Status { status }));
+        }
+    }
+
+    #[test]
+    fn a_handler_that_panics_harms_nobody() {
+        let rig = Rig::new("panic");
+        let (client, _events) = rig.client();
+        let started = Instant::now();
+        let refused = client.request(&draft("panic"));
+        assert!(
+            matches!(refused, Err(RequestError::Refused(_))),
+            "{refused:?}"
+        );
+        assert!(started.elapsed() < SOON);
+        assert_eq!(client.request(&Command::Redraw).unwrap(), 7);
+        assert_eq!(rig.next_call(), Call::Run(1, Command::Redraw));
+        drop(client);
+        assert_eq!(rig.next_call(), Call::Gone(1));
     }
 }
