@@ -11,8 +11,8 @@ A theme can only have text, bars and images, so a card, a divider or a circle ha
 another program and added as a PNG. The owner wants simple shapes in the theme itself, offered in the
 editor as one submenu and as comfortable to round and turn as in Figma.
 
-This is the first of a series of new elements, one pull request each: shapes, ring, color by value,
-history graph, date and time, grid of cores, showing by condition, animated pet, spectrum, player with
+This is the first of a series, one pull request each: shapes, turning of text, bars and images, ring,
+color by value, history graph, date and time, grid of cores, showing by condition, animated pet, spectrum, player with
 cover art, pages.
 
 ## Goals
@@ -26,9 +26,9 @@ cover art, pages.
 ## Non-goals
 
 - Gradients, shadows, dashed lines, free contours.
-- Turning text, bars and images: a later pull request.
+- Turning text, bars and images: the next pull request.
 - Changing one shape into another with a switch.
-- Colors that follow a sensor: that is the third pull request, for all elements.
+- Colors that follow a sensor: that is a later pull request, for all elements.
 - The editor's window. It does not exist yet; this work gives it the data and extends its design.
 
 ## Approaches
