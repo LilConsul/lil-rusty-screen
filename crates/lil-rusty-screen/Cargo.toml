@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 lrs-sensors = { workspace = true, features = ["serde"] }
+lrs-theme.workspace = true
 serde_json.workspace = true
 windows = { workspace = true, features = ["Win32_System_Console", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 

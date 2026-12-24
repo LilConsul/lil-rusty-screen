@@ -7,6 +7,7 @@
       <sourceFolder url="file://$MODULE_DIR$/crates/lrs-sensors/examples" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/lrs-sensors/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/lrs-theme/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

@@ -57,7 +57,8 @@ period, and the first line stays within 72 characters.
 | `chore` | Other maintenance |
 | `revert` | Undoing an earlier commit |
 
-The scope is optional: `sensors` (`lrs-sensors`), `lcd` (`lrs-lcd`), `cli` (`lil-rusty-screen`) or
+The scope is optional: `sensors` (`lrs-sensors`), `lcd` (`lrs-lcd`), `theme` (`lrs-theme`),
+`cli` (`lil-rusty-screen`) or
 `deps`. Mark a breaking change with `!` before the colon, as in `feat(cli)!: rename --list`, and
 explain it in a `BREAKING CHANGE:` footer.
 
