@@ -11,7 +11,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use lrs_lcd::{Display, Model, Size};
 use lrs_sensors::collectors::fake::Fake;
@@ -19,12 +19,13 @@ use lrs_sensors::{Collector, Options, Sensors, Snapshot, default_collectors, onl
 use lrs_theme::{ANIMATION, Scene, Theme};
 
 use args::{Args, DisplayArgs, Mode, Task};
-use show::Show;
+use show::{Shift, Show};
 
 /// Rates need two samples, and the slowest such collector (`processes`) samples every 2 s.
 const WARM_UP: Duration = Duration::from_secs(3);
 const REFRESH: Duration = Duration::from_secs(1);
 const RECONNECT: Duration = Duration::from_secs(2);
+const SHIFT_EVERY: Duration = Duration::from_secs(3 * 60);
 const TRIM_EVERY: u32 = 30;
 
 fn main() -> ExitCode {
@@ -42,7 +43,11 @@ fn main() -> ExitCode {
                 folder,
                 preview,
                 keep_on,
-            } => show_theme(&args, display, folder, preview.as_deref(), *keep_on),
+                no_shift,
+            } => {
+                let shift = (!no_shift).then(first_shift);
+                show_theme(&args, display, folder, preview.as_deref(), *keep_on, shift)
+            }
             Task::Refresh(duration) => refresh_display(display, *duration),
         },
         None => match run(&Sensors::start(collectors(&args, None)), args.mode) {
@@ -66,6 +71,7 @@ fn show_theme(
     folder: &Path,
     preview_file: Option<&Path>,
     keep_on: bool,
+    shift: Option<Shift>,
 ) -> Result<(), String> {
     let (model, scene) = load_scene(folder)?;
     let sensors = Sensors::start(collectors(args, Some(&scene)));
@@ -81,12 +87,24 @@ fn show_theme(
         connect: &mut || connect(model, display, landscape),
         stop,
         dark: session::watch(keep_on),
+        shift,
         log: &mut log,
         retry: RECONNECT,
     }
     .run();
     stop::finished();
     Ok(())
+}
+
+/// Starts by the clock: a fixed start would favor the same few places on a PC restarted daily.
+fn first_shift() -> Shift {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    Shift {
+        every: SHIFT_EVERY,
+        step: now.as_secs() / SHIFT_EVERY.as_secs(),
+    }
 }
 
 fn refresh_display(args: &DisplayArgs, duration: Duration) -> Result<(), String> {

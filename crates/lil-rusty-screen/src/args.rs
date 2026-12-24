@@ -33,6 +33,7 @@ pub enum Task {
         folder: PathBuf,
         preview: Option<PathBuf>,
         keep_on: bool,
+        no_shift: bool,
     },
     Refresh(Duration),
 }
@@ -40,7 +41,8 @@ pub enum Task {
 pub const USAGE: &str = "\
 Usage: lil-rusty-screen [--list | --json] [--fake] [--gpu-power] [--ping <host>]
        lil-rusty-screen --theme <folder> [--port <COMx>] [--brightness <0-100>]
-                        [--keep-on] [--preview <file.png>] [--fake] [--gpu-power] [--ping <host>]
+                        [--keep-on] [--no-shift] [--preview <file.png>]
+                        [--fake] [--gpu-power] [--ping <host>]
        lil-rusty-screen --refresh <minutes> [--port <COMx>] [--brightness <0-100>]
 
   --list                print every sensor with its full id once and exit
@@ -52,6 +54,7 @@ Usage: lil-rusty-screen [--list | --json] [--fake] [--gpu-power] [--ping <host>]
   --port <COMx>         the display's serial port, found by itself if not given
   --brightness <0-100>  display brightness, 20 by default
   --keep-on             leave the display on while Windows sleeps, is locked or turns its monitors off
+  --no-shift            do not move the picture a little every few minutes against image retention
   --preview <file.png>  write one frame of the theme to a file and exit; needs no display
   --refresh <minutes>   cycle colors on the display to fade traces of an old picture";
 
@@ -60,6 +63,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut fake = false;
     let mut gpu_power = false;
     let mut keep_on = false;
+    let mut no_shift = false;
     let mut ping = None;
     let mut theme = None;
     let mut port = None;
@@ -81,6 +85,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             }
             "--keep-on" => {
                 keep_on = true;
+                continue;
+            }
+            "--no-shift" => {
+                no_shift = true;
                 continue;
             }
             "--ping" => {
@@ -132,6 +140,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     if keep_on && theme.is_none() {
         return Err("--keep-on needs --theme".into());
     }
+    if no_shift && theme.is_none() {
+        return Err("--no-shift needs --theme".into());
+    }
     let task = match (theme, refresh) {
         (Some(_), Some(_)) => return Err("--refresh cannot be combined with --theme".into()),
         (Some(_), None) if mode.is_some() => {
@@ -144,6 +155,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             folder: folder.into(),
             preview: preview.clone().map(PathBuf::from),
             keep_on,
+            no_shift,
         }),
         (None, Some(duration)) => Some(Task::Refresh(duration)),
         (None, None) => None,
@@ -280,6 +292,7 @@ mod tests {
                     folder: "x".into(),
                     preview: None,
                     keep_on: false,
+                    no_shift: false,
                 },
                 port: None,
                 brightness: 20,
@@ -297,6 +310,7 @@ mod tests {
             "--preview",
             "a.png",
             "--keep-on",
+            "--no-shift",
             "--theme",
             "x",
         ]);
@@ -307,6 +321,7 @@ mod tests {
                     folder: "x".into(),
                     preview: Some("a.png".into()),
                     keep_on: true,
+                    no_shift: true,
                 },
                 port: Some("COM7".into()),
                 brightness: 100,
@@ -324,8 +339,10 @@ mod tests {
 
     #[test]
     fn display_flags_need_a_theme() {
-        for args in [&["--keep-on"][..], &["--keep-on", "--refresh", "1"]] {
-            assert_eq!(parsed(args).unwrap_err(), "--keep-on needs --theme");
+        for flag in ["--keep-on", "--no-shift"] {
+            for args in [&[flag][..], &[flag, "--refresh", "1"]] {
+                assert_eq!(parsed(args).unwrap_err(), format!("{flag} needs --theme"));
+            }
         }
         for (flag, value) in [
             ("--port", "COM7"),

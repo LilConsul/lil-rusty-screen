@@ -16,8 +16,17 @@ pub struct Show<'a> {
     pub connect: &'a mut dyn FnMut() -> io::Result<Box<dyn Display>>,
     pub stop: &'a AtomicBool,
     pub dark: &'a Dark,
+    pub shift: Option<Shift>,
     pub log: &'a mut dyn FnMut(&str),
     pub retry: Duration,
+}
+
+/// Moves the whole picture by a pixel now and then, so that a still one leaves fewer traces.
+#[derive(Clone, Copy)]
+pub struct Shift {
+    pub every: Duration,
+    /// Where the walk starts.
+    pub step: u64,
 }
 
 impl Show<'_> {
@@ -29,6 +38,7 @@ impl Show<'_> {
             connect,
             stop,
             dark,
+            mut shift,
             log,
             retry,
         } = self;
@@ -41,6 +51,11 @@ impl Show<'_> {
         let mut logged = Vec::new();
         let mut generation = 0;
         let mut values_changed = false;
+        let mut shift_at = None;
+        if let Some(shift) = shift {
+            scene.shift(shift.step);
+            shift_at = Some(Instant::now() + shift.every);
+        }
 
         while !stop.load(Ordering::Acquire) {
             if check_missing_at.is_some_and(|due| due <= Instant::now()) {
@@ -77,7 +92,14 @@ impl Show<'_> {
                 if values_changed {
                     scene.set_values(&sensors.snapshot(), now);
                 }
-                if values_changed || scene.next_frame().is_some_and(|due| due <= now) {
+                let shift_is_due = shift_at.is_some_and(|due| due <= now);
+                if let Some(shift) = shift.as_mut().filter(|_| shift_is_due) {
+                    shift.step += 1;
+                    scene.shift(shift.step);
+                    shift_at = Some(now + shift.every);
+                }
+                let frame_is_due = scene.next_frame().is_some_and(|due| due <= now);
+                if values_changed || shift_is_due || frame_is_due {
                     let interrupted = || stop.load(Ordering::Acquire) || dark.is_wanted();
                     match send(screen.as_mut(), &scene.render(now), interrupted) {
                         Ok(()) => {
@@ -104,9 +126,9 @@ impl Show<'_> {
                 }
             }
 
-            // While disconnected, a moving bar's next frame stays in the past.
+            // While disconnected, a moving bar's next frame and a due shift stay in the past.
             let next_step = match display {
-                Some(_) => scene.next_frame(),
+                Some(_) => scene.next_frame().into_iter().chain(shift_at).min(),
                 None if is_dark => None,
                 None => Some(retry_at),
             };
@@ -228,6 +250,12 @@ mod tests {
                 .unwrap_or_default()
         }
 
+        /// Where the color of a bar in the top row ends.
+        fn fill_end(&self) -> usize {
+            let is_filled = |pixel: &&Option<[u8; 3]>| **pixel == Some(COLOR);
+            self.pixels.iter().take_while(is_filled).count()
+        }
+
         fn messages(&self) -> Vec<&str> {
             self.messages.iter().map(|(text, _)| &**text).collect()
         }
@@ -342,6 +370,18 @@ mod tests {
             &self,
             sensor: &str,
             retry: Duration,
+            on_connect: impl FnMut(usize) -> io::Result<()>,
+            on_draw: impl FnMut(usize) -> io::Result<()> + 'static,
+            script: impl FnOnce() + Send,
+        ) {
+            self.run_shifting(None, sensor, retry, on_connect, on_draw, script);
+        }
+
+        fn run_shifting(
+            &self,
+            shift: Option<Shift>,
+            sensor: &str,
+            retry: Duration,
             mut on_connect: impl FnMut(usize) -> io::Result<()>,
             on_draw: impl FnMut(usize) -> io::Result<()> + 'static,
             script: impl FnOnce() + Send,
@@ -375,6 +415,7 @@ mod tests {
                     connect: &mut connect,
                     stop: &self.stop,
                     dark: &self.dark,
+                    shift,
                     log: &mut log,
                     retry,
                 }
@@ -678,6 +719,73 @@ mod tests {
         let record = rig.record();
         assert_eq!(record.draws(), 2);
         assert_eq!(record.calls.last().unwrap().0, Call::Screen(false));
+    }
+
+    /// Starts in the middle row, at its left or right end.
+    fn shift(every: Duration) -> Shift {
+        Shift { every, step: 36 }
+    }
+
+    #[test]
+    fn the_picture_moves_from_end_to_end() {
+        let rig = Rig::new(50.0);
+        rig.run_shifting(Some(shift(SOON)), SENSOR, NEVER, works, works, || {
+            let middle = usize::from(SIDE) / 2;
+            for end in [middle - 4, middle + 4] {
+                rig.wait_for("a moved bar", |record| record.fill_end() == end);
+            }
+        });
+        let record = rig.record();
+        assert_eq!(record.connects().len(), 1);
+        let pixels = |call: &(Call, Instant)| match call.0 {
+            Call::Draw(rect) => u32::from(rect.width) * u32::from(rect.height),
+            _ => 0,
+        };
+        let sent: u32 = record.calls.iter().map(pixels).sum();
+        assert!(sent < 2 * u32::from(SIDE) * u32::from(SIDE), "{sent}");
+    }
+
+    #[test]
+    fn the_picture_does_not_move_before_its_time() {
+        let rig = Rig::new(0.0);
+        rig.run_shifting(Some(shift(NEVER)), SENSOR, NEVER, works, works, || {
+            rig.wait_for("full frame", Record::is_covered);
+            thread::sleep(Duration::from_millis(200));
+        });
+        assert_eq!(rig.record().draws(), STRIPS);
+    }
+
+    #[test]
+    fn a_due_shift_waits_for_the_light() {
+        let rig = Rig::new(50.0);
+        let before = thread_cpu_time();
+        rig.run_shifting(Some(shift(SOON)), SENSOR, NEVER, works, works, || {
+            rig.wait_for("full frame", Record::is_covered);
+            rig.set_dark(true);
+            assert!(rig.dark.wait_confirmed(PATIENCE));
+            let calls = rig.record().calls.len();
+            thread::sleep(Duration::from_millis(500));
+            assert_eq!(rig.record().calls.len(), calls);
+            rig.set_dark(false);
+            rig.wait_for("a moved bar", |record| {
+                record.connects().len() == 2
+                    && record.is_covered()
+                    && record.fill_end() > usize::from(SIDE) / 2 - 4
+            });
+        });
+        assert!(thread_cpu_time() - before < Duration::from_millis(250));
+    }
+
+    #[test]
+    fn a_due_shift_does_not_spin_while_disconnected() {
+        let rig = Rig::new(0.0);
+        let before = thread_cpu_time();
+        let missing = |_| Err(io::ErrorKind::NotFound.into());
+        rig.run_shifting(Some(shift(SOON)), SENSOR, NEVER, missing, works, || {
+            thread::sleep(Duration::from_millis(500));
+        });
+        assert!(thread_cpu_time() - before < Duration::from_millis(250));
+        assert_eq!(rig.record().connects().len(), 1);
     }
 
     #[test]

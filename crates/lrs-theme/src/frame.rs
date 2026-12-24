@@ -79,6 +79,30 @@ impl Frame {
         rows
     }
 
+    /// The pixel at `(x, y)` once the picture has moved by `shift`. The uncovered edge repeats the
+    /// nearest pixels, which also continues background images.
+    pub(crate) fn shifted_pixel(&self, x: u16, y: u16, [dx, dy]: [i32; 2]) -> [u8; 3] {
+        let source = |at: u16, by: i32, limit: u16| {
+            (i32::from(at) - by).clamp(0, i32::from(limit) - 1) as u16
+        };
+        self.pixel(
+            source(x, dx, self.size.width),
+            source(y, dy, self.size.height),
+        )
+    }
+
+    /// The RGB rows of `rect` once the picture has moved by `shift`.
+    pub(crate) fn copy_shifted(&self, rect: Rect, shift: [i32; 2]) -> Vec<u8> {
+        let pixels = usize::from(rect.width) * usize::from(rect.height);
+        let mut rows = Vec::with_capacity(pixels * 3);
+        for y in rect.y..rect.y + rect.height {
+            for x in rect.x..rect.x + rect.width {
+                rows.extend_from_slice(&self.shifted_pixel(x, y, shift));
+            }
+        }
+        rows
+    }
+
     pub(crate) fn crop(&self, rect: Rect) -> Self {
         Self {
             size: Size {
@@ -322,6 +346,28 @@ mod tests {
         assert_eq!(copy.pixel(3, 2), [4, 5, 6]);
         assert_eq!(copy.pixel(1, 1), [9; 3]);
         assert_eq!(copy.pixel(2, 0), [9; 3]);
+    }
+
+    #[test]
+    fn a_shifted_picture_repeats_its_edge() {
+        let mut frame = Frame::new(size(4, 2), BLACK);
+        for x in 0..4 {
+            frame.blend(x, 0, [x as u8, 0, 0, 255]);
+            frame.blend(x, 1, [x as u8, 1, 0, 255]);
+        }
+        for (shift, columns, rows) in [
+            ([0, 0], [0, 1, 2, 3], [0, 1]),
+            ([2, 0], [0, 0, 0, 1], [0, 1]),
+            ([-1, 1], [1, 2, 3, 3], [0, 0]),
+            ([9, -9], [0; 4], [1, 1]),
+        ] {
+            for (y, row) in (0..).zip(rows) {
+                for (x, column) in (0..).zip(columns) {
+                    let pixel = frame.shifted_pixel(x, y, shift);
+                    assert_eq!(pixel, [column, row, 0], "{shift:?} ({x}, {y})");
+                }
+            }
+        }
     }
 
     #[test]
