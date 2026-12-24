@@ -95,7 +95,7 @@ fn refresh_display(args: &DisplayArgs, duration: Duration) -> Result<(), String>
         .iter()
         .find(|model| matches!(model.find(), Ok(Some(_))))
         .unwrap_or(&models[0]);
-    let mut display = connect(model, args, false).map_err(|err| match err.kind() {
+    let display = connect(model, args, false).map_err(|err| match err.kind() {
         io::ErrorKind::NotFound => "display not found: is it plugged in?".into(),
         _ => show::describe(&err),
     })?;
@@ -106,12 +106,18 @@ fn refresh_display(args: &DisplayArgs, duration: Duration) -> Result<(), String>
         "cycling colors for {} min, press Ctrl+C to stop",
         duration.as_secs() / 60
     ));
-    let result = refresh::run(display.as_mut(), duration, stop, |time| {
-        let _ = sensors.wait(0, Some(time));
-    });
-    drop(display);
+    refresh::run(
+        display,
+        &mut || connect(model, args, false),
+        duration,
+        stop,
+        &mut log,
+        |time| {
+            let _ = sensors.wait(0, Some(time));
+        },
+    );
     stop::finished();
-    result.map_err(|err| show::describe(&err))
+    Ok(())
 }
 
 /// Unlike `eprintln!`, does not panic when stderr is closed.
