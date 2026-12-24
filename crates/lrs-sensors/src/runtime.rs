@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::collector::{Collector, Output};
+use crate::collector::{Collector, Offer, Output};
 use crate::model::Group;
 
 /// A slow or panicking collector never stalls the others. Dropping `Sensors` joins every
@@ -197,6 +197,22 @@ impl Sensors {
         merge_extensions(&mut snapshot.groups, extensions);
         snapshot
     }
+
+    /// The sensors that this PC can have but that nothing reads yet, in the order of the collectors.
+    #[must_use]
+    pub fn offers(&self) -> Vec<Offer> {
+        let mut offers: Vec<Offer> = lock(&self.workers)
+            .running
+            .iter()
+            .flat_map(|worker| lock(&worker.slot).offers.clone())
+            .collect();
+        let groups = self.snapshot().groups;
+        offers.retain(|offer| {
+            let mut same = groups.iter().filter(|group| group.id == offer.group);
+            same.all(|group| group.sensor(&offer.sensor).is_none())
+        });
+        offers
+    }
 }
 
 /// On a sensor id clash the group's owner wins, then the earlier extension.
@@ -257,6 +273,7 @@ struct Slot {
     status: Status,
     groups: Vec<Group>,
     extensions: Vec<Group>,
+    offers: Vec<Offer>,
     notes: Vec<String>,
 }
 
@@ -275,27 +292,37 @@ impl Slot {
             status: Status::Pending,
             groups: Vec::new(),
             extensions: Vec::new(),
+            offers: Vec::new(),
             notes: Vec::new(),
         }
     }
 
-    /// Returns whether the readings changed.
+    /// Returns whether the readings or offers changed.
     fn publish(&mut self, out: Output) -> bool {
-        let (groups, extensions, notes) = out.into_parts();
-        let changed = self.groups != groups || self.extensions != extensions;
+        let Output {
+            groups,
+            extensions,
+            offers,
+            notes,
+        } = out;
+        let changed =
+            self.groups != groups || self.extensions != extensions || self.offers != offers;
         self.groups = groups;
         self.extensions = extensions;
+        self.offers = offers;
         self.notes = notes;
         changed
     }
 
-    /// Returns whether there were readings to withdraw.
+    /// Returns whether there were readings or offers to withdraw.
     fn reset(&mut self, status: Status) -> bool {
         self.status = status;
         self.notes.clear();
-        let withdrawn = !self.groups.is_empty() || !self.extensions.is_empty();
+        let withdrawn =
+            !self.groups.is_empty() || !self.extensions.is_empty() || !self.offers.is_empty();
         self.groups.clear();
         self.extensions.clear();
+        self.offers.clear();
         withdrawn
     }
 }
@@ -1028,5 +1055,85 @@ mod tests {
         let after = calls.load(Ordering::Relaxed);
         thread::sleep(10 * TICK);
         assert_eq!(calls.load(Ordering::Relaxed), after);
+    }
+
+    fn offer(group: &str, sensor: &str) -> Offer {
+        Offer {
+            group: group.into(),
+            sensor: sensor.into(),
+            name: "Power draw".into(),
+            kind: Kind::Power,
+            megabytes: 20,
+        }
+    }
+
+    fn wait_for_offers(sensors: &Sensors, expected: &[Offer]) {
+        wait_until(sensors, PATIENCE, |_| sensors.offers() == expected);
+    }
+
+    #[test]
+    fn an_offer_ends_when_the_sensor_is_there() {
+        let gpu = Scripted::new("gpu", TICK, |out| {
+            out.group("gpu0", GroupKind::Gpu, "GPU");
+            out.offer(offer("gpu0", "power/draw"));
+            out.offer(offer("gpu1", "power/draw"));
+        });
+        let sensors = Sensors::start(vec![gpu.boxed()]);
+        wait_for_offers(
+            &sensors,
+            &[offer("gpu0", "power/draw"), offer("gpu1", "power/draw")],
+        );
+        // It also counts when another collector adds the sensor to the group.
+        let watts = Scripted::new("watts", TICK, |out| {
+            let group = out.extend("gpu0", GroupKind::Gpu);
+            group.number("power/draw", "Power draw", Kind::Power, None);
+        });
+        let gpu = Scripted::new("gpu", TICK, |_| unreachable!("the first one stays"));
+        sensors.update(vec![gpu.boxed(), watts.boxed()]);
+        wait_for_offers(&sensors, &[offer("gpu1", "power/draw")]);
+    }
+
+    #[test]
+    fn offers_leave_with_their_collector() {
+        let gpu = || {
+            Scripted::new("gpu", TICK, |out| {
+                out.offer(offer("gpu0", "power/draw"));
+            })
+        };
+        let sensors = Sensors::start(vec![gpu().boxed()]);
+        wait_for_offers(&sensors, &[offer("gpu0", "power/draw")]);
+        sensors.update(vec![]);
+        assert!(sensors.offers().is_empty());
+
+        let is_gone = Arc::new(AtomicBool::new(false));
+        let gone = Arc::clone(&is_gone);
+        let mut lost = gpu();
+        lost.discover_interval = Some(TICK);
+        lost.discover = Box::new(move || match gone.load(Ordering::Relaxed) {
+            true => Err(CollectorError::new("gone")),
+            false => Ok(()),
+        });
+        sensors.update(vec![lost.boxed()]);
+        wait_for_offers(&sensors, &[offer("gpu0", "power/draw")]);
+        is_gone.store(true, Ordering::Relaxed);
+        wait_for_offers(&sensors, &[]);
+    }
+
+    #[test]
+    fn a_new_offer_wakes_a_reader() {
+        let mut calls = 0;
+        let gpu = Scripted::new("gpu", TICK, move |out| {
+            calls += 1;
+            if calls > 3 {
+                out.offer(offer("gpu0", "power/draw"));
+            }
+        });
+        let sensors = Sensors::start(vec![gpu.boxed()]);
+        let mut seen = 0;
+        while sensors.offers().is_empty() {
+            let generation = sensors.wait(seen, Some(PATIENCE));
+            assert_ne!(generation, seen, "nothing woke the reader");
+            seen = generation;
+        }
     }
 }

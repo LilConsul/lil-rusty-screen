@@ -2,7 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::time::Duration;
 
-use crate::model::{Group, GroupKind};
+use crate::model::{Group, GroupKind, Kind};
 
 /// A sensor source. The runtime drives each one on its own thread.
 pub trait Collector: Send {
@@ -44,11 +44,24 @@ pub fn only_for<'a>(
         .collect()
 }
 
+/// A sensor that this PC can have, left out because reading it costs memory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// The id of its group.
+    pub group: String,
+    /// Its id inside the group.
+    pub sensor: String,
+    pub name: String,
+    pub kind: Kind,
+    pub megabytes: u16,
+}
+
 #[derive(Debug, Default)]
 pub struct Output {
-    groups: Vec<Group>,
-    extensions: Vec<Group>,
-    notes: Vec<String>,
+    pub(crate) groups: Vec<Group>,
+    pub(crate) extensions: Vec<Group>,
+    pub(crate) offers: Vec<Offer>,
+    pub(crate) notes: Vec<String>,
 }
 
 impl Output {
@@ -73,6 +86,11 @@ impl Output {
             .expect("an extension was pushed just above")
     }
 
+    /// Names a sensor that is off by default, for a program that lets the user choose sensors.
+    pub fn offer(&mut self, offer: Offer) {
+        self.offers.push(offer);
+    }
+
     pub fn note(&mut self, message: impl Into<String>) {
         self.notes.push(message.into());
     }
@@ -88,12 +106,13 @@ impl Output {
     }
 
     #[must_use]
-    pub fn notes(&self) -> &[String] {
-        &self.notes
+    pub fn offers(&self) -> &[Offer] {
+        &self.offers
     }
 
-    pub(crate) fn into_parts(self) -> (Vec<Group>, Vec<Group>, Vec<String>) {
-        (self.groups, self.extensions, self.notes)
+    #[must_use]
+    pub fn notes(&self) -> &[String] {
+        &self.notes
     }
 }
 

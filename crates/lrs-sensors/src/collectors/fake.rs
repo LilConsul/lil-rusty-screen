@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::collector::{Collector, CollectorError, Output};
+use crate::collector::{Collector, CollectorError, Offer, Output};
 use crate::model::{GroupKind, Kind};
 
 const BANDS: usize = 32;
@@ -121,6 +121,13 @@ impl Collector for Fake {
             let hotspot = (index == 0).then(|| scaled(t, phase + 5.0, 40.0, 100.0));
             gpu.number("hotspot", "Hotspot", Kind::Temperature, hotspot);
         }
+        out.offer(Offer {
+            group: "fake-gpu0".to_owned(),
+            sensor: "power/draw".to_owned(),
+            name: "Power draw".to_owned(),
+            kind: Kind::Power,
+            megabytes: 20,
+        });
 
         let audio = out.group("fake-audio", GroupKind::Audio, "Fake audio");
         audio.number(
@@ -224,5 +231,15 @@ mod tests {
         let first = ids(&collect_once(&mut fake));
         assert_eq!(first, ["fake-cpu", "fake-gpu0", "fake-gpu1", "fake-audio"]);
         assert_eq!(ids(&collect_once(&mut fake)), first);
+    }
+
+    #[test]
+    fn fake_offers_a_sensor_that_it_does_not_publish() {
+        let out = collect_once(&mut ready());
+        let [offer] = out.offers() else {
+            panic!("{:?}", out.offers());
+        };
+        let group = out.groups().iter().find(|g| g.id == offer.group).unwrap();
+        assert!(group.sensor(&offer.sensor).is_none());
     }
 }

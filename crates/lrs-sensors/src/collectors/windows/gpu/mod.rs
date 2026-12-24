@@ -8,11 +8,14 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Duration;
 
-use crate::collector::{Collector, CollectorError, Output};
+use crate::collector::{Collector, CollectorError, Offer, Output};
 use crate::model::{Group, GroupKind, Kind};
 use adapter::{LuidKey, WindowsGpu};
 use nvidia::NvidiaGpus;
 use values::{GpuValues, merge};
+
+/// The id and name of the power in watts, which only NVML has.
+const WATTS: (&str, &str) = ("power/draw", "Power draw");
 
 /// Every hardware adapter, as group `gpu{N}` with N its DXGI enumeration index. An adapter
 /// that fails to open leaves a gap, so the others keep their ids.
@@ -244,8 +247,22 @@ impl Collector for GpuCollector {
 
             let group = out.group(id.clone(), GroupKind::Gpu, adapter.gpu.name());
             write_group(group, &adapter.gpu, has_nvml, &values, &engines);
+            if let Some(offer) = watts_offer(id, adapter.gpu.is_nvidia(), self.use_nvml) {
+                out.offer(offer);
+            }
         }
     }
+}
+
+/// With NVML on, the sensor is there, or a note says why not.
+fn watts_offer(group: &str, is_nvidia: bool, use_nvml: bool) -> Option<Offer> {
+    (is_nvidia && !use_nvml).then(|| Offer {
+        group: group.to_owned(),
+        sensor: WATTS.0.to_owned(),
+        name: WATTS.1.to_owned(),
+        kind: Kind::Power,
+        megabytes: 20,
+    })
 }
 
 fn write_group(
@@ -288,8 +305,8 @@ fn write_group(
     }
     if has_nvml {
         group.number(
-            "power/draw",
-            "Power draw",
+            WATTS.0,
+            WATTS.1,
             Kind::Power,
             values.power_watts.map(f64::from),
         );
@@ -466,5 +483,16 @@ mod tests {
         c.discover().expect("adapters did not change");
         let after: Vec<*const WindowsGpu> = c.adapters.iter().map(|a| &raw const a.gpu).collect();
         assert_eq!(before, after, "adapters were reopened");
+    }
+
+    #[test]
+    fn only_nvidia_offers_watts() {
+        let offer = watts_offer("gpu1", true, false).unwrap();
+        assert_eq!((&*offer.group, offer.kind), ("gpu1", Kind::Power));
+        // The theme loads NVML for exactly this id.
+        let id = format!("{}/{}", offer.group, offer.sensor);
+        assert!(crate::needs_gpu_watts([&*id].into_iter()));
+        assert_eq!(watts_offer("gpu1", false, false), None);
+        assert_eq!(watts_offer("gpu1", true, true), None);
     }
 }

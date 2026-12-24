@@ -61,7 +61,8 @@ Add a crate only when there is real code for it.
   make one id a prefix of another (`load` next to `load/total`).
 - Types from `windows` and `nvml-wrapper` stay out of the public API of `lrs-sensors`.
 - A low memory footprint is a goal. NVML costs about 20 MB, so it stays opt-in (`--gpu-power`).
-  Anything else that costly must be opt-in too.
+  Anything else that costly must be opt-in too, and its collector names it with `Output::offer`, so that
+  the editor can offer it.
 - Tests must pass on a machine without a GPU or display, because CI has neither.
 
 ## Display rules
