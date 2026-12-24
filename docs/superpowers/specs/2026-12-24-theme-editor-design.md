@@ -392,12 +392,14 @@ editor too, for development.
 
 ## Order of work
 
-Two stages, each with its own plan and pull request:
+Three stages, each with its own plan and pull request. The owner asked for the refactoring first:
 
-1. **Core:** `config.toml`, applying changes while running, switching scenes by difference, the
+1. **Element interface:** text, bar and image move to the interface in `lrs-theme`. Themes, pictures
+   and error messages stay as they are.
+2. **Core:** `config.toml`, applying changes while running, switching scenes by difference, the
    monitor program with its tray icon, and the channel. Useful alone: settings and themes edited by
    hand apply at once.
-2. **Editor:** the element interface and image size in `lrs-theme`, then the three pages.
+3. **Editor:** image size in `lrs-theme`, then the three pages.
 
 The pixel shift work changes the same files (`scene.rs`, `show.rs`, `args.rs`) and is not on `main`
 yet. Stage 1 starts from `main` after it is merged, or takes on the conflicts knowingly.
@@ -405,6 +407,11 @@ yet. Stage 1 starts from `main` after it is merged, or takes on the conflicts kn
 ## Done when
 
 **Stage 1**
+
+- The default theme gives the same picture, byte for byte, as before the change.
+- Adding a kind takes one new file and one line in the list, shown by a kind that exists only in a test.
+
+**Stage 2**
 
 - Editing `config.toml` or the shown theme in Notepad changes the display without a restart, and a
   mistake leaves the old picture and is reported with its line.
@@ -414,7 +421,7 @@ yet. Stage 1 starts from `main` after it is merged, or takes on the conflicts kn
   **(call)**: measure them, and report if they are missed.
 - With no value changing, nothing is drawn, sent or polled.
 
-**Stage 2**
+**Stage 3**
 
 - Starting from an empty theme, the default theme can be rebuilt with the mouse and the properties
   panel alone.
@@ -424,14 +431,14 @@ yet. Stage 1 starts from `main` after it is merged, or takes on the conflicts kn
 - After the editor closes, no process or thread of it remains, and the monitor's memory returns to
   what it was.
 
-After both stages `just check` passes on a machine without a display or GPU, and `AGENTS.md` describes
+After every stage `just check` passes on a machine without a display or GPU, and `AGENTS.md` describes
 the new crates and commands.
 
 ## Tests
 
 - **Config:** defaults, each kind of mistake, and that writing keeps comments and unknown keys.
 - **Switching scenes:** a model screen that applies the sent rectangles equals a full redraw of the new
-  theme. This is the most important test of stage 1.
+  theme. This is the most important test of stage 2.
 - **Channel:** both ends in one test without a display: draft, disconnect, bad theme, version mismatch,
   an oversized message.
 - **Element kinds:** the tests named in "Element kinds are plug-in points", and the existing theme
