@@ -22,10 +22,7 @@ pub struct Args {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayArgs {
     pub theme: PathBuf,
-    // Read by the display loop, which does not exist yet.
-    #[allow(dead_code)]
     pub port: Option<String>,
-    #[allow(dead_code)]
     pub brightness: u8,
     pub preview: Option<PathBuf>,
 }

@@ -1,6 +1,8 @@
 mod args;
 mod console;
 mod format;
+mod show;
+mod stop;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -8,16 +10,18 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use lrs_lcd::{Model, Size};
+use lrs_lcd::{Display, Model, Size};
 use lrs_sensors::collectors::fake::Fake;
 use lrs_sensors::{Collector, Options, Sensors, Snapshot, default_collectors, only_for};
 use lrs_theme::{ANIMATION, Scene, Theme};
 
 use args::{Args, DisplayArgs, Mode};
+use show::Show;
 
 /// Rates need two samples, and the slowest such collector (`processes`) samples every 2 s.
 const WARM_UP: Duration = Duration::from_secs(3);
 const REFRESH: Duration = Duration::from_secs(1);
+const RECONNECT: Duration = Duration::from_secs(2);
 const TRIM_EVERY: u32 = 30;
 
 fn main() -> ExitCode {
@@ -47,12 +51,47 @@ fn main() -> ExitCode {
 }
 
 fn show_theme(args: &Args, display: &DisplayArgs) -> Result<(), String> {
-    let Some(file) = &display.preview else {
-        return Err("showing a theme on the display is not available yet".into());
-    };
-    let (_model, scene) = load_scene(&display.theme)?;
+    let (model, scene) = load_scene(&display.theme)?;
     let sensors = Sensors::start(collectors(args, Some(&scene)));
-    preview(&sensors, scene, file).map_err(|err| format!("{}: {err}", file.display()))
+    if let Some(file) = &display.preview {
+        return preview(&sensors, scene, file).map_err(|err| format!("{}: {err}", file.display()));
+    }
+
+    let landscape = scene.landscape();
+    Show {
+        sensors: &sensors,
+        scene,
+        connect: &mut || connect(model, display, landscape),
+        stop: stop::install(sensors.waker()),
+        log: &mut |message| eprintln!("{message}"),
+        retry: RECONNECT,
+    }
+    .run();
+    stop::finished();
+    Ok(())
+}
+
+fn connect(model: &Model, args: &DisplayArgs, landscape: bool) -> io::Result<Box<dyn Display>> {
+    let port = match &args.port {
+        Some(port) => port.clone(),
+        None => model.find()?.ok_or(io::ErrorKind::NotFound)?,
+    };
+    let mut display = model
+        .open(&port, landscape)
+        .map_err(|err| explain_busy(err, &port))?;
+    display.set_brightness(args.brightness)?;
+    display.set_screen(true)?;
+    Ok(display)
+}
+
+fn explain_busy(error: io::Error, port: &str) -> io::Error {
+    match error.kind() {
+        kind @ io::ErrorKind::PermissionDenied => io::Error::new(
+            kind,
+            format!("{port} is used by another program; another monitor may be running"),
+        ),
+        _ => error,
+    }
 }
 
 fn collectors(args: &Args, scene: Option<&Scene>) -> Vec<Box<dyn Collector>> {
@@ -225,6 +264,17 @@ mod tests {
             panic!("{messages:?}");
         };
         assert!(message.contains("cpu/load/total") && message.contains("memory/total"));
+    }
+
+    #[test]
+    fn busy_port_is_named() {
+        let error = explain_busy(io::ErrorKind::PermissionDenied.into(), "COM7");
+        assert_eq!(
+            error.to_string(),
+            "COM7 is used by another program; another monitor may be running"
+        );
+        let other = explain_busy(io::ErrorKind::TimedOut.into(), "COM7");
+        assert_eq!(other.kind(), io::ErrorKind::TimedOut);
     }
 
     #[test]
