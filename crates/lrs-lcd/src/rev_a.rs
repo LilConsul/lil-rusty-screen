@@ -6,6 +6,8 @@
 
 use std::io::{self, Write};
 
+#[cfg(windows)]
+use crate::serial::UsbId;
 use crate::{Display, Info, PixelFormat, Rect, Size, Update};
 
 /// Native width in portrait orientation.
@@ -19,6 +21,20 @@ pub const USB_VID: u16 = 0x1A86;
 pub const USB_PID: u16 = 0x5722;
 /// USB serial number used to find the display among serial ports.
 pub const USB_SERIAL_NUMBER: &str = "USB35INCHIPSV2";
+
+// The serial number is preferred over the vendor and product ids.
+#[cfg(windows)]
+pub(crate) fn pick(ports: &[(UsbId, String)]) -> Option<&str> {
+    ports
+        .iter()
+        .find(|(id, _)| id.serial == USB_SERIAL_NUMBER)
+        .or_else(|| {
+            ports
+                .iter()
+                .find(|(id, _)| (id.vid, id.pid) == (USB_VID, USB_PID))
+        })
+        .map(|(_, name)| name.as_str())
+}
 
 /// Command codes, the last byte of every command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +180,8 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
+    #[cfg(windows)]
+    use crate::serial::UsbId;
     use crate::{Display, PixelFormat, Rect};
 
     /// Keeps every `write` call apart, as the display is sensitive to their boundaries.
@@ -296,6 +314,40 @@ mod tests {
             };
             display.draw(rect, &[0; 3]).unwrap();
         }
+    }
+
+    #[cfg(windows)]
+    fn port(vid: u16, pid: u16, serial: &str, name: &str) -> (UsbId, String) {
+        let serial = serial.to_owned();
+        (UsbId { vid, pid, serial }, name.to_owned())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn serial_number_wins() {
+        let ports = [
+            port(USB_VID, USB_PID, "1234", "COM3"),
+            port(0, 0, USB_SERIAL_NUMBER, "COM4"),
+        ];
+        assert_eq!(pick(&ports), Some("COM4"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn vid_pid_is_the_fallback() {
+        let ports = [
+            port(0x0403, 0x6001, "A1", "COM3"),
+            port(USB_VID, USB_PID, "1234", "COM5"),
+        ];
+        assert_eq!(pick(&ports), Some("COM5"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn other_devices_are_ignored() {
+        let ports = [port(USB_VID, 0x7523, "A1", "COM3")];
+        assert_eq!(pick(&ports), None);
+        assert_eq!(pick(&[]), None);
     }
 
     #[test]

@@ -89,6 +89,9 @@ dependencies = [
 [[package]]
 name = "lrs-lcd"
 version = "0.1.0"
+dependencies = [
+ "windows",
+]
 
 [[package]]
 name = "lrs-sensors"

@@ -4,12 +4,18 @@
 
 use std::io;
 
+mod model;
 mod rev_a;
+#[cfg(windows)]
+mod serial;
 
+pub use model::{Model, models};
 pub use rev_a::{
     Command, HEIGHT, RevA, USB_PID, USB_SERIAL_NUMBER, USB_VID, WIDTH, encode_command,
     rgb888_to_rgb565_le,
 };
+#[cfg(windows)]
+pub use serial::SerialPort;
 
 /// Dimensions in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
