@@ -245,9 +245,95 @@ pub(crate) mod tests {
         }
     }
 
+    /// Shows sharp changes of the sensor `a/x` with trails. The element's track is blue, and no other color
+    /// of it has any blue. Everything is drawn inside `around`.
+    pub(crate) fn assert_trails_are_clean(toml: &str, around: Rect) {
+        const RISE: [u8; 3] = [255, 255, 0];
+        const FALL: [u8; 3] = [255, 128, 0];
+        let reading = |value| {
+            let mut group = Group::new("a", GroupKind::Cpu, "A");
+            group.number("x", "x", Kind::Load, value);
+            Snapshot {
+                groups: vec![group],
+                diagnostics: vec![],
+            }
+        };
+        let mut element = build(&format!(
+            "{toml}\ntrail = \"both\"\ntrail_rise_color = \"#ffff00\"\n\
+             trail_fall_color = \"#ff8000\"\ntrail_delay = 0.5"
+        ));
+        let pixels = || {
+            let Rect { width, height, .. } = around;
+            (0..height).flat_map(move |y| (0..width).map(move |x| (x, y)))
+        };
+        let has = |frame: &Frame, color| pixels().any(|(x, y)| frame.pixel(x, y) == color);
+
+        let mut now = Instant::now();
+        let mut before = draw(&*element, around);
+        // Values, and how many frames each one stays.
+        for (value, frames) in [
+            (Some(40.0), 20),
+            (Some(100.0), 47),
+            (Some(30.0), 47),
+            // The trail turns around, grows and gets a small change.
+            (Some(80.0), 5),
+            (Some(20.0), 10),
+            (Some(5.0), 18),
+            (Some(9.0), 3),
+            (Some(90.0), 27),
+            (None, 1),
+        ] {
+            element.set_values(&reading(value), now);
+            for frame in 1..=frames {
+                now += Duration::from_millis(20);
+                let name = format!("{toml}, frame {frame} of {value:?}");
+                let area = element.advance(now);
+                let after = draw(&*element, around);
+                for (x, y) in pixels() {
+                    let [column, row] = [x + around.x, y + around.y];
+                    let is_reported = area.is_some_and(|area| {
+                        (area.x..area.x + area.width).contains(&column)
+                            && (area.y..area.y + area.height).contains(&row)
+                    });
+                    assert!(
+                        is_reported || before.pixel(x, y) == after.pixel(x, y),
+                        "{name}: ({column}, {row})"
+                    );
+                }
+                // The slow edge waits at one end of the way and the fast one is at the other.
+                if frame == 22 && (value == Some(100.0) || value == Some(30.0)) {
+                    let [color, other] = if value == Some(30.0) {
+                        [FALL, RISE]
+                    } else {
+                        [RISE, FALL]
+                    };
+                    assert!(has(&after, color) && !has(&after, other), "{name}");
+                    if value == Some(100.0) {
+                        let is_clean = pixels().all(|(x, y)| after.pixel(x, y)[2] == 0);
+                        assert!(is_clean, "{name}: the track shows through");
+                    }
+                    assert_parts_equal_the_whole(&*element, &name);
+                }
+                before = after;
+            }
+            if frames > 30 || value.is_none() {
+                assert_eq!(element.moving_since(), None, "{toml} at {value:?}");
+                let mut plain = build(toml);
+                show(&mut *plain, value.unwrap_or(0.0));
+                let expected = draw(&*plain, around);
+                assert!(before == expected, "{toml} at {value:?}");
+            }
+        }
+    }
+
     /// Shows `values` of the sensor `a/x` one after another, each with its animation, and compares
     /// the end with a new scene that only ever showed the last one. `elements` is TOML.
     pub(crate) fn assert_leaves_no_marks(elements: &str, values: &[f64]) {
+        assert_no_marks_after(elements, values, Duration::ZERO);
+    }
+
+    /// The same for an element whose trail needs `rest` more to end.
+    pub(crate) fn assert_no_marks_after(elements: &str, values: &[f64], rest: Duration) {
         // The first bar keeps what follows out of the background picture, so that is redrawn in
         // pieces.
         let toml = format!(
@@ -284,6 +370,11 @@ pub(crate) mod tests {
                 moved.render(now);
                 now += Duration::from_millis(30);
             }
+            moved.render(now);
+        }
+        let end = now + rest;
+        while now < end {
+            now += Duration::from_millis(30);
             moved.render(now);
         }
         assert_eq!(moved.next_frame(), None);

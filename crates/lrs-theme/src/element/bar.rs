@@ -3,7 +3,10 @@ use std::time::Instant;
 use lrs_lcd::{Rect, Size};
 use lrs_sensors::Snapshot;
 
-use super::meter::{COLOR, DIRECTION, Direction, METERS, Meter, RANGE, SENSOR, TRACK};
+use super::meter::{
+    COLOR, DIRECTION, Direction, METERS, Meter, RANGE, SENSOR, TRACK, TRAIL, TRAIL_DELAY,
+    TRAIL_FALL_COLOR, TRAIL_RISE_COLOR, TRAIL_THRESHOLD,
+};
 use super::property::ROTATION;
 use super::{
     Area, Control, Element, ElementKind, Property, Role, Selection, Values, on_screen, relative,
@@ -11,7 +14,7 @@ use super::{
 use crate::assets::Assets;
 use crate::frame::Frame;
 use crate::placement::Placement;
-use crate::smooth::{Edges, Paint};
+use crate::smooth::Paint;
 use crate::theme::ThemeError;
 
 pub(super) const KIND: ElementKind = ElementKind {
@@ -40,6 +43,11 @@ pub(super) const KIND: ElementKind = ElementKind {
         TRACK,
         DIRECTION,
         ROTATION,
+        TRAIL,
+        TRAIL_RISE_COLOR,
+        TRAIL_FALL_COLOR,
+        TRAIL_THRESHOLD,
+        TRAIL_DELAY,
     ],
     build,
     check: None,
@@ -100,17 +108,10 @@ impl Bar {
             .around(start.map(|v| v - 0.5), end.map(|v| v + 0.5))
     }
 
-    /// How deep a point of the box lies in the filled part, negative beyond its end.
-    fn depth(&self, [x, y]: [f64; 2]) -> f32 {
+    /// How deep a point of the box lies in a filled part, negative beyond its end.
+    fn depth(&self, [x, y]: [f64; 2], filled: u16) -> f32 {
         let Size { width, height } = self.size;
-        // The end of an empty or a full bar would be smoothed along the edge of the box.
-        if self.meter.filled() == 0 {
-            return f32::NEG_INFINITY;
-        }
-        if self.meter.filled() == self.meter.steps() {
-            return f32::INFINITY;
-        }
-        let filled = f64::from(self.meter.filled());
+        let filled = f64::from(filled);
         let depth = match self.direction {
             Direction::Right => filled - x,
             Direction::Left => x - (f64::from(width) - filled),
@@ -133,7 +134,7 @@ fn build(
         Direction::Up | Direction::Down => size.height,
     };
     Ok(Box::new(Bar {
-        meter: Meter::new(values, length),
+        meter: Meter::new(values, length).with_trail(values),
         at,
         size,
         color: values.color("color"),
@@ -172,9 +173,13 @@ impl Element for Bar {
         if self.placement.is_upright() {
             let [x, y] = relative(self.at, area);
             target.fill(x, y, self.size, self.track);
-            let (at, size) = self.strip(0, self.meter.filled());
-            let [x, y] = relative(at, area);
-            target.fill(x, y, size, self.color);
+            let filled = self.meter.filled();
+            let (end, trail) = self.meter.trail();
+            for (from, to, color) in [(0, filled, self.color), (filled, end, trail)] {
+                let (at, size) = self.strip(from, to);
+                let [x, y] = relative(at, area);
+                target.fill(x, y, size, color);
+            }
             return;
         }
         // The filled part is painted as a border around the track that is left.
@@ -183,10 +188,9 @@ impl Element for Bar {
             border: self.color,
         };
         self.placement.draw(target, area, |point| {
-            paint.at(Edges {
-                outer: self.placement.to_edge(point),
-                inner: self.depth(point),
-            })
+            let outer = self.placement.to_edge(point);
+            self.meter
+                .color(&paint, outer, |filled| self.depth(point, filled))
         });
     }
 
@@ -197,10 +201,20 @@ impl Element for Bar {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+    use std::time::Duration;
+
+    use lrs_lcd::{Info, PixelFormat, Update};
+    use lrs_sensors::{Group, GroupKind, Kind};
+
     use super::*;
     use crate::element::tests::{
-        SCREEN, assert_leaves_no_marks, assert_parts_equal_the_whole, build, draw, show,
+        SCREEN, assert_leaves_no_marks, assert_no_marks_after, assert_parts_equal_the_whole,
+        assert_trails_are_clean, build, draw, show,
     };
+    use crate::scene::tests::fonts;
+    use crate::theme::Theme;
+    use crate::{ANIMATION, Scene};
 
     const DIRECTIONS: [&str; 4] = ["right", "down", "left", "up"];
 
@@ -358,5 +372,119 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn reading(value: f64) -> Snapshot {
+        let mut group = Group::new("a", GroupKind::Cpu, "A");
+        group.number("x", "x", Kind::Load, Some(value));
+        Snapshot {
+            groups: vec![group],
+            diagnostics: vec![],
+        }
+    }
+
+    #[test]
+    fn trails_are_clean() {
+        let around = Rect {
+            x: 25,
+            y: 45,
+            width: 70,
+            height: 70,
+        };
+        for degrees in [0, 30, 90] {
+            for direction in DIRECTIONS {
+                let toml = format!(
+                    "type = \"bar\"\nsensor = \"a/x\"\nat = [35, 65]\nsize = [50, 30]\n\
+                     color = \"#ff0000\"\ntrack = \"#0000ff\"\ndirection = \"{direction}\"\n\
+                     rotation = {degrees}"
+                );
+                assert_trails_are_clean(&toml, around);
+            }
+        }
+    }
+
+    #[test]
+    fn trails_leave_no_marks() {
+        for degrees in [0, 30] {
+            let elements = format!(
+                "[[element]]\ntype = \"rectangle\"\nat = [5, 5]\nsize = [110, 140]\n\
+                 radius = 20\ncolor = \"#336699\"\n\
+                 [[element]]\ntype = \"bar\"\nsensor = \"a/x\"\nat = [20, 60]\n\
+                 size = [80, 14]\ncolor = \"#ff000080\"\ntrack = \"#22273480\"\n\
+                 rotation = {degrees}\ntrail = \"both\"\ntrail_rise_color = \"#ffff0080\""
+            );
+            let values = [0.0, 90.0, 10.0, 100.0, 0.0, 40.0];
+            assert_no_marks_after(&elements, &values, Duration::from_secs(1));
+        }
+    }
+
+    #[test]
+    fn a_trail_does_not_shine_through() {
+        for degrees in [0, 30] {
+            let look = format!("color = \"#ff000080\"\nrotation = {degrees}");
+            let toml = |more: &str| {
+                format!(
+                    "type = \"bar\"\nsensor = \"a/x\"\nat = [20, 60]\nsize = [80, 14]\n\
+                     track = \"#0000ff\"\n{look}\n{more}"
+                )
+            };
+            let mut plain = build(&toml(""));
+            show(&mut *plain, 30.0);
+            let mut trailing = build(&toml("trail = \"both\""));
+            show(&mut *trailing, 90.0);
+            show(&mut *trailing, 30.0);
+            assert!(trailing.moving_since().is_some());
+            // 10 pixels from the start, and 40, which is in the trail.
+            let (sine, cosine) = f64::from(degrees).to_radians().sin_cos();
+            let [filled, trail] = [-30.0, 0.0].map(|along| {
+                let [x, y] = [60.0 + along * cosine, 67.0 + along * sine];
+                [&plain, &trailing].map(|bar| draw(&**bar, SCREEN).pixel(x as u16, y as u16))
+            });
+            assert_eq!(filled[0], filled[1], "{degrees}");
+            assert_ne!(filled[0], [0, 0, 255], "{degrees}");
+            assert_eq!(trail, [[0, 0, 255], [235, 238, 245]], "{degrees}");
+        }
+    }
+
+    #[test]
+    fn a_waiting_trail_sends_nothing() {
+        let toml = "name = \"T\"\nsize = [120, 160]\nbackground = \"#000000\"\n\
+                    [[element]]\ntype = \"bar\"\nsensor = \"a/x\"\nat = [10, 20]\n\
+                    size = [100, 10]\ncolor = \"#ff0000\"\ntrail = \"both\"\ntrail_delay = 2";
+        let theme = Theme::parse(toml, Path::new(""), &fonts()).unwrap();
+        let info = Info {
+            size: theme.size,
+            format: PixelFormat::Rgb565,
+            update: Update::Rects {
+                command_cost: 11,
+                max_pixels: 1000,
+                needs_neighbors: false,
+            },
+        };
+        let mut scene = Scene::new(theme, info).unwrap();
+        let start = Instant::now();
+        scene.set_values(&reading(80.0), start);
+        scene.render(start);
+        let change = start + ANIMATION;
+        scene.render(change);
+        scene.set_values(&reading(30.0), change);
+
+        let mut sent = Vec::new();
+        let mut pixels = 0;
+        while let Some(now) = scene.next_frame() {
+            let patches = scene.render(now);
+            pixels += patches
+                .iter()
+                .map(|patch| patch.rgb.len() / 3)
+                .sum::<usize>();
+            if !patches.is_empty() {
+                sent.push((now - change).as_millis());
+            }
+        }
+        let is_quiet = |millis: &u128| !(400..2000).contains(millis);
+        assert!(sent.iter().all(is_quiet), "{sent:?}");
+        assert!(*sent.last().unwrap() > 2000, "{sent:?}");
+        // The lost piece once in the color of the trail and once in that of the background.
+        assert_eq!(pixels, 2 * 50 * 10);
     }
 }

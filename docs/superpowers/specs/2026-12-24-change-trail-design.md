@@ -109,7 +109,7 @@ No new kinds of controls: a choice, two colors and two numbers, at the end of th
   and rounding. No marks stay over a card.
 - **Segments** have trails of whole cells, and the halves of a two-way bar do not disturb each other.
 - **Delay:** the scene sends nothing while the slow edge waits.
-- The tests that exist pass unchanged.
+- The tests that exist pass unchanged, apart from two messages that list all keys of a bar.
 
 ## Done when
 

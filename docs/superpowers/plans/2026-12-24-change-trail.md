@@ -14,16 +14,16 @@
 
 - Everything in `AGENTS.md` and `CONTRIBUTING.md` applies. Commits have the scope `theme` and no attribution lines.
 - Comment only what is hard or important, and say why.
-- Work only in `crates/lrs-theme` and `docs`. `scene.rs` does not change, apart from a test.
+- Work only in `crates/lrs-theme` and `docs`. `scene.rs` does not change.
 - Other kinds are built at the same time: `Meter::new`, `with_keys`, `filled` and `steps` keep working for them. A kind asks for a trail with `with_trail`.
-- Without a trail the pictures are the same to the last bit. All tests that exist pass unchanged.
+- Without a trail the pictures are the same to the last bit. All tests that exist pass unchanged, apart from two messages in `theme.rs` that list all keys of a bar.
 - Limits: `trail_threshold` from 0 to 100, `trail_delay` from 0 to 5. Defaults 10 and 0.6.
 - Builds and tests run on 4 cores with low priority.
 
 ## Review Focus
 
 1. A value that comes at an unlucky moment leaves a trail that never ends, or an edge jumps → `edges_never_jump_and_always_arrive`.
-2. The color of a trail changes while its edges rest, and nothing is reported → the same test, and `every_changed_pixel_is_reported` of each kind.
+2. The color of a trail changes while its edges rest, and nothing is reported → the same test, and `trails_are_clean` of each kind.
 3. A change of exactly the threshold is missed because of rounding → `the_threshold_itself_is_sharp`.
 4. The track shines through between the filled part and the trail → `neighbors_leave_no_gap` in `smooth.rs`.
 5. A translucent filled part changes its look when the trail under it ends → `a_trail_does_not_shine_through` in `bar.rs`.
@@ -37,7 +37,7 @@ Inside `crates/lrs-theme/src/`:
 | `element/meter.rs` | The five properties, the slow edge, `Meter::color` |
 | `smooth.rs` | `Paint::beside`: a second border |
 | `element/bar.rs`, `ring/mod.rs`, `segments/mod.rs`, `two_way_bar.rs` | List the properties, draw the third color |
-| `element/mod.rs` | Test help: a trail of any kind, step by step |
+| `element/mod.rs`, `theme.rs` | Test help: a trail of any kind, step by step. The messages that list the keys of a bar |
 
 ---
 
