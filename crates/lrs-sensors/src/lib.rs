@@ -10,6 +10,8 @@
 //! A group's *primary* collector publishes it with [`Output::group`]. *Secondary*
 //! collectors add sensors to it with [`Output::extend`].
 //!
+//! A sensor that costs memory is off by default, and its collector names it with [`Output::offer`].
+//!
 //! [`only_for`] keeps the collectors that some ids need. Each one claims ids by their group
 //! id, matched exactly (`cpu`) or by prefix (`gpu` and digits, `disk:`, `vol:`, `net:`). Wi-Fi
 //! claims only the `wifi/` sensors of network groups.

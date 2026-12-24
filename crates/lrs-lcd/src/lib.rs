@@ -15,7 +15,7 @@ pub use rev_a::{
 #[cfg(windows)]
 pub use serial::SerialPort;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Size {
     pub width: u16,
     pub height: u16,
@@ -62,6 +62,14 @@ pub struct Info {
     pub size: Size,
     pub format: PixelFormat,
     pub update: Update,
+}
+
+impl Info {
+    /// Whether a theme of this size fills the display, upright or on its side.
+    pub fn fits(&self, theme: Size) -> bool {
+        let Size { width, height } = self.size;
+        [(width, height), (height, width)].contains(&(theme.width, theme.height))
+    }
 }
 
 pub trait Display {

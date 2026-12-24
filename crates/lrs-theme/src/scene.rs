@@ -32,6 +32,7 @@ pub struct Scene {
     base: Frame,
     /// The elements above `base`.
     layers: Vec<Box<dyn Element>>,
+    is_for_editing: bool,
     /// The picture on the display, before `shift` moves it.
     shown: Frame,
     shift: [i32; 2],
@@ -44,9 +45,24 @@ pub struct Scene {
 
 impl Scene {
     pub fn new(theme: Theme, info: Info) -> Result<Self, ThemeError> {
+        Self::build(theme, info, &mut Assets::default(), false)
+    }
+
+    /// Like [`Scene::new`], but every element stays apart from the background, and `assets` can be used
+    /// again for the next scene.
+    pub fn for_editing(theme: Theme, info: Info, assets: &mut Assets) -> Result<Self, ThemeError> {
+        assets.for_scene(|assets| Self::build(theme, info, assets, true))
+    }
+
+    fn build(
+        theme: Theme,
+        info: Info,
+        assets: &mut Assets,
+        is_for_editing: bool,
+    ) -> Result<Self, ThemeError> {
         let Size { width, height } = info.size;
         let size = theme.size;
-        if size != info.size && (size.height, size.width) != (width, height) {
+        if !info.fits(size) {
             return Err(ThemeError::new(
                 Path::new("theme.toml"),
                 format!(
@@ -56,11 +72,10 @@ impl Scene {
             ));
         }
 
-        let mut assets = Assets::default();
         let mut base = Frame::new(size, [0; 3]);
         match &theme.background {
             Background::Color(color) => base.fill(0, 0, size, *color),
-            Background::Image(path) => base.draw(0, 0, &*assets.picture(path)?),
+            Background::Image(path) => base.draw(0, 0, &*assets.picture(path, None)?),
         }
 
         let mut sensors: Vec<String> = Vec::new();
@@ -73,8 +88,8 @@ impl Scene {
                     sensors.push(id.to_owned());
                 }
             }
-            let layer = (kind.build)(values, &mut assets, size)?;
-            if is_static && layers.is_empty() {
+            let layer = (kind.build)(values, assets, size)?;
+            if is_static && layers.is_empty() && !is_for_editing {
                 layer.draw(&mut base, whole(size));
             } else {
                 layers.push(layer);
@@ -87,6 +102,7 @@ impl Scene {
             sensors,
             base,
             layers,
+            is_for_editing,
             shown: Frame::new(size, [0; 3]),
             shift: [0; 2],
             next_shift: [0; 2],
@@ -99,6 +115,15 @@ impl Scene {
     pub fn landscape(&self) -> bool {
         let size = self.shown.size();
         size.width > size.height
+    }
+
+    /// All elements in the order of the theme. Empty unless the scene is for editing.
+    pub fn elements(&self) -> &[Box<dyn Element>] {
+        if self.is_for_editing {
+            &self.layers
+        } else {
+            &[]
+        }
     }
 
     /// Every sensor id the theme mentions, once each.
@@ -293,6 +318,8 @@ pub(crate) mod tests {
 
     use lrs_sensors::{Group, GroupKind, Kind};
 
+    pub(crate) use crate::theme::system_fonts as fonts;
+
     use super::*;
     use crate::shift::offset;
 
@@ -331,11 +358,6 @@ pub(crate) mod tests {
 
     fn scene(elements: Vec<String>) -> Scene {
         Scene::new(theme(elements), rects()).unwrap()
-    }
-
-    pub(crate) fn fonts() -> PathBuf {
-        let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
-        Path::new(&windows).join("Fonts")
     }
 
     pub(crate) fn text(template: &str, at: [i32; 2], align: &str, color: &str) -> String {
@@ -1070,5 +1092,151 @@ pub(crate) mod tests {
         let mut screen = Screen::new();
         screen.apply(&new.render(now));
         assert!(screen.shows(new.frame()));
+    }
+
+    fn for_editing(theme: Theme, assets: &mut Assets) -> Scene {
+        Scene::for_editing(theme, rects(), assets).unwrap()
+    }
+
+    #[test]
+    fn a_scene_for_editing_looks_the_same() {
+        std::thread::scope(|scope| {
+            for seed in [0x51F1_5EED, 0x0BAD_CAFE, 0x1234_5678, 0x9E37_79B9] {
+                scope.spawn(move || edit_at_random(seed, 50));
+            }
+        });
+    }
+
+    fn edit_at_random(seed: u32, rounds: usize) {
+        let mut random = random(seed);
+        let mut assets = Assets::keeping();
+        for round in 0..rounds {
+            let mut elements = overlapping();
+            for i in (1..elements.len()).rev() {
+                elements.swap(i, random(i as u64 + 1) as usize);
+            }
+            elements.truncate(random(8) as usize);
+            let count = elements.len();
+            let snapshot = values(&[("x", Some(random(100) as f64)), ("y", None)]);
+            let expected = at_rest(elements.clone(), &snapshot);
+            let mut edited = for_editing(theme(elements), &mut assets);
+            assert_eq!(edited.elements().len(), count);
+            let now = Instant::now();
+            edited.set_values(&snapshot, now);
+            edited.render(now);
+            edited.render(now + ANIMATION);
+            assert!(edited.frame() == expected.frame(), "round {round}");
+        }
+    }
+
+    #[test]
+    fn elements_are_in_the_order_of_the_theme() {
+        let elements = || {
+            vec![
+                bar("a/x", [1, 0], [10, 10], RED, ""),
+                "[[element]]\ntype = \"rectangle\"\nat = [2, 0]\nsize = [9, 9]\n\
+                 color = \"#ffffff\"\n"
+                    .to_owned(),
+                bar("a/x", [3, 0], [10, 10], RED, ""),
+            ]
+        };
+        let mut backwards = elements();
+        backwards.reverse();
+        for (elements, expected) in [(elements(), [1, 2, 3]), (backwards, [3, 2, 1])] {
+            let scene = for_editing(theme(elements), &mut Assets::keeping());
+            let places = scene.elements().iter().map(|e| e.bounds().unwrap().at[0]);
+            assert!(places.eq(expected));
+        }
+        assert!(scene(elements()).elements().is_empty());
+    }
+
+    /// A theme with a picture, twice its own size, and a font, both files of the folder.
+    fn with_files(folder: &Folder) -> Theme {
+        let text = text("a", [0, 60], "left", WHITE).replace("arial.ttf", "own.ttf");
+        let image = image("a.png", [0, 0]) + "size = [40, 40]\n";
+        theme_in(&folder.0, "#000000", vec![image, text])
+    }
+
+    fn write_square(path: &Path, color: [u8; 3]) {
+        let size = Size {
+            width: 20,
+            height: 20,
+        };
+        Frame::new(size, color).write_png(path).unwrap();
+    }
+
+    fn folder_with_files(name: &str) -> Folder {
+        let folder = Folder::new(name);
+        std::fs::copy(fonts().join("arial.ttf"), folder.0.join("own.ttf")).unwrap();
+        write_square(&folder.0.join("a.png"), [255, 0, 0]);
+        folder
+    }
+
+    fn corner(scene: &mut Scene) -> [u8; 3] {
+        scene.render(Instant::now());
+        scene.frame().pixel(30, 30)
+    }
+
+    #[test]
+    fn kept_files_are_read_once() {
+        let folder = folder_with_files("kept");
+        let mut assets = Assets::keeping();
+        let [first, second] = [with_files(&folder), with_files(&folder)];
+        drop(for_editing(first, &mut assets));
+        std::fs::remove_file(folder.0.join("own.ttf")).unwrap();
+        std::fs::remove_file(folder.0.join("a.png")).unwrap();
+        assert_eq!(corner(&mut for_editing(second, &mut assets)), [255, 0, 0]);
+    }
+
+    #[test]
+    fn a_changed_picture_is_read_again() {
+        let folder = folder_with_files("changed");
+        let mut assets = Assets::keeping();
+        // The first scene still holds the old picture.
+        let mut first = for_editing(with_files(&folder), &mut assets);
+        assert_eq!(corner(&mut first), [255, 0, 0]);
+        let path = folder.0.join("a.png");
+        write_square(&path, [0, 0, 255]);
+        let later = std::time::SystemTime::now() + ms(5000);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(later).unwrap();
+        drop(file);
+        let mut second = for_editing(with_files(&folder), &mut assets);
+        assert_eq!(corner(&mut second), [0, 0, 255]);
+    }
+
+    #[test]
+    fn unused_files_are_forgotten() {
+        let folder = folder_with_files("unused");
+        let mut assets = Assets::keeping();
+        drop(for_editing(with_files(&folder), &mut assets));
+        // The font, the picture and its scaled copy.
+        assert_eq!(assets.len(), 3);
+
+        // A theme that does not load must not cost the files of the last good one.
+        std::fs::write(folder.0.join("broken.png"), "nothing useful").unwrap();
+        let broken = theme_in(&folder.0, "broken.png", vec![]);
+        assert!(Scene::for_editing(broken, rects(), &mut assets).is_err());
+        assert_eq!(assets.len(), 3);
+
+        drop(for_editing(theme(vec![red_bar()]), &mut assets));
+        assert_eq!(assets.len(), 0);
+    }
+
+    #[test]
+    fn failing_loads_do_not_pile_up() {
+        let folder = folder_with_files("failing");
+        let mut assets = Assets::keeping();
+        drop(for_editing(with_files(&folder), &mut assets));
+        let kept = assets.len();
+        std::fs::write(folder.0.join("broken.png"), "nothing useful").unwrap();
+        // Resizing one image while another one cannot be read.
+        for side in 41..60 {
+            let resized = image("a.png", [0, 0]) + &format!("size = [{side}, {side}]\n");
+            let elements = vec![resized, image("broken.png", [0, 0])];
+            let theme = theme_in(&folder.0, "#000000", elements);
+            assert!(Scene::for_editing(theme, rects(), &mut assets).is_err());
+            assert_eq!(assets.len(), kept);
+        }
     }
 }

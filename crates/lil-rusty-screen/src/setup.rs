@@ -1,13 +1,13 @@
 //! From a theme and settings to what the drawing loop needs.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use lrs_control::{Config, Problem};
-use lrs_lcd::{Display, Model, Size};
+use lrs_lcd::{Display, Info, Model, Size};
 use lrs_sensors::collectors::fake::Fake;
 use lrs_sensors::{Collector, Options, default_collectors, needs_gpu_watts, only_for};
-use lrs_theme::{Scene, Theme, ThemeError};
+use lrs_theme::{Scene, Theme, ThemeError, system_fonts};
 
 /// How to reach a display.
 pub struct Link {
@@ -59,7 +59,7 @@ fn prepare(theme: Theme, config: &Config) -> Result<(Link, Scene), Problem> {
     let model = choose(
         models,
         theme.size,
-        |model| model.info.size,
+        |model| model.info,
         |model| matches!(model.find(), Ok(Some(_))),
     )?;
     let scene = Scene::new(theme, model.info).map_err(problem)?;
@@ -120,32 +120,21 @@ fn explain_busy(error: io::Error, port: &str) -> io::Error {
     }
 }
 
-fn system_fonts() -> PathBuf {
-    let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
-    Path::new(&windows).join("Fonts")
-}
-
 /// The first connected model that the theme fits, else the first that it fits.
 fn choose<T>(
     models: &[T],
     theme: Size,
-    size: impl Fn(&T) -> Size,
+    info: impl Fn(&T) -> Info,
     connected: impl Fn(&T) -> bool,
 ) -> Result<&T, String> {
-    let turned = Size {
-        width: theme.height,
-        height: theme.width,
-    };
-    let mut fitting = models
-        .iter()
-        .filter(|model| [theme, turned].contains(&size(model)));
+    let mut fitting = models.iter().filter(|model| info(model).fits(theme));
     let first = fitting.clone().next();
     fitting
         .find(|model| connected(model))
         .or(first)
         .ok_or_else(|| {
             let name = |size: Size| format!("{}x{}", size.width, size.height);
-            let mut supported: Vec<_> = models.iter().map(|model| name(size(model))).collect();
+            let mut supported: Vec<_> = models.iter().map(|model| name(info(model).size)).collect();
             supported.dedup();
             format!(
                 "the theme is {}, but the supported displays are {}",
@@ -203,7 +192,11 @@ mod tests {
             (size(320, 480), true),
         ];
         let chosen = |models: &[(Size, bool)], theme| {
-            choose(models, theme, |model| model.0, |model| model.1).copied()
+            let info = |model: &(Size, bool)| Info {
+                size: model.0,
+                ..lrs_lcd::models()[0].info
+            };
+            choose(models, theme, info, |model| model.1).copied()
         };
         assert_eq!(chosen(&models, size(320, 480)), Ok(models[2]));
         assert_eq!(chosen(&models, size(480, 320)), Ok(models[2]));
