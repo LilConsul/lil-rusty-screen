@@ -121,6 +121,9 @@ impl Show<'_> {
         let mut display: Option<Box<dyn Display>> = None;
         // Its model and port, or what is wrong with it.
         let mut status = DisplayStatus::Waiting;
+        // The status of a new connection until it has taken a strip: a hung display still opens, at
+        // every attempt.
+        let mut opened = None;
         let mut number = 0;
         let mut complete = None;
         let mut retry_at = Instant::now();
@@ -222,10 +225,10 @@ impl Show<'_> {
                     match connect(link, *brightness) {
                         Ok(connected) => {
                             display = Some(connected.display);
-                            status = DisplayStatus::Connected {
+                            opened = Some(DisplayStatus::Connected {
                                 model: link.model.name.into(),
                                 port: connected.port,
-                            };
+                            });
                             proven = false;
                             scene.invalidate();
                             values_changed = true;
@@ -256,8 +259,10 @@ impl Show<'_> {
                             true => screen.set_brightness(*brightness),
                             false => Ok(()),
                         };
-                        // Not at the connect: a hung display still opens, at every attempt.
                         let taken = || {
+                            if let Some(connected) = opened.take() {
+                                status = connected;
+                            }
                             if reported.display != status {
                                 reported = Report {
                                     display: status.clone(),
@@ -271,8 +276,11 @@ impl Show<'_> {
                         });
                         match sent {
                             Ok(is_complete) => {
-                                proven = true;
-                                logged.clear();
+                                // A stop or the dark may come before the first strip.
+                                if opened.is_none() {
+                                    proven = true;
+                                    logged.clear();
+                                }
                                 complete = is_complete.then_some(number);
                                 if !is_complete {
                                     scene.invalidate();
@@ -1252,6 +1260,24 @@ mod tests {
         let hangs = |_| Err(io::ErrorKind::TimedOut.into());
         rig.run(SENSOR, Duration::from_millis(5), works, hangs, || {
             rig.wait_for("fourth attempt", |record| record.connects().len() == 4);
+        });
+        let report = Report {
+            display: DisplayStatus::NotResponding,
+            shown: None,
+        };
+        assert_eq!(rig.record().reports, [report]);
+    }
+
+    #[test]
+    fn a_stop_before_the_first_strip_does_not_count_as_connected() {
+        let rig = Rig::new(0.0);
+        let stops = |index| {
+            rig.stop.store(index == 1, Ordering::Release);
+            Ok(())
+        };
+        let hangs = |_| Err(io::ErrorKind::TimedOut.into());
+        rig.run(SENSOR, Duration::from_millis(5), stops, hangs, || {
+            rig.wait_for("second attempt", |record| record.connects().len() == 2);
         });
         let report = Report {
             display: DisplayStatus::NotResponding,
