@@ -14,7 +14,7 @@ use crate::template::find;
 use crate::text::Text;
 use crate::theme::{self, Background, Direction, Element, Limit, Theme, ThemeError};
 
-const ANIMATION: Duration = Duration::from_millis(400);
+pub const ANIMATION: Duration = Duration::from_millis(400);
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
 /// Pixels to send to the display, as RGB rows.

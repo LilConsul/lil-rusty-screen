@@ -14,7 +14,7 @@ color = "#ebeef5"
 [[element]]
 type = "text"
 text = "CPU"
-at = [20, 116]
+at = [20, 118]
 font = "segoeuib.ttf"
 font_size = 26
 color = "#828ca0"
@@ -47,7 +47,7 @@ color = "#828ca0"
 [[element]]
 type = "text"
 text = "GPU"
-at = [20, 246]
+at = [20, 248]
 font = "segoeuib.ttf"
 font_size = 26
 color = "#828ca0"
@@ -80,7 +80,7 @@ color = "#828ca0"
 [[element]]
 type = "text"
 text = "RAM"
-at = [20, 376]
+at = [20, 378]
 font = "segoeuib.ttf"
 font_size = 26
 color = "#828ca0"

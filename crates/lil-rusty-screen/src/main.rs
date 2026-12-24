@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use lrs_lcd::{Model, Size};
 use lrs_sensors::collectors::fake::Fake;
-use lrs_sensors::{Collector, Options, Sensors, default_collectors, only_for};
-use lrs_theme::{Scene, Theme};
+use lrs_sensors::{Collector, Options, Sensors, Snapshot, default_collectors, only_for};
+use lrs_theme::{ANIMATION, Scene, Theme};
 
 use args::{Args, DisplayArgs, Mode};
 
@@ -19,8 +19,6 @@ use args::{Args, DisplayArgs, Mode};
 const WARM_UP: Duration = Duration::from_secs(3);
 const REFRESH: Duration = Duration::from_secs(1);
 const TRIM_EVERY: u32 = 30;
-/// Long enough for every bar to reach its value.
-const SETTLE: Duration = Duration::from_millis(400);
 
 fn main() -> ExitCode {
     let args = match args::parse(std::env::args().skip(1)) {
@@ -57,7 +55,6 @@ fn show_theme(args: &Args, display: &DisplayArgs) -> Result<(), String> {
     preview(&sensors, scene, file).map_err(|err| format!("{}: {err}", file.display()))
 }
 
-/// With a theme, only the collectors it needs.
 fn collectors(args: &Args, scene: Option<&Scene>) -> Vec<Box<dyn Collector>> {
     if args.fake {
         return vec![Box::new(Fake::new())];
@@ -122,9 +119,18 @@ fn choose<T>(
 fn preview(sensors: &Sensors, mut scene: Scene, file: &Path) -> io::Result<()> {
     thread::sleep(WARM_UP);
     let now = Instant::now();
-    scene.set_values(&sensors.snapshot(), now);
-    scene.render(now + SETTLE);
+    let snapshot = sensors.snapshot();
+    warn_missing(&scene, &snapshot, &mut |message| eprintln!("{message}"));
+    scene.set_values(&snapshot, now);
+    scene.render(now + ANIMATION);
     scene.frame().write_png(file)
+}
+
+fn warn_missing(scene: &Scene, snapshot: &Snapshot, log: &mut dyn FnMut(&str)) {
+    let missing = scene.missing(snapshot);
+    if !missing.is_empty() {
+        log(&format!("warning: no such sensor: {}", missing.join(", ")));
+    }
 }
 
 fn run(sensors: &Sensors, mode: Mode) -> io::Result<()> {
@@ -197,12 +203,28 @@ mod tests {
 
     #[test]
     fn default_theme_needs_three_collectors() {
-        let collectors = default_collectors(&Options::default());
-        let names: Vec<_> = only_for(collectors, default_theme().sensors())
-            .iter()
-            .map(|collector| collector.name())
-            .collect();
-        assert_eq!(names, ["cpu", "memory", "gpu"]);
+        let names = |flags: &[&str], scene: Option<&Scene>| -> Vec<&'static str> {
+            let args = args::parse(flags.iter().map(|&flag| flag.to_owned())).unwrap();
+            collectors(&args, scene).iter().map(|c| c.name()).collect()
+        };
+        let scene = default_theme();
+        assert_eq!(names(&["--fake"], Some(&scene)), ["fake"]);
+        let everything = default_collectors(&Options::default());
+        let everything: Vec<_> = everything.iter().map(|c| c.name()).collect();
+        assert_eq!(names(&[], None), everything);
+        assert_eq!(names(&[], Some(&scene)), ["cpu", "memory", "gpu"]);
+    }
+
+    #[test]
+    fn missing_sensors_are_one_warning() {
+        let mut messages = Vec::new();
+        warn_missing(&default_theme(), &Snapshot::default(), &mut |message| {
+            messages.push(message.to_owned());
+        });
+        let [message] = &messages[..] else {
+            panic!("{messages:?}");
+        };
+        assert!(message.contains("cpu/load/total") && message.contains("memory/total"));
     }
 
     #[test]

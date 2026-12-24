@@ -10,7 +10,7 @@ mod theme;
 
 pub use diff::changed_rects;
 pub use frame::{Frame, Picture};
-pub use scene::{Patch, Scene};
+pub use scene::{ANIMATION, Patch, Scene};
 pub use template::{Template, find};
 pub use theme::{
     Align, Background, Bar, Direction, Element, Image, Limit, Text, Theme, ThemeError,
