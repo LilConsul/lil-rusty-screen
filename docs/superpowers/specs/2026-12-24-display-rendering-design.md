@@ -24,7 +24,7 @@ rewrite of the idea of turing-smart-screen-python, not a port.
 ## Non-goals (this round)
 
 - Turning the screen off while Windows sleeps. The owner wants it, with a switch, and moved it to a
-  later round; the notes are in "Later: screen off during sleep".
+  later round; see "Screen off during sleep".
 - Drivers other than revision A.
 - Music capture and a spectrum element. Gauges, line graphs, clock and date elements.
 - A theme editor, reloading a theme while running, and importing Python themes.
@@ -290,19 +290,19 @@ Names and signatures, the merging algorithm, the glyph cache, the exact crates (
 the order of work. A sensible order: driver, theme file and drawing with `--preview`, waiting in
 `lrs-sensors`, main loop, then failures.
 
-## Later: screen off during sleep
+## Screen off during sleep
 
-Not part of this round. Requested by the owner, on by default **(call)**. `--keep-on` switches it off; a tray menu or settings
+Added after the first round, on by default; `--keep-on` switches it off. A tray menu or settings
 file can expose the same option later.
 
-- **Sleep:** before Windows suspends, finish the current strip, turn the screen off and hold the
-  suspend notification until that is done. Windows allows only about two seconds, hence the strips.
-- **Monitors turned off by Windows** count as sleep too **(call)**: nobody is looking, and it is when
-  a static picture would stay for hours. Locking the PC alone does not.
-- **While off:** nothing is drawn or sent.
-- **Waking up:** reconnect if the port is gone, send orientation and brightness, draw a full frame
-  with current values, then turn the screen on, so no stale picture flashes. Check early that the
-  display accepts pixels while its screen is off; if not, turn it on first.
+- **When:** Windows sleeps, is locked or turns its monitors off (the owner's choice). Logoff and
+  shutdown stop the program as Ctrl+C does, also with `--keep-on`.
+- **Going dark:** finish the current strip, turn the screen off and close the port. The suspend
+  message is held until that is done, because Windows allows only about two seconds.
+- **While dark:** nothing is drawn or sent.
+- **Coming back:** connect as after an unplug: orientation, brightness, screen on, full frame. The old
+  picture may show for a moment. Drawing before turning the screen on needs a check that the display
+  accepts pixels while it is off.
 
-Windows reports both events through callbacks (`PowerRegisterSuspendResumeNotification` and
-`PowerSettingRegisterNotification`), so no hidden window is needed. This lives in the binary.
+Windows reports these events to a hidden top-level window on its own thread; a message-only window
+does not get power and shutdown messages. This lives in the binary.

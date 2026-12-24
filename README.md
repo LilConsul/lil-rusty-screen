@@ -16,7 +16,8 @@ cargo run --release -- --theme themes/default --preview target/preview.png
 cargo run --release -- --refresh 30
 ```
 
-A theme is a folder with a `theme.toml`; editing it needs no rebuild.
+A theme is a folder with a `theme.toml`; editing it needs no rebuild. The display goes dark while
+Windows sleeps, is locked or turns its monitors off; `--keep-on` leaves it on.
 
 The supported display is the Turing Smart Screen 3.5" revision A. Only one program can use it at
 a time, so close any other monitor first.

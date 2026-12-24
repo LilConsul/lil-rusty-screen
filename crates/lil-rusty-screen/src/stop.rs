@@ -30,14 +30,29 @@ pub fn finished() {
     FINISHED.open();
 }
 
-unsafe extern "system" fn on_event(event: u32) -> BOOL {
-    STOP.store(true, Ordering::Release);
+pub fn wake() {
     if let Some(waker) = WAKER.get() {
         waker.wake();
     }
-    if ![CTRL_C_EVENT, CTRL_BREAK_EVENT].contains(&event) {
+}
+
+fn request() {
+    STOP.store(true, Ordering::Release);
+    wake();
+}
+
+/// Returns when the display is off, or when Windows is about to lose patience.
+pub fn stop_and_wait() {
+    request();
+    FINISHED.wait(CLOSE_LIMIT);
+}
+
+unsafe extern "system" fn on_event(event: u32) -> BOOL {
+    if [CTRL_C_EVENT, CTRL_BREAK_EVENT].contains(&event) {
+        request();
+    } else {
         // Windows ends the process as soon as this returns.
-        FINISHED.wait(CLOSE_LIMIT);
+        stop_and_wait();
     }
     true.into()
 }

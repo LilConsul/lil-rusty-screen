@@ -6,6 +6,7 @@ use lrs_lcd::Display;
 use lrs_sensors::Sensors;
 use lrs_theme::{Patch, Scene};
 
+use crate::dark::Dark;
 use crate::{WARM_UP, warn_missing};
 
 pub struct Show<'a> {
@@ -14,18 +15,20 @@ pub struct Show<'a> {
     /// Opens the display and sets orientation, brightness and screen on.
     pub connect: &'a mut dyn FnMut() -> io::Result<Box<dyn Display>>,
     pub stop: &'a AtomicBool,
+    pub dark: &'a Dark,
     pub log: &'a mut dyn FnMut(&str),
     pub retry: Duration,
 }
 
 impl Show<'_> {
-    /// Returns when `stop` is set. Whoever sets it must also wake `sensors`.
+    /// Returns when `stop` is set. Whoever changes `stop` or `dark` must also wake `sensors`.
     pub fn run(self) {
         let Self {
             sensors,
             mut scene,
             connect,
             stop,
+            dark,
             log,
             retry,
         } = self;
@@ -45,8 +48,17 @@ impl Show<'_> {
                 warn_missing(&scene, &sensors.snapshot(), log);
             }
 
+            let is_dark = dark.is_wanted();
+            if is_dark {
+                if let Some(mut screen) = display.take() {
+                    let _ = screen.set_screen(false);
+                }
+                dark.confirm();
+                retry_at = Instant::now();
+            }
+
             let mut problem = None;
-            if display.is_none() && retry_at <= Instant::now() {
+            if !is_dark && display.is_none() && retry_at <= Instant::now() {
                 match connect() {
                     Ok(connected) => {
                         display = Some(connected);
@@ -66,7 +78,8 @@ impl Show<'_> {
                     scene.set_values(&sensors.snapshot(), now);
                 }
                 if values_changed || scene.next_frame().is_some_and(|due| due <= now) {
-                    match send(screen.as_mut(), &scene.render(now), stop) {
+                    let interrupted = || stop.load(Ordering::Acquire) || dark.is_wanted();
+                    match send(screen.as_mut(), &scene.render(now), interrupted) {
                         Ok(()) => {
                             proven = true;
                             logged.clear();
@@ -94,6 +107,7 @@ impl Show<'_> {
             // While disconnected, a moving bar's next frame stays in the past.
             let next_step = match display {
                 Some(_) => scene.next_frame(),
+                None if is_dark => None,
                 None => Some(retry_at),
             };
             let due = next_step.into_iter().chain(check_missing_at).min();
@@ -110,9 +124,13 @@ impl Show<'_> {
     }
 }
 
-fn send(display: &mut dyn Display, patches: &[Patch], stop: &AtomicBool) -> io::Result<()> {
+fn send(
+    display: &mut dyn Display,
+    patches: &[Patch],
+    interrupted: impl Fn() -> bool,
+) -> io::Result<()> {
     for patch in patches {
-        if stop.load(Ordering::Acquire) {
+        if interrupted() {
             break;
         }
         display.draw(patch.rect, &patch.rgb)?;
@@ -144,6 +162,7 @@ mod tests {
     use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
 
     use super::*;
+    use crate::dark::Reason;
 
     const SIDE: u16 = 40;
     const STRIPS: usize = 4;
@@ -302,6 +321,7 @@ mod tests {
         sensors: Sensors,
         value: Arc<Mutex<Option<f64>>>,
         stop: Arc<AtomicBool>,
+        dark: Arc<Dark>,
         record: Arc<Mutex<Record>>,
     }
 
@@ -322,6 +342,7 @@ mod tests {
                 sensors: Sensors::start(vec![Box::new(Load(Arc::clone(&value)))]),
                 value,
                 stop: Arc::default(),
+                dark: Arc::new(Dark::new()),
                 record: Arc::default(),
             }
         }
@@ -364,11 +385,17 @@ mod tests {
                     scene: scene(sensor),
                     connect: &mut connect,
                     stop: &self.stop,
+                    dark: &self.dark,
                     log: &mut log,
                     retry,
                 }
                 .run();
             });
+        }
+
+        fn set_dark(&self, is_on: bool) {
+            self.dark.set(Reason::Locked, is_on);
+            self.sensors.waker().wake();
         }
 
         fn set(&self, value: Option<f64>) {
@@ -618,6 +645,50 @@ mod tests {
         let record = rig.record();
         assert_eq!(record.draws(), 2);
         assert_eq!(record.calls.len(), 4);
+    }
+
+    #[test]
+    fn dark_turns_the_screen_off_until_the_light_returns() {
+        let rig = Rig::new(0.0);
+        let before = thread_cpu_time();
+        rig.run(SENSOR, NEVER, works, works, || {
+            rig.wait_for("full frame", Record::is_covered);
+            rig.set_dark(true);
+            assert!(rig.dark.wait_confirmed(PATIENCE));
+            rig.set(Some(100.0));
+            thread::sleep(Duration::from_millis(300));
+            {
+                let record = rig.record();
+                assert_eq!(record.calls.last().unwrap().0, Call::Screen(false));
+                assert_eq!((record.connects().len(), record.draws()), (1, STRIPS));
+            }
+            rig.set_dark(false);
+            rig.wait_for("current picture", |record| {
+                record.is_covered() && record.bar_end() == Some(COLOR)
+            });
+        });
+        assert!(thread_cpu_time() - before < Duration::from_millis(250));
+        assert_eq!(rig.record().connects().len(), 2);
+    }
+
+    #[test]
+    fn dark_during_a_frame_finishes_the_strip() {
+        let rig = Rig::new(0.0);
+        let dark = Arc::clone(&rig.dark);
+        let waker = rig.sensors.waker();
+        let darkens = move |index| {
+            if index == 1 {
+                dark.set(Reason::Suspended, true);
+                waker.wake();
+            }
+            Ok(())
+        };
+        rig.run(SENSOR, NEVER, works, darkens, || {
+            assert!(rig.dark.wait_confirmed(PATIENCE));
+        });
+        let record = rig.record();
+        assert_eq!(record.draws(), 2);
+        assert_eq!(record.calls.last().unwrap().0, Call::Screen(false));
     }
 
     #[test]

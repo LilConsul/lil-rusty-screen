@@ -1,7 +1,9 @@
 mod args;
 mod console;
+mod dark;
 mod format;
 mod refresh;
+mod session;
 mod show;
 mod stop;
 
@@ -36,9 +38,11 @@ fn main() -> ExitCode {
 
     let result = match &args.display {
         Some(display) => match &display.task {
-            Task::Theme { folder, preview } => {
-                show_theme(&args, display, folder, preview.as_deref())
-            }
+            Task::Theme {
+                folder,
+                preview,
+                keep_on,
+            } => show_theme(&args, display, folder, preview.as_deref(), *keep_on),
             Task::Refresh(duration) => refresh_display(display, *duration),
         },
         None => match run(&Sensors::start(collectors(&args, None)), args.mode) {
@@ -61,6 +65,7 @@ fn show_theme(
     display: &DisplayArgs,
     folder: &Path,
     preview_file: Option<&Path>,
+    keep_on: bool,
 ) -> Result<(), String> {
     let (model, scene) = load_scene(folder)?;
     let sensors = Sensors::start(collectors(args, Some(&scene)));
@@ -69,11 +74,13 @@ fn show_theme(
     }
 
     let landscape = scene.landscape();
+    let stop = stop::install(sensors.waker());
     Show {
         sensors: &sensors,
         scene,
         connect: &mut || connect(model, display, landscape),
-        stop: stop::install(sensors.waker()),
+        stop,
+        dark: session::watch(keep_on),
         log: &mut log,
         retry: RECONNECT,
     }
