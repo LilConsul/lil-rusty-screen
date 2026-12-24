@@ -417,3 +417,10 @@ assert!(message.ends_with("theme.toml:4: `gap` must be above 0 and at most 50"),
 ## Left for the editor stage
 
 `Scene` does not report bounds yet: static elements are merged into the background there, and what the editor needs is clearer once it exists. The optional `size` of images and the `switch` and `number or sensor` controls from the spec also wait for their first user.
+
+From the review of this stage, before the editor relies on them:
+
+- `Control::Number` checks and stores the value after a round trip through `f32`: a limit of `0.1` refuses `0.1`, and `12.3` reads back as `12.300000190734863`. Harmless for `font_size`, whose limits are exact. Fix it before a second numeric property.
+- `descriptions_are_consistent` does not read a `default` that also has an `initial`, so a broken one panics only when a user omits the key.
+- The size of `Text::bounds` has no exact test: bounds that are too big pass.
+- Another crate cannot test with its own kind while `Theme::parse_with` is `pub(crate)`, and `ThemeError` needs accessors for its line and reason.
