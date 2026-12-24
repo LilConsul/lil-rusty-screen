@@ -56,9 +56,9 @@ track = "#222734"
 | `sensor`, `range`, `color`, `track`, `direction`, `rotation` | as for a bar | As for a bar. `up` and `down` give a vertical column |
 | `at`, `size` | required | The box around all cells. Its side across the direction is the thickness |
 | `count` | 10 | Number of cells, a whole number from 1 to 100 |
-| `gap` | 4 | Pixels between two cells, from 0 to 100 |
+| `gap` | 4 | Pixels between two cells, a whole number from 0 to 100 |
 | `radius` | 0 | Rounding of every cell, from 0 to 1000. Half the shorter side of a cell gives round ends, and dots if the cell is square |
-| `tilt` | 0 | Degrees from -45 to 45. A positive one leans the cells toward the growing end |
+| `tilt` | 0 | Degrees from -45 to 45. A positive one leans the top of the cells toward the growing end, or their left side in a column |
 | `last` | `"whole"` | `"whole"`: a cell is lit or not. `"partial"`: the last one fills in part |
 
 A new element in the editor starts with 10 cells, a gap of 4 and a radius of 2 **(call)**.
@@ -81,14 +81,14 @@ A new element in the editor starts with 10 cells, a gap of 4 and a radius of 2 *
 
 ## For the editor
 
-No new kinds of controls: whole number, numbers, choice, size. `radius` has round handles in the corners of the
+No new kinds of controls: whole numbers, numbers, choices, size. `radius` has round handles in the corners of the
 first cell **(call)**. `tilt` is set in the panel only.
 
 ## Tests
 
 - **Cells:** the right number, equal gaps, the first and last reach the ends of the box; sharp edges without tilt.
 - **Value:** 0 lights nothing, 100 everything; `whole` never lights a part of a cell, `partial` does.
-- **Directions:** the four are turned copies of each other; positive and negative tilt mirror each other.
+- **Directions:** `up` is `right` turned by a quarter, `left` and `down` are their mirror images, also with a tilt.
 - **Changes:** every pixel that changes lies in the reported area, for each step up and down, with tilt and rotation. After
   an animation the picture is the same as when the end value is drawn at once, also over a card.
 - **Limits:** more cells than pixels, gaps and radii that do not fit, and extreme sizes and positions do not panic.
