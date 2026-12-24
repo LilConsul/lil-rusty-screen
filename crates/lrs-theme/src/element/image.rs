@@ -65,8 +65,11 @@ impl Element for Image {
             return;
         }
         self.placement.draw(target, area, |point| {
-            let [r, g, b, alpha] = self.picture.sample(point);
             let cover = (0.5 - self.placement.to_edge(point)).clamp(0.0, 1.0);
+            if cover == 0.0 {
+                return [0; 4];
+            }
+            let [r, g, b, alpha] = self.picture.sample(point);
             [r, g, b, (f32::from(alpha) * cover).round() as u8]
         });
     }
