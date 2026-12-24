@@ -82,7 +82,7 @@ trait Outline: Send {
 }
 
 /// The distance from a point to the segment between two others, which may be the same point.
-fn to_segment([x, y]: [f32; 2], from: [f32; 2], to: [f32; 2]) -> f32 {
+pub(super) fn to_segment([x, y]: [f32; 2], from: [f32; 2], to: [f32; 2]) -> f32 {
     let [dx, dy] = [to[0] - from[0], to[1] - from[1]];
     let (px, py) = (x - from[0], y - from[1]);
     let length_squared = dx * dx + dy * dy;
