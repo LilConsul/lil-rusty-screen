@@ -1,13 +1,16 @@
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use lrs_lcd::Display;
 use lrs_sensors::Sensors;
-use lrs_theme::{Patch, Scene};
+use lrs_theme::{Patch, Scene, first_step};
 
+use crate::WARM_UP;
 use crate::dark::Dark;
-use crate::{WARM_UP, warn_missing};
+use crate::setup::warn_missing;
+
+const SHIFT_EVERY: Duration = Duration::from_secs(3 * 60);
 
 pub struct Show<'a> {
     pub sensors: &'a Sensors,
@@ -27,6 +30,18 @@ pub struct Shift {
     pub every: Duration,
     /// Where the walk starts.
     pub step: u64,
+}
+
+impl Shift {
+    pub fn now() -> Self {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default();
+        Self {
+            every: SHIFT_EVERY,
+            step: first_step(now, SHIFT_EVERY),
+        }
+    }
 }
 
 impl Show<'_> {

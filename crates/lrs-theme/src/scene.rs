@@ -967,8 +967,16 @@ pub(crate) mod tests {
 
     #[test]
     fn taking_over_reproduces_the_new_theme() {
-        let mut random = random(0x51F1_5EED);
-        for round in 0..200 {
+        std::thread::scope(|scope| {
+            for seed in [0x51F1_5EED, 0x0BAD_CAFE, 0x1234_5678, 0x9E37_79B9] {
+                scope.spawn(move || take_over_at_random(seed, 50));
+            }
+        });
+    }
+
+    fn take_over_at_random(seed: u32, rounds: usize) {
+        let mut random = random(seed);
+        for round in 0..rounds {
             let mut scenes = Vec::new();
             for _ in 0..2 {
                 let mut elements = overlapping();

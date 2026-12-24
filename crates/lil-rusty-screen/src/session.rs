@@ -1,10 +1,10 @@
 //! Learns from Windows about sleep, monitors turned off, locking and shutdown.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use lrs_control::OffWhen;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{POWERBROADCAST_SETTING, RegisterPowerSettingNotification};
@@ -27,14 +27,12 @@ use crate::{log, stop};
 const SUSPEND_LIMIT: Duration = Duration::from_millis(1800);
 
 static DARK: Dark = Dark::new();
-static KEEP_ON: AtomicBool = AtomicBool::new(false);
 
 /// Needs `stop::install` first: it shares the waker.
-/// With `keep_on`, only the end of the session turns the display off.
-pub fn watch(keep_on: bool) -> &'static Dark {
-    KEEP_ON.store(keep_on, Ordering::Release);
+pub fn watch(off_when: OffWhen) -> &'static Dark {
+    DARK.follow(off_when);
     if let Err(error) = start_window().and_then(follow_monitors) {
-        log(&format!(
+        log::line(&format!(
             "warning: the display may not follow sleep, locking and shutdown: {error}"
         ));
     }
@@ -118,9 +116,7 @@ unsafe extern "system" fn on_message(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let keep_on = KEEP_ON.load(Ordering::Acquire);
     match (message, wparam.0 as u32) {
-        (WM_POWERBROADCAST | WM_WTSSESSION_CHANGE, _) if keep_on => {}
         (WM_POWERBROADCAST, PBT_APMSUSPEND) => {
             set(Reason::Suspended, true);
             DARK.wait_confirmed(SUSPEND_LIMIT);
@@ -204,8 +200,17 @@ mod tests {
         monitors(2);
         assert!(!DARK.is_wanted());
 
-        KEEP_ON.store(true, Ordering::Release);
+        DARK.follow(OffWhen {
+            sleep: false,
+            locked: false,
+            monitors_off: false,
+        });
         send(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK);
+        assert!(!DARK.is_wanted());
+        // An unwanted reason does not delay sleep.
+        let started = Instant::now();
+        send(WM_POWERBROADCAST, PBT_APMSUSPEND);
+        assert!(started.elapsed() < Duration::from_millis(100));
         assert!(!DARK.is_wanted());
     }
 }

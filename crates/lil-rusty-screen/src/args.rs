@@ -1,8 +1,6 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-const DEFAULT_BRIGHTNESS: u8 = 20;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Live,
@@ -24,7 +22,7 @@ pub struct Args {
 pub struct DisplayArgs {
     pub task: Task,
     pub port: Option<String>,
-    pub brightness: u8,
+    pub brightness: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,12 +49,14 @@ Usage: lil-rusty-screen [--list | --json] [--fake] [--gpu-power] [--ping <host>]
   --gpu-power           also read the NVIDIA GPU power in watts (loads NVML, ~20 MB more memory)
   --ping <host>         also measure latency to <host>
   --theme <folder>      show a theme on the display
-  --port <COMx>         the display's serial port, found by itself if not given
+  --port <COMx>         the display's serial port, found by itself by default
   --brightness <0-100>  display brightness, 20 by default
   --keep-on             leave the display on while Windows sleeps, is locked or turns its monitors off
   --no-shift            do not move the picture a little every few minutes against image retention
   --preview <file.png>  write one frame of the theme to a file and exit; needs no display
-  --refresh <minutes>   cycle colors on the display to fade traces of an old picture";
+  --refresh <minutes>   cycle colors on the display to fade traces of an old picture
+
+--theme takes what is not given here from %APPDATA%\\lil-rusty-screen\\config.toml";
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut mode = None;
@@ -164,7 +164,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         Some(task) => Some(DisplayArgs {
             task,
             port,
-            brightness: brightness.unwrap_or(DEFAULT_BRIGHTNESS),
+            brightness,
         }),
         None => {
             let orphan = [
@@ -295,7 +295,7 @@ mod tests {
                     no_shift: false,
                 },
                 port: None,
-                brightness: 20,
+                brightness: None,
             })
         );
     }
@@ -324,7 +324,7 @@ mod tests {
                     no_shift: true,
                 },
                 port: Some("COM7".into()),
-                brightness: 100,
+                brightness: Some(100),
             })
         );
     }
@@ -378,7 +378,7 @@ mod tests {
         let expected = DisplayArgs {
             task: Task::Refresh(Duration::from_secs(1800)),
             port: Some("COM7".into()),
-            brightness: 20,
+            brightness: None,
         };
         assert_eq!(args.display, Some(expected));
         for value in ["0", "1441", "-1", "x"] {

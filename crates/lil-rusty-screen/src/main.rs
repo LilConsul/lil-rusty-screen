@@ -1,31 +1,25 @@
 mod args;
 mod console;
-mod dark;
 mod format;
 mod refresh;
-mod session;
-mod show;
-mod stop;
 
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-use lrs_lcd::{Display, Model, Size};
+use lil_rusty_screen::setup::Link;
+use lil_rusty_screen::show::{Shift, Show};
+use lil_rusty_screen::{RECONNECT, WARM_UP, log, session, setup, show, stop};
+use lrs_control::{Config, Loaded, OffWhen, Paths};
 use lrs_sensors::collectors::fake::Fake;
-use lrs_sensors::{Collector, Options, Sensors, Snapshot, default_collectors, only_for};
-use lrs_theme::{ANIMATION, Scene, Theme, first_step};
+use lrs_sensors::{Collector, Options, Sensors, default_collectors};
+use lrs_theme::{ANIMATION, Scene};
 
 use args::{Args, DisplayArgs, Mode, Task};
-use show::{Shift, Show};
 
-/// Rates need two samples, and the slowest such collector (`processes`) samples every 2 s.
-const WARM_UP: Duration = Duration::from_secs(3);
 const REFRESH: Duration = Duration::from_secs(1);
-const RECONNECT: Duration = Duration::from_secs(2);
-const SHIFT_EVERY: Duration = Duration::from_secs(3 * 60);
 const TRIM_EVERY: u32 = 30;
 
 fn main() -> ExitCode {
@@ -40,17 +34,11 @@ fn main() -> ExitCode {
     let result = match &args.display {
         Some(display) => match &display.task {
             Task::Theme {
-                folder,
-                preview,
-                keep_on,
-                no_shift,
-            } => {
-                let shift = (!no_shift).then(first_shift);
-                show_theme(&args, display, folder, preview.as_deref(), *keep_on, shift)
-            }
+                folder, preview, ..
+            } => show_theme(&args, folder, preview.as_deref()),
             Task::Refresh(duration) => refresh_display(display, *duration),
         },
-        None => match run(&Sensors::start(collectors(&args, None)), args.mode) {
+        None => match run(&Sensors::start(all_collectors(&args)), args.mode) {
             // A closed pipe (`| head`) is a normal way to stop.
             Err(err) if err.kind() != io::ErrorKind::BrokenPipe => Err(err.to_string()),
             _ => Ok(()),
@@ -65,30 +53,24 @@ fn main() -> ExitCode {
     }
 }
 
-fn show_theme(
-    args: &Args,
-    display: &DisplayArgs,
-    folder: &Path,
-    preview_file: Option<&Path>,
-    keep_on: bool,
-    shift: Option<Shift>,
-) -> Result<(), String> {
-    let (model, scene) = load_scene(folder)?;
-    let sensors = Sensors::start(collectors(args, Some(&scene)));
+fn show_theme(args: &Args, folder: &Path, preview_file: Option<&Path>) -> Result<(), String> {
+    let config = with_flags(user_config(), args);
+    let (link, scene) = setup::load(folder, &config)?;
+    let collectors = setup::collectors(&config, &scene, args.fake, args.gpu_power);
+    let sensors = Sensors::start(collectors);
     if let Some(file) = preview_file {
         return preview(&sensors, scene, file).map_err(|err| format!("{}: {err}", file.display()));
     }
 
-    let landscape = scene.landscape();
     let stop = stop::install(sensors.waker());
     Show {
         sensors: &sensors,
         scene,
-        connect: &mut || connect(model, display, landscape),
+        connect: &mut || setup::connect(&link, config.brightness),
         stop,
-        dark: session::watch(keep_on),
-        shift,
-        log: &mut log,
+        dark: session::watch(config.off_when),
+        shift: config.pixel_shift.then(Shift::now),
+        log: &mut log::line,
         retry: RECONNECT,
     }
     .run();
@@ -96,14 +78,52 @@ fn show_theme(
     Ok(())
 }
 
-fn first_shift() -> Shift {
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default();
-    Shift {
-        every: SHIFT_EVERY,
-        step: first_step(now, SHIFT_EVERY),
+/// The defaults, if the file has mistakes.
+fn user_config() -> Config {
+    let loaded = Paths::user()
+        .map_err(|err| err.to_string())
+        .and_then(|paths| {
+            Config::load(&paths.config(), &setup::model_names()).map_err(|err| err.to_string())
+        });
+    match loaded {
+        Ok(Loaded { config, warnings }) => {
+            for warning in warnings {
+                log::line(&format!("warning: config.toml: {warning}"));
+            }
+            config
+        }
+        Err(message) => {
+            log::line(&format!("warning: {message}; using the default settings"));
+            Config::default()
+        }
     }
+}
+
+fn with_flags(mut config: Config, args: &Args) -> Config {
+    if args.ping.is_some() {
+        config.ping.clone_from(&args.ping);
+    }
+    let Some(display) = &args.display else {
+        return config;
+    };
+    if display.port.is_some() {
+        config.port.clone_from(&display.port);
+    }
+    config.brightness = display.brightness.unwrap_or(config.brightness);
+    if let Task::Theme {
+        keep_on, no_shift, ..
+    } = display.task
+    {
+        if keep_on {
+            config.off_when = OffWhen {
+                sleep: false,
+                locked: false,
+                monitors_off: false,
+            };
+        }
+        config.pixel_shift &= !no_shift;
+    }
+    config
 }
 
 fn refresh_display(args: &DisplayArgs, duration: Duration) -> Result<(), String> {
@@ -112,23 +132,29 @@ fn refresh_display(args: &DisplayArgs, duration: Duration) -> Result<(), String>
         .iter()
         .find(|model| matches!(model.find(), Ok(Some(_))))
         .unwrap_or(&models[0]);
-    let display = connect(model, args, false).map_err(|err| match err.kind() {
+    let link = Link {
+        model,
+        port: args.port.clone(),
+        landscape: false,
+    };
+    let brightness = args.brightness.unwrap_or(Config::default().brightness);
+    let display = setup::connect(&link, brightness).map_err(|err| match err.kind() {
         io::ErrorKind::NotFound => "display not found: is it plugged in?".into(),
         _ => show::describe(&err),
     })?;
     // Without collectors, only a stop ends a wait early.
     let sensors = Sensors::start(Vec::new());
     let stop = stop::install(sensors.waker());
-    log(&format!(
+    log::line(&format!(
         "cycling colors for {} min, press Ctrl+C to stop",
         duration.as_secs() / 60
     ));
     refresh::run(
         display,
-        &mut || connect(model, args, false),
+        &mut || setup::connect(&link, brightness),
         duration,
         stop,
-        &mut log,
+        &mut log::line,
         |time| {
             let _ = sensors.wait(0, Some(time));
         },
@@ -137,110 +163,24 @@ fn refresh_display(args: &DisplayArgs, duration: Duration) -> Result<(), String>
     Ok(())
 }
 
-/// Unlike `eprintln!`, does not panic when stderr is closed.
-fn log(message: &str) {
-    let _ = writeln!(io::stderr(), "{message}");
-}
-
-fn connect(model: &Model, args: &DisplayArgs, landscape: bool) -> io::Result<Box<dyn Display>> {
-    let port = match &args.port {
-        Some(port) => port.clone(),
-        None => model.find()?.ok_or(io::ErrorKind::NotFound)?,
-    };
-    let mut display = model
-        .open(&port, landscape)
-        .map_err(|err| explain_busy(err, &port))?;
-    display.set_brightness(args.brightness)?;
-    display.set_screen(true)?;
-    Ok(display)
-}
-
-fn explain_busy(error: io::Error, port: &str) -> io::Error {
-    match error.kind() {
-        kind @ io::ErrorKind::PermissionDenied => io::Error::new(
-            kind,
-            format!("{port} is used by another program; another monitor may be running"),
-        ),
-        _ => error,
-    }
-}
-
-fn collectors(args: &Args, scene: Option<&Scene>) -> Vec<Box<dyn Collector>> {
+fn all_collectors(args: &Args) -> Vec<Box<dyn Collector>> {
     if args.fake {
         return vec![Box::new(Fake::new())];
     }
     let mut options = Options::default();
     options.gpu_power_watts = args.gpu_power;
     options.ping_target = args.ping.clone();
-    let all = default_collectors(&options);
-    match scene {
-        Some(scene) => only_for(all, scene.sensors()),
-        None => all,
-    }
-}
-
-fn load_scene(folder: &Path) -> Result<(&'static Model, Scene), String> {
-    let theme = Theme::load(folder, &system_fonts()).map_err(|err| err.to_string())?;
-    let model = choose(
-        lrs_lcd::models(),
-        theme.size,
-        |model| model.info.size,
-        |model| matches!(model.find(), Ok(Some(_))),
-    )?;
-    let scene = Scene::new(theme, model.info).map_err(|err| err.to_string())?;
-    Ok((model, scene))
-}
-
-fn system_fonts() -> PathBuf {
-    let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
-    Path::new(&windows).join("Fonts")
-}
-
-/// The first connected model that the theme fits, else the first that it fits.
-fn choose<T>(
-    models: &[T],
-    theme: Size,
-    size: impl Fn(&T) -> Size,
-    connected: impl Fn(&T) -> bool,
-) -> Result<&T, String> {
-    let turned = Size {
-        width: theme.height,
-        height: theme.width,
-    };
-    let mut fitting = models
-        .iter()
-        .filter(|model| [theme, turned].contains(&size(model)));
-    let first = fitting.clone().next();
-    fitting
-        .find(|model| connected(model))
-        .or(first)
-        .ok_or_else(|| {
-            let name = |size: Size| format!("{}x{}", size.width, size.height);
-            let mut supported: Vec<_> = models.iter().map(|model| name(size(model))).collect();
-            supported.dedup();
-            format!(
-                "the theme is {}, but the supported displays are {}",
-                name(theme),
-                supported.join(", ")
-            )
-        })
+    default_collectors(&options)
 }
 
 fn preview(sensors: &Sensors, mut scene: Scene, file: &Path) -> io::Result<()> {
     thread::sleep(WARM_UP);
     let now = Instant::now();
     let snapshot = sensors.snapshot();
-    warn_missing(&scene, &snapshot, &mut log);
+    setup::warn_missing(&scene, &snapshot, &mut log::line);
     scene.set_values(&snapshot, now);
     scene.render(now + ANIMATION);
     scene.frame().write_png(file)
-}
-
-fn warn_missing(scene: &Scene, snapshot: &Snapshot, log: &mut dyn FnMut(&str)) {
-    let missing = scene.missing(snapshot);
-    if !missing.is_empty() {
-        log(&format!("warning: no such sensor: {}", missing.join(", ")));
-    }
 }
 
 fn run(sensors: &Sensors, mode: Mode) -> io::Result<()> {
@@ -300,71 +240,49 @@ fn draw(lines: &[String]) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    fn default_theme() -> Scene {
-        let theme = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes/default");
-        let theme = Theme::load(&theme, &system_fonts()).unwrap();
-        Scene::new(theme, lrs_lcd::models()[0].info).unwrap()
-    }
-
     #[test]
-    fn default_theme_loads() {
-        assert!(!default_theme().landscape());
-    }
-
-    #[test]
-    fn default_theme_needs_three_collectors() {
-        let names = |flags: &[&str], scene: Option<&Scene>| -> Vec<&'static str> {
-            let args = args::parse(flags.iter().map(|&flag| flag.to_owned())).unwrap();
-            collectors(&args, scene).iter().map(|c| c.name()).collect()
+    fn flags_win_over_the_config() {
+        let config = Config {
+            port: Some("COM9".into()),
+            brightness: 50,
+            ping: Some("a".into()),
+            ..Config::default()
         };
-        let scene = default_theme();
-        assert_eq!(names(&["--fake"], Some(&scene)), ["fake"]);
+        let with = |flags: &[&str]| {
+            let flags = ["--theme", "x"].iter().chain(flags);
+            let args = args::parse(flags.map(|&flag| flag.to_owned())).unwrap();
+            with_flags(config.clone(), &args)
+        };
+        assert_eq!(with(&[]), config);
+        let flags = ["--port", "COM3", "--brightness", "5", "--ping", "b"];
+        let expected = Config {
+            port: Some("COM3".into()),
+            brightness: 5,
+            ping: Some("b".into()),
+            ..config.clone()
+        };
+        assert_eq!(with(&flags), expected);
+        let expected = Config {
+            off_when: OffWhen {
+                sleep: false,
+                locked: false,
+                monitors_off: false,
+            },
+            pixel_shift: false,
+            ..config.clone()
+        };
+        assert_eq!(with(&["--keep-on", "--no-shift"]), expected);
+    }
+
+    #[test]
+    fn the_table_has_every_collector() {
+        let names = |flags: &[&str]| -> Vec<&'static str> {
+            let args = args::parse(flags.iter().map(|&flag| flag.to_owned())).unwrap();
+            all_collectors(&args).iter().map(|c| c.name()).collect()
+        };
         let everything = default_collectors(&Options::default());
         let everything: Vec<_> = everything.iter().map(|c| c.name()).collect();
-        assert_eq!(names(&[], None), everything);
-        assert_eq!(names(&[], Some(&scene)), ["cpu", "memory", "gpu"]);
-    }
-
-    #[test]
-    fn missing_sensors_are_one_warning() {
-        let mut messages = Vec::new();
-        warn_missing(&default_theme(), &Snapshot::default(), &mut |message| {
-            messages.push(message.to_owned());
-        });
-        let [message] = &messages[..] else {
-            panic!("{messages:?}");
-        };
-        assert!(message.contains("cpu/load/total") && message.contains("memory/total"));
-    }
-
-    #[test]
-    fn busy_port_is_named() {
-        let error = explain_busy(io::ErrorKind::PermissionDenied.into(), "COM7");
-        assert_eq!(
-            error.to_string(),
-            "COM7 is used by another program; another monitor may be running"
-        );
-        let other = explain_busy(io::ErrorKind::TimedOut.into(), "COM7");
-        assert_eq!(other.kind(), io::ErrorKind::TimedOut);
-    }
-
-    #[test]
-    fn model_choice() {
-        let size = |width, height| Size { width, height };
-        let models = [
-            (size(100, 200), true),
-            (size(320, 480), false),
-            (size(320, 480), true),
-        ];
-        let chosen = |models: &[(Size, bool)], theme| {
-            choose(models, theme, |model| model.0, |model| model.1).copied()
-        };
-        assert_eq!(chosen(&models, size(320, 480)), Ok(models[2]));
-        assert_eq!(chosen(&models, size(480, 320)), Ok(models[2]));
-        assert_eq!(chosen(&models[..2], size(320, 480)), Ok(models[1]));
-        assert_eq!(
-            chosen(&models, size(10, 20)).unwrap_err(),
-            "the theme is 10x20, but the supported displays are 100x200, 320x480"
-        );
+        assert_eq!(names(&[]), everything);
+        assert_eq!(names(&["--fake"]), ["fake"]);
     }
 }
