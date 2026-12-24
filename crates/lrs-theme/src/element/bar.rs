@@ -3,7 +3,7 @@ use std::time::Instant;
 use lrs_lcd::{Rect, Size};
 use lrs_sensors::Snapshot;
 
-use super::meter::{COLOR, METERS, Meter, RANGE, SENSOR, TRACK};
+use super::meter::{COLOR, DIRECTION, Direction, METERS, Meter, RANGE, SENSOR, TRACK};
 use super::property::ROTATION;
 use super::{
     Area, Control, Element, ElementKind, Property, Role, Selection, Values, on_screen, relative,
@@ -38,33 +38,13 @@ pub(super) const KIND: ElementKind = ElementKind {
         RANGE,
         COLOR,
         TRACK,
-        Property {
-            key: "direction",
-            name: "Direction",
-            control: Control::Choice(&[
-                ("right", "Right"),
-                ("left", "Left"),
-                ("up", "Up"),
-                ("down", "Down"),
-            ]),
-            role: Role::Plain,
-            default: Some(r#""right""#),
-            initial: None,
-        },
+        DIRECTION,
         ROTATION,
     ],
     build,
     check: None,
     group: Some(&METERS),
 };
-
-/// The way the bar grows.
-enum Direction {
-    Right,
-    Left,
-    Up,
-    Down,
-}
 
 struct Bar {
     meter: Meter,
@@ -147,13 +127,7 @@ fn build(
     screen: Size,
 ) -> Result<Box<dyn Element>, ThemeError> {
     let (at, size) = (values.position("at"), values.size("size"));
-    let direction = match values.choice("direction") {
-        "right" => Direction::Right,
-        "left" => Direction::Left,
-        "up" => Direction::Up,
-        "down" => Direction::Down,
-        other => unreachable!("{other} is not described"),
-    };
+    let direction = Direction::read(values);
     let length = match direction {
         Direction::Right | Direction::Left => size.width,
         Direction::Up | Direction::Down => size.height,

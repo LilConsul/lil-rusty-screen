@@ -5,6 +5,7 @@ mod image;
 mod meter;
 pub(crate) mod property;
 mod ring;
+mod segments;
 mod shapes;
 mod text;
 
@@ -61,6 +62,7 @@ pub fn element_kinds() -> &'static [ElementKind] {
         text::KIND,
         bar::KIND,
         ring::KIND,
+        segments::KIND,
         image::KIND,
         shapes::rectangle::KIND,
         shapes::ellipse::KIND,

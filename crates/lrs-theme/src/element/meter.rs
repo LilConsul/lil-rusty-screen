@@ -49,6 +49,41 @@ pub(super) const TRACK: Property = Property {
     initial: Some(r##""#222734""##),
 };
 
+pub(super) const DIRECTION: Property = Property {
+    key: "direction",
+    name: "Direction",
+    control: Control::Choice(&[
+        ("right", "Right"),
+        ("left", "Left"),
+        ("up", "Up"),
+        ("down", "Down"),
+    ]),
+    role: Role::Plain,
+    default: Some(r#""right""#),
+    initial: None,
+};
+
+/// The way the filled part grows.
+#[derive(Clone, Copy)]
+pub(super) enum Direction {
+    Right,
+    Left,
+    Up,
+    Down,
+}
+
+impl Direction {
+    pub fn read(values: &Values) -> Self {
+        match values.choice(DIRECTION.key) {
+            "right" => Self::Right,
+            "left" => Self::Left,
+            "up" => Self::Up,
+            "down" => Self::Down,
+            other => unreachable!("{other} is not described"),
+        }
+    }
+}
+
 /// A sensor's value on its way along a number of steps, one for each pixel.
 pub(super) struct Meter {
     sensor: String,
