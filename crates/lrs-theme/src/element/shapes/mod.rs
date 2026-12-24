@@ -79,7 +79,7 @@ const ROTATION: Property = Property {
 
 trait Outline: Send {
     /// `x` and `y` are from the top left of the box before turning. A turned shape also asks about
-    /// points up to a pixel or two outside the box.
+    /// points well outside the box, up to the corners of its bounds.
     fn edges(&self, x: f32, y: f32) -> Edges;
 
     /// Relative to the box.
