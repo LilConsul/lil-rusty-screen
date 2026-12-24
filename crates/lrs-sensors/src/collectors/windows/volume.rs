@@ -101,7 +101,7 @@ fn volume_name(label: &str, letter: char) -> String {
 }
 
 fn usage(used: u64, total: u64) -> Option<f64> {
-    (total > 0).then(|| used as f64 / total as f64 * 100.0)
+    (total > 0).then_some(used as f64 / total as f64 * 100.0)
 }
 
 impl Collector for VolumeCollector {

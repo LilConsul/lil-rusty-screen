@@ -91,11 +91,11 @@ impl WindowsGpu {
             load_percent: counters.and_then(|c| c.utilization_percent(self.luid)),
             temperature_c: self
                 .has_temperature()
-                .then(|| perf.temperature_deci_c as f32 / 10.0),
+                .then_some(perf.temperature_deci_c as f32 / 10.0),
             fan_rpm: self.has_fan().then_some(perf.fan_rpm),
             power_watts: None,
             power_percent: (perf.power_deci_percent > 0)
-                .then(|| perf.power_deci_percent as f32 / 10.0),
+                .then_some(perf.power_deci_percent as f32 / 10.0),
             core_clock_mhz: self
                 .adapter
                 .core_frequency_hz()
