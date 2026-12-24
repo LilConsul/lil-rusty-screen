@@ -222,7 +222,7 @@ can be added on the right. Properties are always visible under the list **(call)
 - **Right, top:** element kinds, then every sensor grouped by device, with live values and a search
   field. The list comes from the sensor catalog.
 - **Dropping a sensor** creates a text with its value. *Turn into a bar* converts it when the sensor
-  is a number.
+  is a number, and likewise for later kinds that show one sensor.
 - **Costly sensors** (GPU power) are listed without loading them, with their cost: `+20 MB`. For this
   `lrs-sensors` names its optional sensors and their cost, on PCs that can have them. Both programs
   load such a sensor only while the shown theme uses it.
@@ -269,24 +269,78 @@ Changes are saved and applied at once; there is no Save button here. *Start with
 `config.toml`, because Windows itself stores it (the `Run` key of the current user); the switch shows
 the real state, including when the user turned it off in Task Manager.
 
-## How the editor stays independent of element kinds
+## Element kinds are plug-in points
 
-`lrs-theme` describes every element kind: its key and English name, and for each property the key,
-English name, type, default and limits. Property types: text with sensors, number, color, choice,
-sensor, number or sensor, image file, font, position, size. The description also says which property
-is moved by dragging and which by the resize handle.
+The owner wants to invent new kinds of elements later and have the editor offer them without real
+changes to it. So an element kind becomes an interface in `lrs-theme`, listed in one place, the way
+display models already are in `lrs-lcd` (`Display` and `models()`).
 
-The editor uses only these descriptions:
+Today a kind is spread over about ten `match` arms in `theme.rs` and `scene.rs`. After this change it
+is one file and one line in the list. The names below are a sketch, not a requirement:
 
-- the list of kinds, the properties panel and the defaults of a new element come from them;
-- it edits the theme as a TOML document, setting keys of a table, and never as Rust types per kind;
-- the preview gives the text of that document to the same loader and `Scene` that the monitor uses;
-- `Scene` reports the bounds of every element, for selecting, snapping and handles. Overlapping
-  elements: the topmost one is selected.
+```rust
+/// What a kind is: read by the theme loader and by the editor.
+pub struct Kind {
+    pub key: &'static str,                  // "bar", the `type` in theme.toml
+    pub name: &'static str,                 // "Bar"
+    pub properties: &'static [Property],
+    pub build: fn(&Values, &mut Assets) -> Result<Box<dyn Element>, ThemeError>,
+}
 
-A new kind therefore needs code in `lrs-theme` only. A new property **type**, such as a gradient, also
-needs a control in the editor. A test in `lrs-theme` checks that descriptions and the loader agree:
-every kind built from its defaults loads (an image also needs a file), and every key the loader accepts is described.
+pub struct Property {
+    pub key: &'static str,                  // "color"
+    pub name: &'static str,                 // "Color"
+    pub control: Control,                   // Color, Sensor, Number { min, max }, Choice(..), ...
+    pub default: Option<&'static str>,      // `None`: the user must give it
+    pub role: Role,                         // Plain, Position (dragging), Size (the handle)
+}
+
+/// One element on the screen: used only by `Scene`.
+pub trait Element {
+    fn sensors(&self) -> Vec<String>;
+    fn set_values(&mut self, snapshot: &Snapshot, now: Instant);
+    fn advance(&mut self, now: Instant) -> Option<Rect>;   // what has to be drawn again
+    fn is_moving(&self) -> bool;
+    fn bounds(&self) -> Rect;                              // for selecting and snapping
+    fn draw(&self, target: &mut Frame, area: Rect);
+}
+
+pub fn kinds() -> &'static [Kind];
+```
+
+**One description, two readers.** The loader checks a theme against `properties`: unknown and missing
+keys, types and limits, with the line of the mistake as today. The editor builds its controls from the
+same list. They cannot disagree, because there is no second list.
+
+**What the editor does with it**
+
+- The list of kinds, the properties panel and the defaults of a new element come from `kinds()`.
+- It edits the theme as a TOML document, setting keys of a table, and never names a kind in its code.
+  Dropping a sensor uses the first kind that has a text property, and *Turn into ...* offers every
+  kind with a required sensor property.
+- The preview gives the text of that document to the same loader and `Scene` that the monitor uses, so
+  a new kind is drawn correctly without the editor knowing how.
+- Overlapping elements: the topmost one is selected.
+
+**What a new element costs**
+
+| New in the core | Change in the editor |
+|---|---|
+| A kind that uses existing controls | None |
+| A property on an existing kind | None |
+| A new sensor or display model | None |
+| A new sort of control, such as a gradient | That one control, then every kind can use it |
+
+Controls in the first version: text with sensors, number, color, choice, switch, sensor, number or
+sensor, image file, font, position, size. A control the editor does not know is shown as a plain text
+field **(call)**, so an unusual element can still be edited before it gets a proper one.
+
+**Limits.** Kinds are compiled in: the monitor and the editor are built and shipped together, and a new
+kind reaches both with the next build. Loading elements from separate files while running is not
+planned; the interface leaves room for a kind that runs a script, if that is ever wanted.
+
+Tests: every kind built from its defaults loads and draws inside its bounds (an image also needs a
+file), and a kind that exists only in a test is listed, edited, saved and drawn by the editor's code.
 
 **Additions to the theme format**
 
@@ -343,7 +397,7 @@ Two stages, each with its own plan and pull request:
 1. **Core:** `config.toml`, applying changes while running, switching scenes by difference, the
    monitor program with its tray icon, and the channel. Useful alone: settings and themes edited by
    hand apply at once.
-2. **Editor:** element descriptions, bounds and image size in `lrs-theme`, then the three pages.
+2. **Editor:** the element interface and image size in `lrs-theme`, then the three pages.
 
 The pixel shift work changes the same files (`scene.rs`, `show.rs`, `args.rs`) and is not on `main`
 yet. Stage 1 starts from `main` after it is merged, or takes on the conflicts knowingly.
@@ -380,7 +434,8 @@ the new crates and commands.
   theme. This is the most important test of stage 1.
 - **Channel:** both ends in one test without a display: draft, disconnect, bad theme, version mismatch,
   an oversized message.
-- **Descriptions:** agree with the loader, as described above.
+- **Element kinds:** the tests named in "Element kinds are plug-in points", and the existing theme
+  tests pass unchanged in meaning after the move to the interface.
 - **Editing:** add, move, resize, undo and save are plain functions on the document, tested without a
   window. Only a few tests open one, headless.
 - **Languages:** every key used in the code exists in the English file.
