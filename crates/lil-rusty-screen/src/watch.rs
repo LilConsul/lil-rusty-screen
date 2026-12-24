@@ -40,6 +40,8 @@ pub fn start(paths: &Paths, mut changed: impl FnMut() + Send + 'static) -> io::R
                 log::line(&format!(
                     "warning: changed files need a restart from now on: {error}"
                 ));
+                // Tells what is wrong now: the log may be gone with the folder.
+                changed();
                 return;
             }
             changed();
@@ -248,5 +250,13 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
         assert!(rig.calls() > 0);
+    }
+
+    #[test]
+    fn a_deleted_data_folder_is_reported() {
+        let rig = Rig::new("deleted");
+        rig.expect_call("the removal", || {
+            fs::remove_dir_all(&rig.folder.0).unwrap();
+        });
     }
 }
