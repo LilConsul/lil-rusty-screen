@@ -3,7 +3,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 /// Raised when an older program could not read the messages any more. `hello`, `stop` and their
 /// answers keep their form for ever, so that programs of different versions can part.
@@ -28,9 +28,17 @@ pub enum Command {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Problem {
+    #[serde(serialize_with = "lossy")]
     pub file: Option<PathBuf>,
     pub line: Option<usize>,
     pub message: String,
+}
+
+/// A name that is no valid text must not keep the message from being sent.
+fn lossy<S: Serializer>(file: &Option<PathBuf>, serializer: S) -> Result<S::Ok, S::Error> {
+    file.as_ref()
+        .map(|file| file.to_string_lossy())
+        .serialize(serializer)
 }
 
 impl From<String> for Problem {
@@ -364,6 +372,22 @@ mod tests {
         ] {
             assert_eq!(display.to_string(), text);
         }
+    }
+
+    #[test]
+    fn a_file_whose_name_is_no_text_can_be_reported() {
+        use std::os::windows::ffi::OsStringExt;
+        let name = std::ffi::OsString::from_wide(&[0x61, 0xd800]);
+        let problem = Problem {
+            file: Some(name.into()),
+            line: None,
+            message: "m".into(),
+        };
+        let json = serde_json::to_string(&problem).unwrap();
+        assert_eq!(
+            json,
+            "{\"file\":\"a\u{fffd}\",\"line\":null,\"message\":\"m\"}"
+        );
     }
 
     #[test]

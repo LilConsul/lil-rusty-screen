@@ -29,14 +29,14 @@ use windows::Win32::System::Pipes::{
     PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, WaitNamedPipeW,
 };
 use windows::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent, WaitForMultipleObjects,
-    WaitForSingleObject,
+    CreateEventW, GetCurrentProcess, INFINITE, OpenProcess, OpenProcessToken, PROCESS_SYNCHRONIZE,
+    SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::core::{Error, HSTRING, PWSTR};
 
 use crate::message::MAX_MESSAGE;
 
-/// Read at once, and the size of the pipe's own buffers.
+/// Read at once, and what a client can write before the server reads.
 const CHUNK: usize = 16 * 1024;
 
 /// One end. Reading and writing may happen on two threads at once.
@@ -129,6 +129,7 @@ impl Pipe {
     }
 
     /// `line` has no line end. After an error the connection is useless: a part may be sent.
+    /// The server's end waits until the client has read all of it.
     pub fn write_line(&self, line: &str, limit: Duration) -> io::Result<()> {
         self.write(format!("{line}\n").as_bytes(), limit)
     }
@@ -155,6 +156,23 @@ impl Pipe {
         // SAFETY: the handle is open, and `id` is writable.
         unsafe { GetNamedPipeServerProcessId(raw(&self.handle), &mut id) }?;
         Ok(id)
+    }
+}
+
+/// Another program, to learn when it ends.
+pub(crate) struct Process(OwnedHandle);
+
+impl Process {
+    pub fn open(id: u32) -> io::Result<Self> {
+        // SAFETY: no preconditions.
+        let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, id) }?;
+        Ok(Self(owned(process)))
+    }
+
+    /// Whether it ended within `limit`.
+    pub fn wait(&self, limit: Duration) -> bool {
+        // SAFETY: the handle is open.
+        unsafe { WaitForSingleObject(raw(&self.0), milliseconds(limit)) == WAIT_OBJECT_0 }
     }
 }
 
@@ -300,7 +318,8 @@ fn create(name: &str, is_first: bool) -> io::Result<OwnedHandle> {
             mode,
             PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS,
             PIPE_UNLIMITED_INSTANCES,
-            CHUNK as u32,
+            // No buffer: what the server wrote is what the client read.
+            0,
             CHUNK as u32,
             0,
             Some(&attributes),
@@ -460,25 +479,29 @@ pub(crate) mod tests {
         assert!(writer.join().unwrap().is_err());
 
         let (a, b) = pair("a-byte-too-long");
-        let reader = read(&b);
-        a.write_line(&"x".repeat(MAX_MESSAGE), LIMIT).unwrap();
+        let reader = read(&a);
+        b.write_line(&"x".repeat(MAX_MESSAGE), LIMIT).unwrap();
         assert_eq!(kind(reader.join().unwrap()), ErrorKind::InvalidData);
     }
 
     #[test]
     fn bytes_that_are_no_text_are_an_error() {
         let (a, b) = pair("no-text");
-        a.write(b"\xff\n", LIMIT).unwrap();
-        assert_eq!(kind(b.read_line(&mut Vec::new())), ErrorKind::InvalidData);
+        b.write(b"\xff\n", LIMIT).unwrap();
+        assert_eq!(kind(a.read_line(&mut Vec::new())), ErrorKind::InvalidData);
     }
 
     #[test]
     fn a_write_to_a_silent_end_times_out() {
-        let (a, _b) = pair("silent");
-        let started = Instant::now();
-        let written = a.write_line(&"x".repeat(MAX_MESSAGE - 1), Duration::from_millis(100));
-        assert_eq!(kind(written), ErrorKind::TimedOut);
-        assert!(started.elapsed() < Duration::from_secs(2));
+        let (a, b) = pair("silent");
+        let long = "x".repeat(MAX_MESSAGE - 1);
+        // One byte is too much for the server's end, because it waits for the reader.
+        for (end, line) in [(&b, &*long), (&a, "")] {
+            let started = Instant::now();
+            let written = end.write_line(line, Duration::from_millis(100));
+            assert_eq!(kind(written), ErrorKind::TimedOut);
+            assert!(started.elapsed() < Duration::from_secs(2));
+        }
     }
 
     #[test]
