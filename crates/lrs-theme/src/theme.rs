@@ -167,11 +167,14 @@ struct RawImage {
 impl Theme {
     pub fn load(dir: &Path, system_fonts: &Path) -> Result<Self, ThemeError> {
         let file = dir.join("theme.toml");
-        let text = match fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(err) => return Err(ThemeError::new(&file, err)),
-        };
-        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let text = fs::read_to_string(&file).map_err(|err| ThemeError::new(&file, err))?;
+        Self::parse(&text, dir, system_fonts)
+    }
+
+    /// `text` is a `theme.toml`, `dir` the folder of its images and fonts.
+    pub fn parse(text: &str, dir: &Path, system_fonts: &Path) -> Result<Self, ThemeError> {
+        let file = dir.join("theme.toml");
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let error = |span: Option<Range<usize>>, reason: String| ThemeError {
             file: file.clone(),
             line: span.map(|span| 1 + text[..span.start].matches('\n').count()),
@@ -652,6 +655,110 @@ track = "#222734"
         assert!(message.contains("`range`"), "{message}");
         assert!(!message.contains("Limit"), "{message}");
         assert!(!message.contains("untagged"), "{message}");
+    }
+
+    const BAR: &str =
+        "type = \"bar\"\nsensor = \"a/b\"\nat = [0, 0]\nsize = [1, 1]\ncolor = \"#000000\"";
+    const TEXT: &str = "type = \"text\"\ntext = \"a\"\nat = [0, 0]\nfont = \"a.ttf\"\nfont_size = 1\n\
+                        color = \"#000000\"";
+    const IMAGE: &str = "type = \"image\"\npath = \"none.png\"\nat = [0, 0]";
+
+    #[test]
+    fn element_messages_are_exact() {
+        let folder = Folder::new("messages");
+        folder.file("fonts/a.ttf", "");
+        let add = |element: &str, line: &str| format!("{element}\n{line}");
+        for (element, expected) in [
+            (
+                add(BAR, "width = 1"),
+                "unknown field `width`, expected one of `sensor`, `at`, `size`, `range`, `color`, \
+                 `track`, `direction`",
+            ),
+            (
+                add(TEXT, "size = 1"),
+                "unknown field `size`, expected one of `text`, `at`, `align`, `font`, `font_size`, \
+                 `color`",
+            ),
+            (
+                add(IMAGE, "size = [1, 1]"),
+                "unknown field `size`, expected `path` or `at`",
+            ),
+            (BAR.replace("at = [0, 0]\n", ""), "missing field `at`"),
+            (BAR.replace("type = \"bar\"\n", ""), "missing `type`"),
+            (BAR.replace("\"bar\"", "5"), "`type` must be a string"),
+            (
+                BAR.replace("\"bar\"", "\"dial\""),
+                "unknown `type` \"dial\": expected \"text\", \"bar\" or \"image\"",
+            ),
+            (
+                BAR.replace("#000000", "#12"),
+                "bad color \"#12\": expected #rrggbb or #rrggbbaa",
+            ),
+            (
+                BAR.replace("\"#000000\"", "5"),
+                "invalid type: integer `5`, expected a string in `color`",
+            ),
+            (BAR.replace("[1, 1]", "[0, 1]"), "`size` must not be zero"),
+            (
+                BAR.replace("[1, 1]", "[1, -1]"),
+                "invalid value: integer `-1`, expected u16 in `size`",
+            ),
+            (
+                BAR.replace("[0, 0]", "\"x\""),
+                "invalid type: string \"x\", expected an array of length 2 in `at`",
+            ),
+            (
+                BAR.replace("[0, 0]", "[0, 0, 0]"),
+                "invalid length 3, expected fewer elements in array in `at`",
+            ),
+            (
+                BAR.replace("a/b", "nogroup"),
+                "\"nogroup\" is not a sensor id of the form <group>/<sensor>",
+            ),
+            (
+                add(BAR, "range = [0, inf]"),
+                "`range` limits must be finite",
+            ),
+            (
+                add(BAR, "range = [0, true]"),
+                "a number or a sensor id in `range`",
+            ),
+            (
+                add(BAR, "direction = \"in\""),
+                "unknown variant `in`, expected one of `right`, `left`, `up`, `down` in `direction`",
+            ),
+            (TEXT.replace("a.ttf", "b.ttf"), "file \"b.ttf\" not found"),
+            (
+                TEXT.replace("a.ttf", "../a.ttf"),
+                "\"../a.ttf\" is outside the theme folder",
+            ),
+            (
+                TEXT.replace("font_size = 1", "font_size = 0"),
+                "`font_size` must be above 0 and at most 1000",
+            ),
+            (
+                TEXT.replace("font_size = 1", "font_size = \"1\""),
+                "invalid type: string \"1\", expected f32 in `font_size`",
+            ),
+            (
+                TEXT.replace("text = \"a\"", "text = \"{\""),
+                "`{` without `}`; write `{{` to print a brace",
+            ),
+        ] {
+            let message = folder.error(&format!("{HEAD}[[element]]\n{element}\n"));
+            let (_, message) = message.split_once("theme.toml:4: ").unwrap();
+            assert_eq!(message, expected);
+        }
+    }
+
+    #[test]
+    fn text_is_parsed_without_a_file() {
+        let folder = Folder::new("parse");
+        folder.file("fonts/segoeuib.ttf", "");
+        let parse = |text| Theme::parse(text, &folder.dir(), &folder.fonts());
+        assert_eq!(parse(SPEC_EXAMPLE).unwrap().elements.len(), 3);
+        let message = parse("oops").unwrap_err().to_string();
+        assert!(message.contains("theme.toml:1: "), "{message}");
     }
 
     #[test]
