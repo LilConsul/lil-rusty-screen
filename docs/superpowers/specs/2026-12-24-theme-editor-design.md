@@ -30,7 +30,7 @@ Below, **monitor** is that light background program and **editor** is the new on
 - Editing themes with AI. The owner wants it later; see "Room for later".
 - Gauges, line graphs and spectrum elements. Shapes are designed in `2026-12-24-shapes-design.md`.
 - New display drivers; scaling a theme to another display size.
-- A layer list, grouping, multiple selection, rotation.
+- A layer list, grouping, multiple selection, turning of text, bars and images.
 - An installer, updates, sharing themes. Some sensor ids name one particular disk or network card,
   so a theme may need its sensors picked again on another PC.
 - Translations other than English.
@@ -217,6 +217,10 @@ all its pixels have been sent), and the current config or theme error.
 The owner approved this look from a clickable mockup: a dark window, the screen on the left, and what
 can be added on the right. Properties are always visible under the list **(call)**.
 
+**Figma is the model** for how the canvas and the properties panel look and behave: handles, number fields,
+and what Alt and Shift do. Where this document does not say how something works, do what Figma does. The
+two halves of the window stay as approved **(call)**.
+
 ### Editor page
 
 - **Right, top:** element kinds, then every sensor grouped by device, with live values and a search
@@ -237,6 +241,8 @@ can be added on the right. Properties are always visible under the list **(call)
 - **Rounding** uses round handles, drawn where the element says its corners are. Dragging one changes all
   corners; with Alt only that one, if the element has a radius for each. In the panel, one field sets all
   corners and a button opens four.
+- **Turning** starts just outside a corner of an element that can be turned; Shift keeps to steps of 15°. The
+  frame and its handles turn too, and resizing keeps the opposite corner in place. The panel has the angle.
 - **Keys:** arrows move by 1 pixel and Shift+arrows by 10, Delete, Ctrl+Z, Ctrl+Y, Ctrl+D to duplicate,
   Ctrl+S.
 - **A bad value** in a field, such as an unfinished `{cpu/lo`, is explained under the field. The
@@ -298,7 +304,7 @@ pub struct Property {
     pub name: &'static str,                 // "Color"
     pub control: Control,                   // Color, Sensor, Number { min, max }, Choice(..), ...
     pub default: Option<&'static str>,      // `None`: the user must give it
-    pub role: Role,                         // Plain, Move, Resize, Round (the corner handles)
+    pub role: Role,                         // Plain, Move, Resize, Round (the corners), Rotate
 }
 
 /// One element on the screen: used only by `Scene`.
