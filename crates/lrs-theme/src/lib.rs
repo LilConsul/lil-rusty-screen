@@ -7,6 +7,7 @@ pub mod format;
 mod frame;
 mod scene;
 mod shift;
+mod smooth;
 mod template;
 mod theme;
 

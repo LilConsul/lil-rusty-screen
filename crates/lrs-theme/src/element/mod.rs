@@ -3,6 +3,7 @@
 mod bar;
 mod image;
 pub(crate) mod property;
+mod shapes;
 mod text;
 
 use std::time::Instant;
@@ -48,7 +49,7 @@ pub struct Corner {
 }
 
 pub fn element_kinds() -> &'static [ElementKind] {
-    &[text::KIND, bar::KIND, image::KIND]
+    &[text::KIND, bar::KIND, image::KIND, shapes::rectangle::KIND]
 }
 
 /// One element on the screen. If its values name no sensor, it is drawn once and never changes.
