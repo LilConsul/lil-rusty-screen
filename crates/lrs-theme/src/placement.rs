@@ -28,14 +28,7 @@ impl Turn {
         Self { sine, cosine }
     }
 
-    pub fn is_upright(&self) -> bool {
-        self.sine == 0.0 && self.cosine == 1.0
-    }
-
     pub fn apply(&self, [x, y]: [f64; 2]) -> [f64; 2] {
-        if self.is_upright() {
-            return [x, y];
-        }
         [
             self.cosine * x - self.sine * y,
             self.sine * x + self.cosine * y,
@@ -63,6 +56,17 @@ impl Placement {
         let size = [f64::from(size.width), f64::from(size.height)];
         let center = [0, 1].map(|i| f64::from(at[i]) + size[i] / 2.0 + nudge);
         Self { center, turn, size }
+    }
+
+    /// 0, 360 and -360.
+    pub fn is_upright(&self) -> bool {
+        self.turn.sine == 0.0 && self.turn.cosine == 1.0
+    }
+
+    /// Distance from a point of the box to its edge, negative inside.
+    pub fn to_edge(&self, [x, y]: [f64; 2]) -> f32 {
+        let [width, height] = self.size;
+        (-x).max(x - width).max(-y).max(y - height) as f32
     }
 
     pub fn turn(&self, direction: [f64; 2]) -> [f64; 2] {
@@ -186,10 +190,24 @@ mod tests {
     #[test]
     fn full_turns_are_upright() {
         for degrees in [0.0, 360.0, -360.0] {
-            assert!(Turn::new(degrees).is_upright(), "{degrees}");
+            assert!(placed(degrees).is_upright(), "{degrees}");
         }
         for degrees in [90.0, -90.0, 180.0, 0.5] {
-            assert!(!Turn::new(degrees).is_upright(), "{degrees}");
+            assert!(!placed(degrees).is_upright(), "{degrees}");
+        }
+    }
+
+    #[test]
+    fn the_distance_to_the_edge_is_negative_inside() {
+        for (point, distance) in [
+            ([20.0, 5.0], -5.0),
+            ([1.0, 5.0], -1.0),
+            ([20.0, 9.0], -1.0),
+            ([40.0, 5.0], 0.0),
+            ([-3.0, 5.0], 3.0),
+            ([43.0, 14.0], 4.0),
+        ] {
+            assert_eq!(placed(30.0).to_edge(point), distance, "{point:?}");
         }
     }
 }

@@ -15,6 +15,7 @@ pub use property::{Control, Limit, Lowest, Property, Role, Values};
 
 use crate::assets::Assets;
 use crate::frame::{Frame, clip};
+use crate::placement::Placement;
 use crate::theme::ThemeError;
 
 /// Makes an element for a screen of the given size.
@@ -98,13 +99,7 @@ pub trait Element: Send {
     /// `None` if it shows nothing. By default the upright bounds and their center.
     fn selection(&self) -> Option<Selection> {
         let Area { at, size } = self.bounds()?;
-        let [left, top] = at.map(f64::from);
-        let [width, height] = [size.width, size.height].map(f64::from);
-        let [right, bottom] = [left + width, top + height];
-        Some(Selection {
-            corners: [[left, top], [right, top], [right, bottom], [left, bottom]],
-            pivot: [left + width / 2.0, top + height / 2.0],
-        })
+        Some(Placement::new(at, size, 0.0).selection())
     }
 }
 
@@ -151,11 +146,16 @@ pub(crate) mod tests {
 
     /// Builds the one element that `toml` describes, for a screen of 120x160.
     pub(crate) fn build(toml: &str) -> Box<dyn Element> {
+        build_in(Path::new(""), toml)
+    }
+
+    /// Like [`build`], with the files of the theme in `dir`.
+    pub(crate) fn build_in(dir: &Path, toml: &str) -> Box<dyn Element> {
         let toml = format!(
             "{HEAD}[[element]]\n{}",
             toml.trim_start_matches("[[element]]\n")
         );
-        let theme = Theme::parse(&toml, Path::new(""), &fonts()).unwrap();
+        let theme = Theme::parse(&toml, dir, &fonts()).unwrap();
         let ElementSpec { kind, values } = &theme.elements[0];
         (kind.build)(values, &mut Assets::default(), theme.size).unwrap()
     }
@@ -476,6 +476,15 @@ pub(crate) mod tests {
                 for (x, y) in drawn {
                     let is_inside = columns.contains(&x.into()) && rows.contains(&y.into());
                     assert!(is_inside, "{name} draws outside its bounds at ({x}, {y})");
+                }
+
+                if is_turnable {
+                    let corners = element.selection().unwrap().corners;
+                    let [dx, dy] = [0, 1].map(|i| corners[1][i] - corners[0][i]);
+                    let (sine, cosine) = f64::from(turn.unwrap_or(0)).to_radians().sin_cos();
+                    let length = dx.hypot(dy);
+                    let off = (dx - length * cosine).hypot(dy - length * sine);
+                    assert!(off < 1e-9 * length, "{name}: its selection is not turned");
                 }
 
                 if turn.is_none() {
