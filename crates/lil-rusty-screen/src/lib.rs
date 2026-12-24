@@ -9,6 +9,7 @@ pub mod session;
 pub mod setup;
 pub mod show;
 pub mod stop;
+pub mod tray;
 pub mod watch;
 
 /// Rates need two samples, and the slowest such collector (`processes`) samples every 2 s.

@@ -3,15 +3,18 @@
 #![windows_subsystem = "windows"]
 
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lil_rusty_screen::monitor::Monitor;
-use lil_rusty_screen::show::{Inbox, Show};
-use lil_rusty_screen::{RECONNECT, log, session, setup, stop, watch};
+use lil_rusty_screen::show::{Health, Inbox, Show};
+use lil_rusty_screen::{RECONNECT, log, session, setup, stop, tray, watch};
 use lrs_control::Paths;
 use lrs_sensors::Sensors;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+};
 use windows::core::w;
 
 const USAGE: &str = "\
@@ -31,6 +34,9 @@ fn main() -> ExitCode {
     if is_running() {
         return ExitCode::SUCCESS;
     }
+    // Otherwise Windows scales the menu up, and it is blurred. Best effort.
+    // SAFETY: no preconditions.
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     run(paths, fake);
     ExitCode::SUCCESS
 }
@@ -46,18 +52,27 @@ fn run(paths: Paths, fake: bool) {
     let stop = stop::install(sensors.waker());
     let dark = session::watch(monitor.off_when());
     let inbox = Arc::new(Inbox::default());
-    let monitor = Arc::new(Mutex::new(monitor));
+    let state = Arc::new(Mutex::new(State {
+        monitor,
+        health: Health::Waiting,
+    }));
     let reload = {
-        let (inbox, waker) = (Arc::clone(&inbox), sensors.waker());
+        let (state, inbox, waker) = (Arc::clone(&state), Arc::clone(&inbox), sensors.waker());
         move || {
-            let mut monitor = monitor.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(wanted) = monitor.reload() {
+            let mut state = lock(&state);
+            if let Some(wanted) = state.monitor.reload() {
                 inbox.put(wanted);
             }
-            dark.follow(monitor.off_when());
+            dark.follow(state.monitor.off_when());
             waker.wake();
+            state.show_in_tray();
         }
     };
+    if let Some(window) = session::window()
+        && let Err(error) = tray::show(window)
+    {
+        log::line(&format!("warning: no tray icon: {error}"));
+    }
     // Watching starts first, so that no change is missed.
     if let Err(error) = watch::start(&paths, reload.clone()) {
         log::line(&format!("warning: changed files need a restart: {error}"));
@@ -70,11 +85,32 @@ fn run(paths: Paths, fake: bool) {
         stop,
         dark,
         log: &mut log::line,
-        report: &mut |_| {},
+        report: &mut |health| {
+            let mut state = lock(&state);
+            state.health = health;
+            state.show_in_tray();
+        },
         retry: RECONNECT,
     }
     .run();
     stop::finished();
+    tray::hide();
+}
+
+struct State {
+    monitor: Monitor,
+    health: Health,
+}
+
+impl State {
+    fn show_in_tray(&self) {
+        let (theme, problem) = (self.monitor.theme(), self.monitor.problem());
+        tray::set_tooltip(&tray::tooltip(theme, &self.health, problem));
+    }
+}
+
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<(Paths, bool), String> {

@@ -1,0 +1,264 @@
+//! The icon next to the clock, with a menu. It lives in the window of [`session`].
+
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::UI::Shell::{
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFY_ICON_MESSAGE,
+    NOTIFYICONDATAW, Shell_NotifyIconW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyMenu, GetCursorPos, HICON,
+    LR_DEFAULTCOLOR, MF_STRING, PostMessageW, RegisterWindowMessageW, SetForegroundWindow,
+    TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenuEx, WM_APP, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP,
+};
+use windows::core::{Error, HSTRING, w};
+
+use crate::dark::Reason;
+use crate::show::Health;
+use crate::{log, session, stop};
+
+/// What Windows sends about the icon, with a mouse message inside.
+const WM_TRAY: u32 = WM_APP + 1;
+const EDITOR: &str = "lil-rusty-screen-editor.exe";
+
+static TRAY: Mutex<Option<Tray>> = Mutex::new(None);
+
+/// Handles are numbers here, because their types cannot leave a thread.
+struct Tray {
+    window: isize,
+    icon: isize,
+    tooltip: String,
+    /// Windows Explorer has started again and lost the icon.
+    taskbar_created: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Item {
+    OpenEditor,
+    TurnOff,
+    TurnOn,
+    Exit,
+}
+
+/// Adds the icon to the window. After an error it still appears once there is a taskbar.
+pub fn show(window: isize) -> windows::core::Result<()> {
+    let tray = Tray {
+        window,
+        icon: load_icon()?.0 as isize,
+        tooltip: String::new(),
+        // SAFETY: the name is valid.
+        taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
+    };
+    lock().insert(tray).notify(NIM_ADD)
+}
+
+pub fn hide() {
+    if let Some(tray) = lock().take() {
+        let _ = tray.notify(NIM_DELETE);
+    }
+}
+
+pub fn set_tooltip(text: &str) {
+    if let Some(tray) = &mut *lock()
+        && tray.tooltip != text
+    {
+        text.clone_into(&mut tray.tooltip);
+        // Without an icon this fails, and a new icon gets the text.
+        let _ = tray.notify(NIM_MODIFY);
+    }
+}
+
+/// The state in one line that fits a tooltip.
+pub fn tooltip(theme: &str, health: &Health, problem: Option<&str>) -> String {
+    /// In UTF-16 units; Windows needs one more for the end.
+    const LIMIT: usize = 127;
+    let state = match (problem, health) {
+        (Some(problem), _) => problem.to_owned(),
+        (None, Health::Problem(problem)) => problem.clone(),
+        (None, Health::Dark) => format!("{theme} (display off)"),
+        (None, Health::Drawing | Health::Waiting) => theme.to_owned(),
+    };
+    let words: Vec<_> = state.split_whitespace().collect();
+    let mut text = format!("lil-rusty-screen: {}", words.join(" "));
+    if text.encode_utf16().count() > LIMIT {
+        let mut units = 0;
+        let end = text.char_indices().find(|(_, letter)| {
+            units += letter.len_utf16();
+            units > LIMIT - 1
+        });
+        text.truncate(end.map_or(text.len(), |(index, _)| index));
+        text.push('…');
+    }
+    text
+}
+
+/// Called by the window for messages it does not know.
+pub(crate) fn on_message(window: HWND, message: u32, lparam: LPARAM) {
+    if message == WM_TRAY {
+        match lparam.0 as u32 {
+            WM_RBUTTONUP => match ask(window) {
+                Ok(Some(item)) => run(item),
+                Ok(None) => {}
+                Err(error) => log::line(&format!("warning: no menu: {error}")),
+            },
+            WM_LBUTTONDBLCLK if editor().is_some() => run(Item::OpenEditor),
+            _ => {}
+        }
+        return;
+    }
+    if let Some(tray) = &*lock()
+        && message == tray.taskbar_created
+    {
+        let _ = tray.notify(NIM_ADD);
+    }
+}
+
+fn lock() -> MutexGuard<'static, Option<Tray>> {
+    TRAY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Tray {
+    fn notify(&self, message: NOTIFY_ICON_MESSAGE) -> windows::core::Result<()> {
+        let mut data = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: HWND(self.window as *mut _),
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            uCallbackMessage: WM_TRAY,
+            hIcon: HICON(self.icon as *mut _),
+            ..Default::default()
+        };
+        // The last unit stays zero.
+        let last = data.szTip.len() - 1;
+        for (to, unit) in data.szTip[..last]
+            .iter_mut()
+            .zip(self.tooltip.encode_utf16())
+        {
+            *to = unit;
+        }
+        // SAFETY: `data` is complete, and its window and icon live as long as the process.
+        unsafe { Shell_NotifyIconW(message, &data) }
+            .as_bool()
+            .then_some(())
+            .ok_or_else(Error::from_thread)
+    }
+}
+
+fn load_icon() -> windows::core::Result<HICON> {
+    /// The only icon format there is.
+    const VERSION: u32 = 0x0003_0000;
+    let png = include_bytes!("../assets/tray.png");
+    // SAFETY: the bytes are a whole picture.
+    unsafe { CreateIconFromResourceEx(png, true, VERSION, 0, 0, LR_DEFAULTCOLOR) }
+}
+
+fn menu(is_turned_off: bool, has_editor: bool) -> Vec<Item> {
+    let switch = match is_turned_off {
+        true => Item::TurnOn,
+        false => Item::TurnOff,
+    };
+    let editor = has_editor.then_some(Item::OpenEditor);
+    editor.into_iter().chain([switch, Item::Exit]).collect()
+}
+
+/// Shows the menu at the mouse and waits for a choice.
+fn ask(window: HWND) -> windows::core::Result<Option<Item>> {
+    let items = menu(session::is_turned_off(), editor().is_some());
+    // SAFETY: the window belongs to this thread, and the menu is destroyed at the end.
+    unsafe {
+        let popup = CreatePopupMenu()?;
+        for (index, item) in items.iter().enumerate() {
+            let label = match item {
+                Item::OpenEditor => "Open editor",
+                Item::TurnOff => "Turn display off",
+                Item::TurnOn => "Turn display on",
+                Item::Exit => "Exit",
+            };
+            // Zero means that nothing was chosen.
+            AppendMenuW(popup, MF_STRING, index + 1, &HSTRING::from(label))?;
+        }
+        let mut mouse = POINT::default();
+        GetCursorPos(&mut mouse)?;
+        // Otherwise the menu stays after a click elsewhere.
+        let _ = SetForegroundWindow(window);
+        let flags = (TPM_RETURNCMD | TPM_NONOTIFY).0;
+        let chosen = TrackPopupMenuEx(popup, flags, mouse.x, mouse.y, window, None).0 as usize;
+        // Windows asks for this message, or the next menu may close at once.
+        let _ = PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(popup);
+        Ok(chosen.checked_sub(1).map(|index| items[index]))
+    }
+}
+
+fn run(item: Item) {
+    match item {
+        Item::OpenEditor => {
+            let started = editor().map(|editor| Command::new(editor).spawn());
+            if let Some(Err(error)) = started {
+                log::line(&format!("warning: cannot open the editor: {error}"));
+            }
+        }
+        Item::TurnOff => session::set(Reason::TurnedOff, true),
+        Item::TurnOn => session::set(Reason::TurnedOff, false),
+        Item::Exit => stop::request(),
+    }
+}
+
+/// The editor next to this program.
+fn editor() -> Option<PathBuf> {
+    let editor = std::env::current_exe().ok()?.with_file_name(EDITOR);
+    editor.exists().then_some(editor)
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
+
+    use super::*;
+
+    #[test]
+    fn the_tooltip_is_one_short_line() {
+        let display = Health::Problem("display not found".into());
+        for (health, problem, expected) in [
+            (&Health::Drawing, None, "lil-rusty-screen: mine"),
+            (&Health::Waiting, None, "lil-rusty-screen: mine"),
+            (&Health::Dark, None, "lil-rusty-screen: mine (display off)"),
+            (&display, None, "lil-rusty-screen: display not found"),
+            (
+                &display,
+                Some("a.toml:2: b"),
+                "lil-rusty-screen: a.toml:2: b",
+            ),
+            (&Health::Dark, Some("a\r\n  b"), "lil-rusty-screen: a b"),
+        ] {
+            assert_eq!(tooltip("mine", health, problem), expected);
+        }
+
+        for start in ["", "x"] {
+            let long = format!("{start}{}", "Я\n😀".repeat(100));
+            let text = tooltip("mine", &Health::Drawing, Some(&long));
+            let units = text.encode_utf16().count();
+            assert!((126..=127).contains(&units), "{units}");
+            assert!(text.ends_with('…') && !text.contains('\n'), "{text}");
+        }
+        let exact = "x".repeat(127 - "lil-rusty-screen: ".len());
+        assert!(tooltip("mine", &Health::Drawing, Some(&exact)).ends_with("xx"));
+    }
+
+    #[test]
+    fn the_menu_follows_the_state() {
+        assert_eq!(menu(false, false), [Item::TurnOff, Item::Exit]);
+        assert_eq!(menu(true, false), [Item::TurnOn, Item::Exit]);
+        let with_editor = [Item::OpenEditor, Item::TurnOff, Item::Exit];
+        assert_eq!(menu(false, true), with_editor);
+    }
+
+    #[test]
+    fn the_icon_loads() {
+        let icon = load_icon().unwrap();
+        // SAFETY: nobody else uses the icon.
+        unsafe { DestroyIcon(icon) }.unwrap();
+    }
+}

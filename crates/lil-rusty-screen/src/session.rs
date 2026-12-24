@@ -1,6 +1,6 @@
 //! Learns from Windows about sleep, monitors turned off, locking and shutdown.
 
-use std::sync::mpsc;
+use std::sync::{OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -21,22 +21,35 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 use crate::dark::{Dark, Reason};
-use crate::{log, stop};
+use crate::{log, stop, tray};
 
 /// Windows suspends after about 2 s, whether we are ready or not.
 const SUSPEND_LIMIT: Duration = Duration::from_millis(1800);
 
 static DARK: Dark = Dark::new();
+static WINDOW: OnceLock<isize> = OnceLock::new();
 
 /// Needs `stop::install` first: it shares the waker.
 pub fn watch(off_when: OffWhen) -> &'static Dark {
     DARK.follow(off_when);
-    if let Err(error) = start_window().and_then(follow_monitors) {
+    let window = start_window().inspect(|&window| {
+        let _ = WINDOW.set(window);
+    });
+    if let Err(error) = window.and_then(follow_monitors) {
         log::line(&format!(
             "warning: the display may not follow sleep, locking and shutdown: {error}"
         ));
     }
     &DARK
+}
+
+/// The handle of the hidden window, if `watch` could create it.
+pub fn window() -> Option<isize> {
+    WINDOW.get().copied()
+}
+
+pub(crate) fn is_turned_off() -> bool {
+    DARK.has(Reason::TurnedOff)
 }
 
 /// Returns the window's handle as a number, because `HWND` cannot leave its thread.
@@ -132,13 +145,13 @@ unsafe extern "system" fn on_message(
         (WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK) => set(Reason::Locked, false),
         // Windows may end the process as soon as this returns.
         (WM_ENDSESSION, 1..) => stop::stop_and_wait(),
-        _ => {}
+        _ => tray::on_message(window, message, lparam),
     }
     // SAFETY: these are the arguments Windows passed in.
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
 }
 
-fn set(reason: Reason, is_on: bool) {
+pub(crate) fn set(reason: Reason, is_on: bool) {
     DARK.set(reason, is_on);
     stop::wake();
 }

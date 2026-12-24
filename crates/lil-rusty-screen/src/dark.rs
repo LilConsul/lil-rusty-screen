@@ -59,6 +59,10 @@ impl Dark {
         }
     }
 
+    pub fn has(&self, reason: Reason) -> bool {
+        self.lock().reasons[reason as usize]
+    }
+
     pub fn is_wanted(&self) -> bool {
         self.lock().is_wanted()
     }
@@ -170,5 +174,14 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(!dark.wait_confirmed(Duration::from_secs(5)));
         assert!(started.elapsed() < Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_reason_can_be_asked_for() {
+        let dark = Dark::new();
+        dark.set(Reason::Locked, true);
+        assert!(!dark.has(Reason::TurnedOff));
+        dark.set(Reason::TurnedOff, true);
+        assert!(dark.has(Reason::TurnedOff));
     }
 }

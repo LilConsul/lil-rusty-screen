@@ -63,7 +63,7 @@ impl Monitor {
         &self.config.theme
     }
 
-    /// What was wrong at the last reload.
+    /// What was wrong at the last reload, with files relative to the data folder.
     pub fn problem(&self) -> Option<&str> {
         self.problem.as_deref()
     }
@@ -103,7 +103,8 @@ impl Monitor {
             }
         }
 
-        self.problem = (!problems.is_empty()).then(|| problems.join("; "));
+        let root = format!("{}\\", self.paths.root().display());
+        self.problem = (!problems.is_empty()).then(|| problems.join("; ").replace(&root, ""));
         messages.extend(problems);
         let is_new = |message: &&String| !self.messages.contains(message);
         let new = messages.iter().filter(is_new).cloned().collect();
@@ -198,6 +199,7 @@ mod tests {
             fs::write(&file, broken).unwrap();
             assert!(monitor.reload().is_none());
             let problem = monitor.problem().unwrap();
+            assert!(problem.starts_with("themes\\default"), "{problem}");
             assert!(problem.contains("theme.toml"), "{problem}");
             assert!(broken.is_empty() || problem.contains(":2"), "{problem}");
         }
