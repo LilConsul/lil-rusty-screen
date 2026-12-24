@@ -55,7 +55,7 @@ fn main() -> ExitCode {
 
 fn show_theme(args: &Args, folder: &Path, preview_file: Option<&Path>) -> Result<(), String> {
     let config = with_flags(user_config(), args);
-    let (link, scene) = setup::load(folder, &config)?;
+    let (link, scene) = setup::load(folder, &config).map_err(|err| err.to_string())?;
     let collectors = setup::collectors(&config, &scene, args.fake, args.gpu_power);
     if let Some(file) = preview_file {
         let sensors = Sensors::start(collectors);

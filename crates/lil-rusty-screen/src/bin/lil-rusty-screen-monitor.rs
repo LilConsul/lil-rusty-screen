@@ -2,13 +2,14 @@
 
 #![windows_subsystem = "windows"]
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lil_rusty_screen::monitor::Monitor;
 use lil_rusty_screen::show::{Inbox, Report, Show};
 use lil_rusty_screen::{RECONNECT, log, session, setup, stop, tray, watch};
-use lrs_control::{DisplayStatus, Paths};
+use lrs_control::{DisplayStatus, Paths, Status};
 use lrs_sensors::Sensors;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::CreateMutexW;
@@ -55,6 +56,7 @@ fn run(paths: Paths, fake: bool) {
     let state = Arc::new(Mutex::new(State {
         monitor,
         display: DisplayStatus::Waiting,
+        root: paths.root().to_owned(),
     }));
     let reload = {
         let (state, inbox, waker) = (Arc::clone(&state), Arc::clone(&inbox), sensors.waker());
@@ -100,12 +102,19 @@ fn run(paths: Paths, fake: bool) {
 struct State {
     monitor: Monitor,
     display: DisplayStatus,
+    root: PathBuf,
 }
 
 impl State {
     fn show_in_tray(&self) {
-        let (theme, problem) = (self.monitor.theme(), self.monitor.problem());
-        tray::set_tooltip(&tray::tooltip(theme, &self.display, problem));
+        let status = Status {
+            display: self.display.clone(),
+            source: self.monitor.source(),
+            wanted: self.monitor.number(),
+            shown: None,
+            problems: self.monitor.problems().to_vec(),
+        };
+        tray::set_tooltip(&tray::tooltip(&status, &self.root));
     }
 }
 

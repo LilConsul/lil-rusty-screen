@@ -1,10 +1,10 @@
 //! The icon next to the clock, with a menu. It lives in the window of [`session`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use lrs_control::{DarkReason, DisplayStatus};
+use lrs_control::{DarkReason, DisplayStatus, Problem, Source, Status};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFY_ICON_MESSAGE,
@@ -108,12 +108,21 @@ pub fn set_tooltip(text: &str) {
     }
 }
 
-/// The state in one line that fits a tooltip.
-pub fn tooltip(theme: &str, display: &DisplayStatus, problem: Option<&str>) -> String {
+/// The state in one line that fits a tooltip. Files are named relative to `root`.
+pub fn tooltip(status: &Status, root: &Path) -> String {
     /// In UTF-16 units; Windows needs one more for the end.
     const LIMIT: usize = 127;
-    let state = match (problem, display) {
-        (Some(problem), _) => problem.to_owned(),
+    let theme = match &status.source {
+        Source::Saved { theme } => theme,
+        Source::Draft => "draft",
+    };
+    let problems: Vec<_> = status.problems.iter().map(Problem::to_string).collect();
+    let problem = (!problems.is_empty()).then(|| {
+        let root = format!("{}\\", root.display());
+        problems.join("; ").replace(&root, "")
+    });
+    let state = match (problem, &status.display) {
+        (Some(problem), _) => problem,
         (None, DisplayStatus::Dark { .. }) => format!("{theme} (display off)"),
         (None, DisplayStatus::Connected { .. } | DisplayStatus::Waiting) => theme.to_owned(),
         (None, problem) => problem.to_string(),
@@ -274,6 +283,21 @@ mod tests {
 
     use super::*;
 
+    fn status(theme: &str, display: &DisplayStatus, problem: Option<&str>) -> Status {
+        Status {
+            display: display.clone(),
+            source: Source::Saved {
+                theme: theme.into(),
+            },
+            wanted: 1,
+            shown: None,
+            problems: problem
+                .map(|text| text.to_owned().into())
+                .into_iter()
+                .collect(),
+        }
+    }
+
     #[test]
     fn the_tooltip_is_one_short_line() {
         let connected = DisplayStatus::Connected {
@@ -293,23 +317,31 @@ mod tests {
             (&failed, None, "lil-rusty-screen: it broke"),
             (
                 &failed,
-                Some("a.toml:2: b"),
+                Some("C:\\data\\a.toml:2: b"),
                 "lil-rusty-screen: a.toml:2: b",
             ),
             (&dark, Some("a\r\n  b"), "lil-rusty-screen: a b"),
         ] {
-            assert_eq!(tooltip("mine", display, problem), expected);
+            assert_eq!(
+                tooltip(&status("mine", display, problem), Path::new("C:\\data")),
+                expected
+            );
         }
+
+        let mut draft = status("", &connected, None);
+        draft.source = Source::Draft;
+        let root = Path::new("C:\\data");
+        assert_eq!(tooltip(&draft, root), "lil-rusty-screen: draft");
 
         for start in ["", "x"] {
             let long = format!("{start}{}", "Я\n😀".repeat(100));
-            let text = tooltip("mine", &connected, Some(&long));
+            let text = tooltip(&status("mine", &connected, Some(&long)), root);
             let units = text.encode_utf16().count();
             assert!((126..=127).contains(&units), "{units}");
             assert!(text.ends_with('…') && !text.contains('\n'), "{text}");
         }
         let exact = "x".repeat(127 - "lil-rusty-screen: ".len());
-        assert!(tooltip("mine", &connected, Some(&exact)).ends_with("xx"));
+        assert!(tooltip(&status("mine", &connected, Some(&exact)), root).ends_with("xx"));
     }
 
     #[test]

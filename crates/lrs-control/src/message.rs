@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::config::ConfigError;
+
 /// Raised when an older program could not read the messages any more. `hello`, `stop` and their
 /// answers keep their form for ever, so that programs of different versions can part.
 pub const PROTOCOL: u32 = 1;
@@ -39,6 +41,16 @@ fn lossy<S: Serializer>(file: &Option<PathBuf>, serializer: S) -> Result<S::Ok, 
     file.as_ref()
         .map(|file| file.to_string_lossy())
         .serialize(serializer)
+}
+
+impl From<ConfigError> for Problem {
+    fn from(error: ConfigError) -> Self {
+        Self {
+            file: Some(error.file),
+            line: error.line,
+            message: error.reason,
+        }
+    }
 }
 
 impl From<String> for Problem {
