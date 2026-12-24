@@ -31,9 +31,9 @@ pub struct Wanted {
 pub struct Inbox(Mutex<Orders>);
 
 #[derive(Default)]
-struct Orders {
-    wanted: Option<Wanted>,
-    redraw: Option<u64>,
+pub(crate) struct Orders {
+    pub wanted: Option<Wanted>,
+    pub redraw: Option<u64>,
 }
 
 impl Inbox {
@@ -46,7 +46,7 @@ impl Inbox {
         self.lock().redraw = Some(number);
     }
 
-    fn take(&self) -> Orders {
+    pub(crate) fn take(&self) -> Orders {
         std::mem::take(&mut self.lock())
     }
 

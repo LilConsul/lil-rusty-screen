@@ -124,6 +124,10 @@ impl Monitor {
         number
     }
 
+    pub fn root(&self) -> &Path {
+        self.paths.root()
+    }
+
     pub fn off_when(&self) -> OffWhen {
         self.config.off_when
     }

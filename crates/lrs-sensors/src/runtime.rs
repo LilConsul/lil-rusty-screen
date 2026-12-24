@@ -157,6 +157,15 @@ impl Sensors {
         }
     }
 
+    /// Like dropping it, but without waiting for a collector that is busy. For the end of a
+    /// program, whose exit ends that thread too.
+    pub fn abandon(self) {
+        let Workers { running, .. } = std::mem::take(&mut *lock(&self.workers));
+        for worker in running {
+            drop(worker.stop());
+        }
+    }
+
     #[must_use]
     pub fn waker(&self) -> Waker {
         Waker(Arc::clone(&self.changes))
@@ -996,5 +1005,28 @@ mod tests {
             constant("a", 0.0).0.boxed(),
         ]);
         assert_eq!(values(&sensors.snapshot()), [("b", 2.0), ("a", 1.0)]);
+    }
+
+    #[test]
+    fn abandoning_does_not_wait_for_a_slow_collector() {
+        let (busy, is_busy) = mpsc::channel();
+        let slow = Scripted::new("slow", TICK, move |_| {
+            let _ = busy.send(());
+            thread::sleep(Duration::from_secs(5));
+        });
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
+        let fast = Scripted::new("fast", TICK, move |_| {
+            counted.fetch_add(1, Ordering::Relaxed);
+        });
+        let sensors = Sensors::start(vec![slow.boxed(), fast.boxed()]);
+        is_busy.recv_timeout(PATIENCE).unwrap();
+        let started = Instant::now();
+        sensors.abandon();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        thread::sleep(5 * TICK);
+        let after = calls.load(Ordering::Relaxed);
+        thread::sleep(10 * TICK);
+        assert_eq!(calls.load(Ordering::Relaxed), after);
     }
 }

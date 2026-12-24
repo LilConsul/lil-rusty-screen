@@ -36,7 +36,7 @@ pub fn wake() {
     }
 }
 
-pub(crate) fn request() {
+pub fn request() {
     STOP.store(true, Ordering::Release);
     wake();
 }
