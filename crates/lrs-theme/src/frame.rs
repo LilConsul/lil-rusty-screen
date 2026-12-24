@@ -351,6 +351,19 @@ mod tests {
     }
 
     #[test]
+    fn sample_mixes_neighbors() {
+        let file = TempFile::new("sample");
+        let data = [200, 100, 50, 255, 0, 0, 0, 0];
+        write(&file, (2, 1, ColorType::Rgba, BitDepth::Eight), &data);
+        let image = Picture::load(&file.0).unwrap();
+
+        assert_eq!(image.sample([0.5, 0.5]), [200, 100, 50, 255]);
+        assert_eq!(image.sample([1.5, 0.5]), [0; 4]);
+        assert_eq!(image.sample([1.0, 0.5]), [200, 100, 50, 128]);
+        assert_eq!(image.sample([-9.0, 9.0]), [200, 100, 50, 255]);
+    }
+
+    #[test]
     fn copy_rect_returns_rgb_rows() {
         let mut frame = Frame::new(size(3, 3), BLACK);
         frame.blend(1, 1, [1, 2, 3, 255]);
