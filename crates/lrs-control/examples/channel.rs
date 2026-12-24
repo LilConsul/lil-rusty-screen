@@ -2,11 +2,11 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
-use lrs_control::{Client, Command, Event, Paths};
+use lrs_control::{Client, Command, DarkReason, DisplayStatus, Event, Paths, Status};
 
 const USAGE: &str = "\
 Usage: channel [--data <folder>] <command>
@@ -78,14 +78,43 @@ fn show(paths: &Paths, command: &Command, then: impl FnOnce() -> Result<()>) -> 
     then()
 }
 
+/// Says at once why nothing appears, and gives the display some time to return.
 fn wait_until_shown(events: &Receiver<Event>, number: u64) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut told = None;
     loop {
-        match events.recv_timeout(Duration::from_secs(10))? {
-            Event::Status(status) if status.shown >= Some(number) => return Ok(()),
-            Event::Status(_) => {}
-            Event::Closed => return Err("the monitor is gone".into()),
+        let left = deadline.saturating_duration_since(Instant::now());
+        match events.recv_timeout(left) {
+            Ok(Event::Status(status)) if status.shown >= Some(number) => return Ok(()),
+            Ok(Event::Status(Status { display, .. })) => {
+                let is_ready = matches!(display, DisplayStatus::Connected { .. });
+                if !is_ready && told.as_ref() != Some(&display) {
+                    eprintln!("{}", describe(&display));
+                    told = Some(display);
+                }
+            }
+            Ok(Event::Closed) | Err(RecvTimeoutError::Disconnected) => {
+                return Err("the monitor is gone".into());
+            }
+            Err(RecvTimeoutError::Timeout) => return Err("not on the display after 10 s".into()),
         }
     }
+}
+
+fn describe(display: &DisplayStatus) -> String {
+    let DisplayStatus::Dark { reasons } = display else {
+        return display.to_string();
+    };
+    let reasons: Vec<_> = reasons
+        .iter()
+        .map(|reason| match reason {
+            DarkReason::Sleep => "the PC sleeps",
+            DarkReason::MonitorsOff => "the monitors are off",
+            DarkReason::Locked => "Windows is locked",
+            DarkReason::TurnedOff => "turned off in the tray menu",
+        })
+        .collect();
+    format!("{display}: {}", reasons.join(", "))
 }
 
 fn stop(paths: &Paths) -> Result<()> {
