@@ -28,7 +28,7 @@ Below, **monitor** is that light background program and **editor** is the new on
 ## Non-goals (this round)
 
 - Editing themes with AI. The owner wants it later; see "Room for later".
-- Shapes, gauges, line graphs and spectrum elements.
+- Gauges, line graphs and spectrum elements. Shapes are designed in `2026-12-24-shapes-design.md`.
 - New display drivers; scaling a theme to another display size.
 - A layer list, grouping, multiple selection, rotation.
 - An installer, updates, sharing themes. Some sensor ids name one particular disk or network card,
@@ -221,6 +221,8 @@ can be added on the right. Properties are always visible under the list **(call)
 
 - **Right, top:** element kinds, then every sensor grouped by device, with live values and a search
   field. The list comes from the sensor catalog.
+- **Groups:** kinds of one group, such as *Shapes*, share one button that opens a submenu with them. It
+  stands where the first kind of the group is in the list. Kinds without a group have their own button.
 - **Dropping a sensor** creates a text with its value. *Turn into a bar* converts it when the sensor
   is a number, and likewise for later kinds that show one sensor.
 - **Costly sensors** (GPU power) are listed without loading them, with their cost: `+20 MB`. For this
@@ -231,7 +233,9 @@ can be added on the right. Properties are always visible under the list **(call)
   background, a color or an image.
 - **Moving** snaps to the edges and centers of the screen and of other elements, showing the line it
   snapped to; Alt turns that off. An element cannot be dragged completely off the screen **(call)**.
-- **Resizing** uses a corner handle: width and height of bars and images, font size of text.
+- **Resizing** uses a corner handle: width and height of bars, images and shapes, font size of text.
+- **Rounding** uses a round handle in each corner of a rectangle: dragging one changes all corners, with
+  Alt only that one. In the panel, one field sets all corners and a button opens four.
 - **Keys:** arrows move by 1 pixel and Shift+arrows by 10, Delete, Ctrl+Z, Ctrl+Y, Ctrl+D to duplicate,
   Ctrl+S.
 - **A bad value** in a field, such as an unfinished `{cpu/lo`, is explained under the field. The
@@ -283,6 +287,7 @@ is one file and one line in the list. The names below are a sketch, not a requir
 pub struct Kind {
     pub key: &'static str,                  // "bar", the `type` in theme.toml
     pub name: &'static str,                 // "Bar"
+    pub group: Option<Group>,               // key and name of its submenu, such as "Shapes"
     pub properties: &'static [Property],
     pub build: fn(&Values, &mut Assets) -> Result<Box<dyn Element>, ThemeError>,
 }
@@ -292,7 +297,7 @@ pub struct Property {
     pub name: &'static str,                 // "Color"
     pub control: Control,                   // Color, Sensor, Number { min, max }, Choice(..), ...
     pub default: Option<&'static str>,      // `None`: the user must give it
-    pub role: Role,                         // Plain, Position (dragging), Size (the handle)
+    pub role: Role,                         // Plain, Move, Resize, Round (the corner handles)
 }
 
 /// One element on the screen: used only by `Scene`.
@@ -332,8 +337,8 @@ same list. They cannot disagree, because there is no second list.
 | A new sort of control, such as a gradient | That one control, then every kind can use it |
 
 Controls in the first version: text with sensors, number, color, choice, switch, sensor, number or
-sensor, image file, font, position, size. A control the editor does not know is shown as a plain text
-field **(call)**, so an unusual element can still be edited before it gets a proper one.
+sensor, image file, font, position, size, corners. A control the editor does not know is shown as a
+plain text field **(call)**, so an unusual element can still be edited before it gets a proper one.
 
 **Limits.** Kinds are compiled in: the monitor and the editor are built and shipped together, and a new
 kind reaches both with the next build. Loading elements from separate files while running is not
@@ -387,8 +392,7 @@ editor too, for development.
 - **AI:** themes are text, the element descriptions can be exported as a reference for a model, the
   editor reloads files changed from outside, and the channel can show a draft from any program.
 - **Other displays:** a driver and an entry in the model list of `lrs-lcd`; both programs read that list.
-- **Shapes:** a rectangle with rounded corners covers panels, lines and circles and is the cheapest to
-  add. Gauges and graphs first need smooth curves in the core.
+- **Gauges and graphs:** they reuse the smooth edges that shapes bring to the core.
 
 ## Order of work
 
