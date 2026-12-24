@@ -223,6 +223,9 @@ This was checked against the drivers of the Python project, so that the trait fi
 | WeAct | rectangles | RGB565, little-endian | |
 | Turing USB models | full frame only | PNG, or JPEG when too large | not a serial port |
 
+**Adding a display** means one driver and one entry in the list of models in `lrs-lcd`: its name, size,
+how to find it and how to open it. The program goes through that list and never names a model itself.
+
 Drawing therefore uses 8 bits per color, and the driver converts. Software rotation belongs to the
 driver.
 

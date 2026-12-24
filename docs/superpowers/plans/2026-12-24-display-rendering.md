@@ -101,12 +101,22 @@ assert_eq!(PixelFormat::Rgb565.quantize([15, 7, 15]), [8, 4, 8]);
 - [ ] **Step 4:** Run `cargo test -p lrs-lcd` and `just lint`. Expected: pass.
 - [ ] **Step 5:** Commit `feat(lcd): add the display trait and revision A driver`.
 
-### Task 2: Serial port
+### Task 2: Serial port and the list of display models
 
-**Files:** Create `crates/lrs-lcd/src/serial.rs` (`#[cfg(windows)]`); modify both `Cargo.toml` files (`windows` for `lrs-lcd`, features `Win32_Devices_Communication`, `Win32_Devices_DeviceAndDriverInstallation`).
+**Files:** Create `crates/lrs-lcd/src/serial.rs` (`#[cfg(windows)]`) and `crates/lrs-lcd/src/model.rs`; modify both `Cargo.toml` files (`windows` for `lrs-lcd`, features `Win32_Devices_Communication`, `Win32_Devices_DeviceAndDriverInstallation`).
 
 **Interfaces:**
-- Produces: `pub struct SerialPort` implementing `Write`, `pub fn SerialPort::open(name: &str) -> io::Result<SerialPort>`, `pub fn find_rev_a() -> io::Result<Option<String>>` (for example `COM4`).
+- Produces: `pub struct SerialPort` implementing `Write`, `pub fn SerialPort::open(name: &str) -> io::Result<SerialPort>`, and the only place that knows which displays exist:
+
+```rust
+/// One supported display. A new display is a driver plus one entry in `models()`.
+pub struct Model { pub name: &'static str, pub info: Info, /* private: find and open functions */ }
+impl Model {
+    pub fn find(&self) -> io::Result<Option<String>>;  // the port, for example "COM4"
+    pub fn open(&self, port: &str, landscape: bool) -> io::Result<Box<dyn Display>>;
+}
+pub fn models() -> &'static [Model];  // now only "Turing Smart Screen 3.5\""; on other systems find gives None
+```
 
 - [ ] **Step 1: Write failing tests** for the pure part, `fn usb_id(instance: &str) -> Option<UsbId>` and `fn pick(ports: &[(UsbId, String)]) -> Option<&str>`:
 
@@ -116,13 +126,14 @@ assert_eq!((id.vid, id.pid, id.serial.as_str()), (0x1A86, 0x5722, "USB35INCHIPSV
 assert!(usb_id(r"ACPI\PNP0501\0").is_none());
 // serial_number_wins: a port with only matching VID/PID listed first, the serial match second => second
 // vid_pid_is_the_fallback; other_devices_are_ignored => None
+// models_are_consistent: every model has a unique name and its info equals its driver's INFO
 // open_missing_port_is_not_found: SerialPort::open("COM250") => ErrorKind::NotFound
 ```
 
 - [ ] **Step 2:** Run `cargo test -p lrs-lcd serial`. Expected: does not compile.
 - [ ] **Step 3:** Implement. Detection: SetupAPI over present `GUID_DEVINTERFACE_COMPORT` devices, instance id plus the `PortName` value of the device's registry key. Open `\\.\<name>` exclusively, 115200 8N1, RTS/CTS hardware flow control; take the remaining line settings from `serialport` 4.10.1 (`src/windows/dcb.rs`), which is what the measurements used. `WriteTotalTimeoutConstant` is 5000; a write that moves 0 bytes is `ErrorKind::TimedOut`, and a partial write returns its count, so `write_all` fails only after 5 s without progress. The handle closes on drop.
 - [ ] **Step 4:** Run `cargo test -p lrs-lcd` and `just lint`. Expected: pass.
-- [ ] **Step 5:** Commit `feat(lcd): open and detect the serial port through the Windows API`.
+- [ ] **Step 5:** Commit `feat(lcd): detect and open displays through a list of models`.
 
 ### Task 3: Theme file
 
@@ -328,12 +339,12 @@ pub fn only_for<'a>(collectors: Vec<Box<dyn Collector>>, ids: impl Iterator<Item
 **Files:** Create `themes/default/theme.toml`; modify `crates/lil-rusty-screen/{Cargo.toml,src/args.rs,src/main.rs}`.
 
 **Interfaces:**
-- Consumes: `only_for`, plus `Scene::sensors(&self) -> impl Iterator<Item = &str> + Clone` (add it here: every id the theme mentions, limits included).
+- Consumes: `lrs_lcd::models`, `only_for`, plus `Scene::sensors(&self) -> impl Iterator<Item = &str> + Clone` (add it here: every id the theme mentions, limits included).
 - Produces: `Args.display: Option<DisplayArgs>` with `DisplayArgs { theme: PathBuf, port: Option<String>, brightness: u8, preview: Option<PathBuf> }`.
 
-- [ ] **Step 1: Write failing tests:** `--theme x` gives brightness 20 and no port or preview; every flag is parsed; errors for `--theme` with `--list` or `--json`, for `--port`, `--brightness` or `--preview` without `--theme`, for a repeated flag, a missing value, and brightness `101` or `x`. In `main.rs`, `default_theme_loads` builds a `Scene` from `themes/default` with `RevA::INFO`, and `default_theme_needs_three_collectors` checks that `only_for` keeps `cpu`, `memory` and `gpu`.
+- [ ] **Step 1: Write failing tests:** `--theme x` gives brightness 20 and no port or preview; every flag is parsed; errors for `--theme` with `--list` or `--json`, for `--port`, `--brightness` or `--preview` without `--theme`, for a repeated flag, a missing value, and brightness `101` or `x`. In `main.rs`, `default_theme_loads` builds a `Scene` from `themes/default` with the info of the first model, `model_choice` checks the rule below with fake lookups, and `default_theme_needs_three_collectors` checks that `only_for` keeps `cpu`, `memory` and `gpu`.
 - [ ] **Step 2:** Run `cargo test -p lil-rusty-screen`. Expected: does not compile.
-- [ ] **Step 3:** Implement. The system fonts folder is `%WINDIR%\Fonts`. With a theme, start only the collectors `only_for` keeps; `--fake` is not filtered. Until Task 8, `--theme` without `--preview` exits with the error `showing a theme on the display is not available yet`. Preview waits `WARM_UP`, sets the values, renders 400 ms later so bars are at rest, and writes the PNG. The theme, with `segoeuib.ttf` and background `#0c0e14`, has the title `lil-rusty-screen` and three blocks 130 px apart:
+- [ ] **Step 3:** Implement. The system fonts folder is `%WINDIR%\Fonts`. The binary never names a display model: it takes the first model that is connected and whose size fits the theme in either orientation, else the first that fits (so a preview works without a display), else fails with the theme's size and the supported sizes. With a theme, start only the collectors `only_for` keeps; `--fake` is not filtered. Until Task 8, `--theme` without `--preview` exits with the error `showing a theme on the display is not available yet`. Preview waits `WARM_UP`, sets the values, renders 400 ms later so bars are at rest, and writes the PNG. The theme, with `segoeuib.ttf` and background `#0c0e14`, has the title `lil-rusty-screen` and three blocks 130 px apart:
 
 | Label | Number | Bar (280×18 at x 20, track `#222734`) | Details |
 |---|---|---|---|
@@ -349,7 +360,7 @@ pub fn only_for<'a>(collectors: Vec<Box<dyn Collector>>, ids: impl Iterator<Item
 **Files:** Create `crates/lil-rusty-screen/src/{show.rs,stop.rs}`; modify `crates/lil-rusty-screen/src/main.rs`.
 
 **Interfaces:**
-- Consumes: `Sensors::{wait, waker, snapshot}`, `Scene`, `Display`, `RevA`, `SerialPort`, `find_rev_a`.
+- Consumes: `Sensors::{wait, waker, snapshot}`, `Scene`, `Display`, and the chosen `Model` (`find` unless `--port` is given, then `open`).
 - Produces:
 
 ```rust
