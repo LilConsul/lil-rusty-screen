@@ -123,6 +123,8 @@ impl Scene {
     /// Both must be for the same display in the same orientation.
     pub fn take_over(&mut self, old: Self, snapshot: &Snapshot, now: Instant) {
         self.shown = old.shown;
+        self.shift = old.shift;
+        self.next_shift = old.next_shift;
         self.display_is_known = old.display_is_known;
         self.has_taken_over = true;
         for layer in &mut self.layers {
@@ -992,10 +994,14 @@ pub(crate) mod tests {
             let mut now = Instant::now();
             screen.apply(&old.render(now));
             old.set_values(&snapshot, now);
+            // The last shift may not have been rendered yet.
+            let shift = random(200);
             for _ in 0..random(4) {
+                old.shift(shift + random(3));
                 now += ms(random(150));
                 screen.apply(&old.render(now));
             }
+            old.shift(shift);
 
             let mut taken = build(background, new);
             taken.take_over(old, &snapshot, now);
@@ -1005,14 +1011,14 @@ pub(crate) mod tests {
             fresh.set_values(&snapshot, now);
             fresh.render(now);
             fresh.render(now + ANIMATION);
-            assert!(screen.shows(fresh.frame()), "round {round}");
+            assert!(screen.shows_shifted(fresh.frame(), shift), "round {round}");
 
             // It goes on like any other scene.
             now += ms(1000);
             taken.set_values(&x(33.0), now);
             for elapsed in [0, 100, 400] {
                 screen.apply(&taken.render(now + ms(elapsed)));
-                assert!(screen.shows(taken.frame()), "round {round}");
+                assert!(screen.shows_shifted(taken.frame(), shift), "round {round}");
             }
         }
     }

@@ -14,6 +14,8 @@ pub struct Config {
     /// `None` finds it.
     pub port: Option<String>,
     pub brightness: u8,
+    /// Moves the picture a little now and then against image retention.
+    pub pixel_shift: bool,
     pub off_when: OffWhen,
     pub ping: Option<String>,
 }
@@ -69,6 +71,7 @@ impl Default for Config {
             model: None,
             port: None,
             brightness: 20,
+            pixel_shift: true,
             off_when: OffWhen::default(),
             ping: None,
         }
@@ -76,11 +79,12 @@ impl Default for Config {
 }
 
 /// A name that ends a path belongs to a table that is not checked further.
-const KNOWN_KEYS: [&str; 9] = [
+const KNOWN_KEYS: [&str; 10] = [
     "theme",
     "display.model",
     "display.port",
     "display.brightness",
+    "display.pixel_shift",
     "display.off_when.sleep",
     "display.off_when.locked",
     "display.off_when.monitors_off",
@@ -103,6 +107,7 @@ struct RawDisplay {
     model: Option<Spanned<String>>,
     port: Option<Spanned<String>>,
     brightness: Option<Spanned<i64>>,
+    pixel_shift: Option<bool>,
     off_when: RawOffWhen,
 }
 
@@ -155,6 +160,7 @@ impl Config {
             model,
             port,
             brightness,
+            pixel_shift,
             off_when,
         } = raw.display;
         let config = Self {
@@ -170,6 +176,7 @@ impl Config {
                 _ => Err("`brightness` must be from 0 to 100".into()),
             })?
             .unwrap_or(defaults.brightness),
+            pixel_shift: pixel_shift.unwrap_or(true),
             off_when: OffWhen {
                 sleep: off_when.sleep.unwrap_or(true),
                 locked: off_when.locked.unwrap_or(true),
@@ -275,6 +282,7 @@ theme = "default"            # a folder in themes/
 model = "auto"               # or a model's name
 port = "auto"                # or "COM3"
 brightness = 20
+pixel_shift = true           # moves the picture a little against image retention
 
 [display.off_when]
 sleep = true
@@ -298,6 +306,7 @@ language = "en"
 
         let config = Config::default();
         assert_eq!((&*config.theme, config.brightness), ("default", 20));
+        assert!(config.pixel_shift);
         let OffWhen {
             sleep,
             locked,
@@ -315,6 +324,7 @@ theme = "Моя тема"
 model = "Turing Smart Screen 3.5\""
 port = "COM12"
 brightness = 100
+pixel_shift = false
 off_when = { sleep = false, locked = false, monitors_off = false }
 [sensors]
 ping = "example.org"
@@ -325,6 +335,7 @@ ping = "example.org"
             model: Some(MODELS[0].into()),
             port: Some("COM12".into()),
             brightness: 100,
+            pixel_shift: false,
             off_when: OffWhen {
                 sleep: false,
                 locked: false,

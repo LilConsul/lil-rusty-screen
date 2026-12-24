@@ -104,6 +104,7 @@ theme = "default"            # a folder in themes/
 model = "auto"               # or a model's name
 port = "auto"                # or "COM3"
 brightness = 20
+pixel_shift = true           # moves the picture a little against image retention
 
 [display.off_when]
 sleep = true
@@ -124,8 +125,7 @@ language = "en"
   never sees half of it.
 - **Mistakes:** the monitor keeps the last good settings and reports the file, line and reason.
   An unknown key is a warning, not an error.
-- **Pixel shift** is being built separately. Its switch, `display.pixel_shift`, is added to the file
-  and the settings page once that work is on `main`.
+- **Pixel shift** is on `main` now; `display.pixel_shift` is its switch, also on the settings page.
 - **GPU power in watts has no switch.** It costs about 20 MB, and is loaded only while the shown theme
   uses that sensor.
 - **Console tool:** `--theme` takes its defaults from this file, and flags win over it. `--keep-on`
