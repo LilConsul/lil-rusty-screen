@@ -32,7 +32,10 @@ impl Show<'_> {
         let mut display: Option<Box<dyn Display>> = None;
         let mut retry_at = Instant::now();
         let mut check_missing_at = Some(Instant::now() + WARM_UP);
-        let mut last_problem = None;
+        // Whether this connection has completed a send.
+        let mut proven = false;
+        // Everything logged since the last completed send.
+        let mut logged = Vec::new();
         let mut generation = 0;
         let mut values_changed = false;
 
@@ -42,15 +45,16 @@ impl Show<'_> {
                 warn_missing(&scene, &sensors.snapshot(), log);
             }
 
-            let mut failure = None;
+            let mut problem = None;
             if display.is_none() && retry_at <= Instant::now() {
                 match connect() {
                     Ok(connected) => {
                         display = Some(connected);
+                        proven = false;
                         scene.invalidate();
                         values_changed = true;
                     }
-                    Err(error) => failure = Some(error),
+                    Err(error) => problem = Some(error),
                 }
             }
             if let Some(screen) = &mut display {
@@ -60,20 +64,28 @@ impl Show<'_> {
                 }
                 if values_changed || scene.next_frame().is_some_and(|due| due <= now) {
                     match send(screen.as_mut(), &scene.render(now), stop) {
-                        Ok(()) => last_problem = None,
+                        Ok(()) => {
+                            proven = true;
+                            logged.clear();
+                        }
                         Err(error) => {
                             display = None;
-                            failure = Some(error);
+                            retry_at = Instant::now() + retry;
+                            // An unplugged display can look like a hung one here;
+                            // the next attempt tells which it is.
+                            if !proven {
+                                problem = Some(error);
+                            }
                         }
                     }
                 }
             }
-            if let Some(error) = failure {
+            if let Some(error) = problem {
                 retry_at = Instant::now() + retry;
-                let problem = describe(&error);
-                if last_problem.as_ref() != Some(&problem) {
-                    log(&problem);
-                    last_problem = Some(problem);
+                let message = describe(&error);
+                if !logged.contains(&message) {
+                    log(&message);
+                    logged.push(message);
                 }
             }
 
@@ -378,6 +390,14 @@ mod tests {
         Ok(())
     }
 
+    /// The first one after the full frame.
+    fn fifth_draw_fails(index: usize) -> io::Result<()> {
+        match index {
+            STRIPS => Err(io::ErrorKind::TimedOut.into()),
+            _ => Ok(()),
+        }
+    }
+
     fn thread_cpu_time() -> Duration {
         let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
         // SAFETY: the pseudo-handle is always valid, and the out-pointers outlive the call.
@@ -451,13 +471,9 @@ mod tests {
     #[test]
     fn moving_bar_does_not_spin_while_disconnected() {
         let rig = Rig::new(100.0);
-        let glide_fails = |index| match index {
-            STRIPS => Err(io::Error::other("unplugged")),
-            _ => Ok(()),
-        };
         let before = thread_cpu_time();
-        rig.run(SENSOR, NEVER, works, glide_fails, || {
-            rig.wait_for("failure", |record| !record.messages.is_empty());
+        rig.run(SENSOR, NEVER, works, fifth_draw_fails, || {
+            rig.wait_for("failure", |record| record.draws() == STRIPS + 1);
             thread::sleep(Duration::from_millis(500));
         });
         assert!(thread_cpu_time() - before < Duration::from_millis(250));
@@ -493,17 +509,65 @@ mod tests {
     }
 
     #[test]
-    fn same_failure_after_a_recovery_is_logged_again() {
+    fn unplugging_logs_only_the_connect_error() {
+        let rig = Rig::new(0.0);
+        let sixth_works = |index| match index {
+            1..5 => Err(io::ErrorKind::NotFound.into()),
+            _ => Ok(()),
+        };
+        rig.run(SENSOR, SOON, sixth_works, fifth_draw_fails, || {
+            rig.wait_for("full frame", Record::is_covered);
+            rig.set(Some(100.0));
+            rig.wait_for("recovery", |record| {
+                record.connects().len() == 6 && record.is_covered()
+            });
+        });
+        assert_eq!(
+            rig.record().messages(),
+            ["display not found, waiting for it"]
+        );
+    }
+
+    #[test]
+    fn failure_fixed_by_the_first_retry_is_not_logged() {
+        let rig = Rig::new(0.0);
+        rig.run(SENSOR, SOON, works, fifth_draw_fails, || {
+            rig.wait_for("full frame", Record::is_covered);
+            rig.set(Some(100.0));
+            rig.wait_for("recovery", |record| {
+                record.connects().len() == 2 && record.is_covered()
+            });
+        });
+        assert!(rig.record().messages().is_empty());
+    }
+
+    #[test]
+    fn alternating_failures_log_once_each() {
+        let rig = Rig::new(0.0);
+        let seventh_works = |index| match index {
+            0 | 2 | 4 => Err(io::ErrorKind::NotFound.into()),
+            1 | 3 | 5 => Err(io::Error::other("busy")),
+            _ => Ok(()),
+        };
+        rig.run(SENSOR, SOON, seventh_works, works, || {
+            rig.wait_for("full frame", |record| {
+                record.connects().len() == 7 && record.is_covered()
+            });
+        });
+        assert_eq!(
+            rig.record().messages(),
+            ["display not found, waiting for it", "busy"]
+        );
+    }
+
+    #[test]
+    fn second_outage_is_logged_again() {
         let rig = Rig::new(0.0);
         let odd_connects_work = |index| match index % 2 {
             0 => Err(io::ErrorKind::NotFound.into()),
             _ => Ok(()),
         };
-        let next_frame_fails = |index| match index {
-            STRIPS => Err(io::ErrorKind::NotFound.into()),
-            _ => Ok(()),
-        };
-        rig.run(SENSOR, SOON, odd_connects_work, next_frame_fails, || {
+        rig.run(SENSOR, SOON, odd_connects_work, fifth_draw_fails, || {
             rig.wait_for("full frame", Record::is_covered);
             rig.set(Some(100.0));
             rig.wait_for("recovery", |record| record.connects().len() == 4);

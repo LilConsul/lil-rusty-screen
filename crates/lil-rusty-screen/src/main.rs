@@ -63,12 +63,17 @@ fn show_theme(args: &Args, display: &DisplayArgs) -> Result<(), String> {
         scene,
         connect: &mut || connect(model, display, landscape),
         stop: stop::install(sensors.waker()),
-        log: &mut |message| eprintln!("{message}"),
+        log: &mut log,
         retry: RECONNECT,
     }
     .run();
     stop::finished();
     Ok(())
+}
+
+/// Unlike `eprintln!`, does not panic when stderr is closed.
+fn log(message: &str) {
+    let _ = writeln!(io::stderr(), "{message}");
 }
 
 fn connect(model: &Model, args: &DisplayArgs, landscape: bool) -> io::Result<Box<dyn Display>> {
@@ -159,7 +164,7 @@ fn preview(sensors: &Sensors, mut scene: Scene, file: &Path) -> io::Result<()> {
     thread::sleep(WARM_UP);
     let now = Instant::now();
     let snapshot = sensors.snapshot();
-    warn_missing(&scene, &snapshot, &mut |message| eprintln!("{message}"));
+    warn_missing(&scene, &snapshot, &mut log);
     scene.set_values(&snapshot, now);
     scene.render(now + ANIMATION);
     scene.frame().write_png(file)

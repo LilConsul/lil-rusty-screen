@@ -17,7 +17,11 @@ static FINISHED: Latch = Latch::new();
 pub fn install(waker: Waker) -> &'static AtomicBool {
     let _ = WAKER.set(waker);
     // SAFETY: `on_event` is a plain function that lives for the whole program.
-    let _ = unsafe { SetConsoleCtrlHandler(Some(on_event), true) };
+    if let Err(error) = unsafe { SetConsoleCtrlHandler(Some(on_event), true) } {
+        crate::log(&format!(
+            "warning: the display will stay on after Ctrl+C: {error}"
+        ));
+    }
     &STOP
 }
 
