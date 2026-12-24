@@ -94,7 +94,12 @@ fn create_window() -> windows::core::Result<HWND> {
             Some(instance),
             None,
         )?;
-        WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION)?;
+        // The window is still good for the rest.
+        if let Err(error) = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) {
+            log::line(&format!(
+                "warning: the display may not follow locking: {error}"
+            ));
+        }
         Ok(window)
     }
 }
@@ -145,7 +150,7 @@ unsafe extern "system" fn on_message(
         (WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK) => set(Reason::Locked, false),
         // Windows may end the process as soon as this returns.
         (WM_ENDSESSION, 1..) => stop::stop_and_wait(),
-        _ => tray::on_message(window, message, lparam),
+        _ => tray::on_message(window, message, wparam, lparam),
     }
     // SAFETY: these are the arguments Windows passed in.
     unsafe { DefWindowProcW(window, message, wparam, lparam) }

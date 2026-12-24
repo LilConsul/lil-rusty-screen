@@ -11,8 +11,9 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyMenu, GetCursorPos, HICON,
-    LR_DEFAULTCOLOR, MF_STRING, PostMessageW, RegisterWindowMessageW, SetForegroundWindow,
-    TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenuEx, WM_APP, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP,
+    KillTimer, LR_DEFAULTCOLOR, MF_STRING, PostMessageW, RegisterWindowMessageW,
+    SetForegroundWindow, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenuEx, WM_APP,
+    WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::core::{Error, HSTRING, w};
 
@@ -22,6 +23,12 @@ use crate::{log, session, stop};
 
 /// What Windows sends about the icon, with a mouse message inside.
 const WM_TRAY: u32 = WM_APP + 1;
+/// Asks the window's thread to add the icon: only that thread can start a timer for the window.
+const WM_ADD: u32 = WM_APP + 2;
+const TIMER: usize = 1;
+/// Explorer can be too busy to answer, above all right after logging on.
+const ATTEMPTS: u32 = 30;
+const ATTEMPT_EVERY_MS: u32 = 2000;
 const EDITOR: &str = "lil-rusty-screen-editor.exe";
 
 static TRAY: Mutex<Option<Tray>> = Mutex::new(None);
@@ -33,6 +40,33 @@ struct Tray {
     tooltip: String,
     /// Windows Explorer has started again and lost the icon.
     taskbar_created: u32,
+    attempts: Attempts,
+}
+
+/// The failed ones in a row.
+#[derive(Default)]
+struct Attempts(u32);
+
+#[derive(Debug, PartialEq)]
+enum Added {
+    Yes,
+    Later,
+    Never(Error),
+}
+
+impl Attempts {
+    fn add(&mut self, notify: impl Fn(NOTIFY_ICON_MESSAGE) -> windows::core::Result<()>) -> Added {
+        // After a late answer the icon can be there already.
+        let result = notify(NIM_ADD).or_else(|error| notify(NIM_MODIFY).map_err(|_| error));
+        self.0 += 1;
+        let added = match result {
+            Ok(()) => Added::Yes,
+            Err(_) if self.0 < ATTEMPTS => return Added::Later,
+            Err(error) => Added::Never(error),
+        };
+        self.0 = 0;
+        added
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +77,7 @@ enum Item {
     Exit,
 }
 
-/// Adds the icon to the window. After an error it still appears once there is a taskbar.
+/// Adds the icon to the window, as soon as there is a taskbar that answers.
 pub fn show(window: isize) -> windows::core::Result<()> {
     let tray = Tray {
         window,
@@ -51,8 +85,12 @@ pub fn show(window: isize) -> windows::core::Result<()> {
         tooltip: String::new(),
         // SAFETY: the name is valid.
         taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
+        attempts: Attempts::default(),
     };
-    lock().insert(tray).notify(NIM_ADD)
+    *lock() = Some(tray);
+    let window = HWND(window as *mut _);
+    // SAFETY: the window lives as long as the process.
+    unsafe { PostMessageW(Some(window), WM_ADD, WPARAM(0), LPARAM(0)) }
 }
 
 pub fn hide() {
@@ -96,7 +134,7 @@ pub fn tooltip(theme: &str, health: &Health, problem: Option<&str>) -> String {
 }
 
 /// Called by the window for messages it does not know.
-pub(crate) fn on_message(window: HWND, message: u32, lparam: LPARAM) {
+pub(crate) fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
     if message == WM_TRAY {
         match lparam.0 as u32 {
             WM_RBUTTONUP => match ask(window) {
@@ -109,10 +147,12 @@ pub(crate) fn on_message(window: HWND, message: u32, lparam: LPARAM) {
         }
         return;
     }
-    if let Some(tray) = &*lock()
-        && message == tray.taskbar_created
+    if let Some(tray) = &mut *lock()
+        && (message == tray.taskbar_created
+            || message == WM_ADD
+            || (message, wparam.0) == (WM_TIMER, TIMER))
     {
-        let _ = tray.notify(NIM_ADD);
+        tray.add(window);
     }
 }
 
@@ -121,6 +161,23 @@ fn lock() -> MutexGuard<'static, Option<Tray>> {
 }
 
 impl Tray {
+    fn add(&mut self, window: HWND) {
+        let mut attempts = std::mem::take(&mut self.attempts);
+        let added = attempts.add(|message| self.notify(message));
+        self.attempts = attempts;
+        // SAFETY: the window belongs to this thread. Starting the timer again only resets it.
+        unsafe {
+            if added == Added::Later {
+                SetTimer(Some(window), TIMER, ATTEMPT_EVERY_MS, None);
+            } else {
+                let _ = KillTimer(Some(window), TIMER);
+            }
+        }
+        if let Added::Never(error) = added {
+            log::line(&format!("warning: no tray icon: {error}"));
+        }
+    }
+
     fn notify(&self, message: NOTIFY_ICON_MESSAGE) -> windows::core::Result<()> {
         let mut data = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -260,5 +317,29 @@ mod tests {
         let icon = load_icon().unwrap();
         // SAFETY: nobody else uses the icon.
         unsafe { DestroyIcon(icon) }.unwrap();
+    }
+
+    #[test]
+    fn a_busy_explorer_is_asked_again() {
+        let busy = |_| Err(Error::empty());
+        let mut attempts = Attempts::default();
+        for _ in 0..3 {
+            assert_eq!(attempts.add(busy), Added::Later);
+        }
+        assert_eq!(attempts.add(|_| Ok(())), Added::Yes);
+
+        // Explorer can add the icon and still answer too late.
+        let only_modify = |message| match message {
+            NIM_MODIFY => Ok(()),
+            _ => Err(Error::empty()),
+        };
+        assert_eq!(attempts.add(only_modify), Added::Yes);
+
+        for _ in 1..ATTEMPTS {
+            assert_eq!(attempts.add(busy), Added::Later);
+        }
+        assert!(matches!(attempts.add(busy), Added::Never(_)));
+        // A new taskbar gets as many attempts.
+        assert_eq!(attempts.add(busy), Added::Later);
     }
 }
