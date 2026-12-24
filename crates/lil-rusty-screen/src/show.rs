@@ -256,8 +256,19 @@ impl Show<'_> {
                             true => screen.set_brightness(*brightness),
                             false => Ok(()),
                         };
-                        let sent = dimmed
-                            .and_then(|()| send(screen.as_mut(), &scene.render(now), interrupted));
+                        // Not at the connect: a hung display still opens, at every attempt.
+                        let taken = || {
+                            if reported.display != status {
+                                reported = Report {
+                                    display: status.clone(),
+                                    shown: None,
+                                };
+                                report(reported.clone());
+                            }
+                        };
+                        let sent = dimmed.and_then(|()| {
+                            send(screen.as_mut(), &scene.render(now), interrupted, taken)
+                        });
                         match sent {
                             Ok(is_complete) => {
                                 proven = true;
@@ -329,17 +340,19 @@ impl Show<'_> {
     }
 }
 
-/// Returns whether all `patches` were sent.
+/// Returns whether all `patches` were sent. Calls `taken` after each.
 fn send(
     display: &mut dyn Display,
     patches: &[Patch],
     interrupted: impl Fn() -> bool,
+    mut taken: impl FnMut(),
 ) -> io::Result<bool> {
     for patch in patches {
         if interrupted() {
             return Ok(false);
         }
         display.draw(patch.rect, &patch.rgb)?;
+        taken();
     }
     Ok(true)
 }
@@ -1217,18 +1230,34 @@ mod tests {
             rig.set_dark(true);
             assert!(rig.dark.wait_confirmed(PATIENCE));
             rig.set_dark(false);
-            rig.wait_for("fourth report", |record| record.reports.len() == 4);
+            rig.wait_for("sixth report", |record| record.reports.len() == 6);
         });
         let report = |display, shown| Report { display, shown };
         assert_eq!(
             rig.record().reports,
             [
                 report(DisplayStatus::NotFound, None),
+                report(connected("COM1"), None),
                 report(connected("COM1"), Some(1)),
                 report(dark(&[DarkReason::Locked]), None),
+                report(connected("COM1"), None),
                 report(connected("COM1"), Some(1)),
             ]
         );
+    }
+
+    #[test]
+    fn a_display_that_takes_nothing_never_counts_as_connected() {
+        let rig = Rig::new(0.0);
+        let hangs = |_| Err(io::ErrorKind::TimedOut.into());
+        rig.run(SENSOR, Duration::from_millis(5), works, hangs, || {
+            rig.wait_for("fourth attempt", |record| record.connects().len() == 4);
+        });
+        let report = Report {
+            display: DisplayStatus::NotResponding,
+            shown: None,
+        };
+        assert_eq!(rig.record().reports, [report]);
     }
 
     #[test]
@@ -1263,15 +1292,24 @@ mod tests {
         rig.ends_dark.store(true, Ordering::Release);
         let dark = Arc::clone(&rig.dark);
         let darkens = move |index| {
-            if index == 1 {
+            if index == STRIPS + 1 {
                 dark.set(DarkReason::Locked, true);
             }
             Ok(())
         };
         rig.run(SENSOR, NEVER, works, darkens, || {
-            rig.wait_for("full frame", Record::is_covered);
+            rig.wait_for("the first number", |record| record.shown() == Some(1));
+            rig.record().pixels.fill(None);
+            rig.inbox.redraw(2);
+            rig.sensors.waker().wake();
+            // The rig checks that no number comes before the last strip.
+            rig.wait_for("the second number", |record| record.shown() == Some(2));
         });
-        assert_eq!(rig.record().connects().len(), 1);
+        let record = rig.record();
+        assert_eq!(record.connects().len(), 1);
+        assert_eq!(record.draws(), STRIPS + 2 + STRIPS);
+        let shown: Vec<_> = record.reports.iter().map(|report| report.shown).collect();
+        assert_eq!(shown, [None, Some(1), None, Some(2)]);
     }
 
     fn connected(port: &str) -> DisplayStatus {
@@ -1319,23 +1357,6 @@ mod tests {
             .iter()
             .find(|report| report.display == DisplayStatus::NotFound);
         assert_eq!(missing.unwrap().shown, None);
-    }
-
-    #[test]
-    fn an_interrupted_frame_is_not_shown() {
-        let rig = Rig::new(0.0);
-        rig.ends_dark.store(true, Ordering::Release);
-        let dark = Arc::clone(&rig.dark);
-        let darkens = move |index| {
-            if index == 1 {
-                dark.set(DarkReason::Locked, true);
-            }
-            Ok(())
-        };
-        rig.run(SENSOR, NEVER, works, darkens, || {
-            rig.wait_for("the number", |record| record.shown() == Some(1));
-        });
-        assert_eq!(rig.record().reports[0].shown, None);
     }
 
     #[test]
