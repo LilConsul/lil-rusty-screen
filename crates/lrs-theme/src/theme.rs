@@ -476,7 +476,7 @@ track = "#222734"
             (
                 add(TEXT, "size = 1"),
                 "unknown field `size`, expected one of `text`, `at`, `align`, `font`, `font_size`, \
-                 `color`",
+                 `color`, `rotation`",
             ),
             (
                 add(IMAGE, "size = [1, 1]"),

@@ -28,6 +28,11 @@ impl Turn {
         Self { sine, cosine }
     }
 
+    /// 0, 360 and -360.
+    pub fn is_upright(&self) -> bool {
+        self.sine == 0.0 && self.cosine == 1.0
+    }
+
     pub fn apply(&self, [x, y]: [f64; 2]) -> [f64; 2] {
         [
             self.cosine * x - self.sine * y,
@@ -58,9 +63,8 @@ impl Placement {
         Self { center, turn, size }
     }
 
-    /// 0, 360 and -360.
     pub fn is_upright(&self) -> bool {
-        self.turn.sine == 0.0 && self.turn.cosine == 1.0
+        self.turn.is_upright()
     }
 
     /// Distance from a point of the box to its edge, negative inside.

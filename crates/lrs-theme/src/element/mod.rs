@@ -491,9 +491,15 @@ pub(crate) mod tests {
                     let [left, top] = [left, top].map(f64::from);
                     let [width, height] = [size.width, size.height].map(f64::from);
                     let [right, bottom] = [left + width, top + height];
+                    // Text turns around its `at`, the other kinds around their center.
+                    let pivot = if key == "text" {
+                        values.position("at").map(f64::from)
+                    } else {
+                        [left + width / 2.0, top + height / 2.0]
+                    };
                     let expected = Selection {
                         corners: [[left, top], [right, top], [right, bottom], [left, bottom]],
-                        pivot: [left + width / 2.0, top + height / 2.0],
+                        pivot,
                     };
                     assert_eq!(element.selection(), Some(expected), "{name}");
                 }
