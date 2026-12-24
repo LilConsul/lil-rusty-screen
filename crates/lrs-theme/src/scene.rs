@@ -197,6 +197,11 @@ impl Scene {
         self.next_shift = offset(step);
     }
 
+    /// Moves the picture back to its own place, from the next render on.
+    pub fn unshift(&mut self) {
+        self.next_shift = [0; 2];
+    }
+
     /// Call when the display may show something else, for example after a failed send.
     pub fn invalidate(&mut self) {
         self.display_is_known = false;

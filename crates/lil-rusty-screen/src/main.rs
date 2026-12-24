@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use lil_rusty_screen::setup::Link;
-use lil_rusty_screen::show::{Shift, Show};
+use lil_rusty_screen::show::{Inbox, Shift, Show, Wanted};
 use lil_rusty_screen::{RECONNECT, WARM_UP, log, session, setup, show, stop};
 use lrs_control::{Config, Loaded, OffWhen, Paths};
 use lrs_sensors::collectors::fake::Fake;
@@ -57,20 +57,29 @@ fn show_theme(args: &Args, folder: &Path, preview_file: Option<&Path>) -> Result
     let config = with_flags(user_config(), args);
     let (link, scene) = setup::load(folder, &config)?;
     let collectors = setup::collectors(&config, &scene, args.fake, args.gpu_power);
-    let sensors = Sensors::start(collectors);
     if let Some(file) = preview_file {
+        let sensors = Sensors::start(collectors);
         return preview(&sensors, scene, file).map_err(|err| format!("{}: {err}", file.display()));
     }
 
+    let inbox = Inbox::default();
+    inbox.put(Wanted {
+        scene,
+        link,
+        brightness: config.brightness,
+        shift: config.pixel_shift.then(Shift::now),
+        collectors,
+    });
+    let sensors = Sensors::start(Vec::new());
     let stop = stop::install(sensors.waker());
     Show {
         sensors: &sensors,
-        scene,
-        connect: &mut || setup::connect(&link, config.brightness),
+        inbox: &inbox,
+        connect: &mut setup::connect,
         stop,
         dark: session::watch(config.off_when),
-        shift: config.pixel_shift.then(Shift::now),
         log: &mut log::line,
+        report: &mut |_| {},
         retry: RECONNECT,
     }
     .run();
