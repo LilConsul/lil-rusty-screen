@@ -15,18 +15,17 @@ pub fn value(kind: Kind, value: Option<&Value>) -> String {
 }
 
 fn number_for(kind: Kind, number: f64) -> String {
+    let unit = kind.unit();
     match kind {
-        Kind::Load | Kind::Ratio => format!("{} %", fixed(number, 1)),
-        Kind::Temperature => format!("{number:.0} °C"),
+        Kind::Load | Kind::Ratio | Kind::Power | Kind::Latency => {
+            format!("{} {unit}", fixed(number, 1))
+        }
         Kind::Clock if number >= 1000.0 => format!("{:.2} GHz", number / 1000.0),
-        Kind::Clock => format!("{number:.0} MHz"),
-        Kind::TransferRate => format!("{number:.0} MT/s"),
-        Kind::Power => format!("{} W", fixed(number, 1)),
-        Kind::Data => bytes(number, ""),
-        Kind::Throughput => bytes(number, "/s"),
-        Kind::Fan => format!("{number:.0} RPM"),
+        Kind::Temperature | Kind::Clock | Kind::TransferRate | Kind::Fan => {
+            format!("{number:.0} {unit}")
+        }
+        Kind::Data | Kind::Throughput => bytes(number, unit),
         Kind::Duration => duration(number),
-        Kind::Latency => format!("{} ms", fixed(number, 1)),
         Kind::Count => format!("{number:.0}"),
         // `Kind` is non-exhaustive.
         _ => number.to_string(),
@@ -39,19 +38,19 @@ pub(crate) fn fixed(number: f64, decimals: i32) -> String {
     format!("{:.*}", decimals as usize, (number * scale).round() / scale)
 }
 
-fn bytes(number: f64, suffix: &str) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+fn bytes(number: f64, unit: &str) -> String {
+    const PREFIXES: [&str; 5] = ["", "K", "M", "G", "T"];
     let mut scaled = number;
-    let mut unit = 0;
-    while scaled.abs() >= 1024.0 && unit < UNITS.len() - 1 {
+    let mut power = 0;
+    while scaled.abs() >= 1024.0 && power < PREFIXES.len() - 1 {
         scaled /= 1024.0;
-        unit += 1;
+        power += 1;
     }
-    let name = UNITS[unit];
-    if unit == 0 || scaled.abs() >= 99.95 {
-        format!("{scaled:.0} {name}{suffix}")
+    let prefix = PREFIXES[power];
+    if power == 0 || scaled.abs() >= 99.95 {
+        format!("{scaled:.0} {prefix}{unit}")
     } else {
-        format!("{scaled:.1} {name}{suffix}")
+        format!("{scaled:.1} {prefix}{unit}")
     }
 }
 
@@ -103,6 +102,9 @@ mod tests {
         assert_eq!(value(Kind::Duration, Some(&n(93784.0))), "1d 02:03:04");
         assert_eq!(value(Kind::Latency, Some(&n(12.34))), "12.3 ms");
         assert_eq!(value(Kind::Count, Some(&n(8.0))), "8");
+        assert_eq!(value(Kind::Ratio, Some(&n(99.96))), "100.0 %");
+        assert_eq!(value(Kind::Data, Some(&n(512.0))), "512 B");
+        assert_eq!(value(Kind::Throughput, Some(&n(0.0))), "0 B/s");
         assert_eq!(value(Kind::Text, Some(&Value::Text("DDR4".into()))), "DDR4");
         assert_eq!(
             value(Kind::Spectrum, Some(&Value::Series(vec![0.0, 0.5, 1.0]))),
