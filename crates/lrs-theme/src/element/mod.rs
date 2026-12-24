@@ -80,7 +80,8 @@ pub trait Element: Send {
     /// Draws the part inside `area` into `target`, a frame of just that area.
     fn draw(&self, target: &mut Frame, area: Rect);
 
-    /// Where the handles of the `Round` property go; empty without one.
+    /// The corners of the `Round` property, in the order of `Control::Corners` if it has a radius
+    /// for each; empty without one.
     fn corners(&self) -> Vec<Corner> {
         Vec::new()
     }

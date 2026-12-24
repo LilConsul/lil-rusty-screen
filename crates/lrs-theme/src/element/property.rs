@@ -59,6 +59,7 @@ pub enum Role {
     /// Handles in the element's corners.
     Round,
     /// Turns the box of the `Move` and `Resize` properties around its center, in degrees clockwise.
+    /// At quarter turns it may move by half a pixel to keep sharp edges.
     Rotate,
 }
 
