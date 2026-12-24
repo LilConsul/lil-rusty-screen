@@ -895,6 +895,7 @@ mod tests {
             Ok(())
         };
         rig.run(SENSOR, NEVER, works, darkens, || {
+            rig.wait_for("the dark", |_| rig.dark.is_wanted());
             assert!(rig.dark.wait_confirmed(PATIENCE));
         });
         let record = rig.record();
