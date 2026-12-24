@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use lrs_lcd::Size;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use toml::Spanned;
 
 use crate::template::{Template, check_id};
@@ -81,7 +82,7 @@ pub enum Direction {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "a number or a sensor id")]
 pub enum Limit {
     Number(f64),
     Sensor(String),
@@ -110,38 +111,43 @@ impl std::error::Error for ThemeError {}
 #[serde(deny_unknown_fields)]
 struct RawTheme {
     name: String,
-    size: Spanned<[u16; 2]>,
+    // A `Vec`, because an array here would silently drop extra items.
+    size: Spanned<Vec<u16>>,
     background: Spanned<String>,
     #[serde(default)]
     element: Vec<Spanned<toml::Value>>,
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
-enum RawElement {
-    Text {
-        text: String,
-        at: [i32; 2],
-        #[serde(default)]
-        align: Align,
-        font: String,
-        font_size: f32,
-        color: String,
-    },
-    Bar {
-        sensor: String,
-        at: [i32; 2],
-        size: [u16; 2],
-        range: Option<[Limit; 2]>,
-        color: String,
-        track: Option<String>,
-        #[serde(default)]
-        direction: Direction,
-    },
-    Image {
-        path: String,
-        at: [i32; 2],
-    },
+#[serde(deny_unknown_fields)]
+struct RawText {
+    text: String,
+    at: [i32; 2],
+    #[serde(default)]
+    align: Align,
+    font: String,
+    font_size: f32,
+    color: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBar {
+    sensor: String,
+    at: [i32; 2],
+    size: [u16; 2],
+    range: Option<[Limit; 2]>,
+    color: String,
+    track: Option<String>,
+    #[serde(default)]
+    direction: Direction,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawImage {
+    path: String,
+    at: [i32; 2],
 }
 
 impl Theme {
@@ -167,7 +173,10 @@ impl Theme {
         let raw: RawTheme =
             toml::from_str(text).map_err(|err| error(err.span(), err.message().into()))?;
         let size_span = raw.size.span();
-        let size = non_zero(raw.size.into_inner()).map_err(|e| error(Some(size_span), e))?;
+        let size = <[u16; 2]>::try_from(raw.size.into_inner())
+            .map_err(|_| "`size` must be [width, height]".to_owned())
+            .and_then(non_zero)
+            .map_err(|e| error(Some(size_span), e))?;
         let background_span = raw.background.span();
         let background = background(dir, raw.background.get_ref())
             .map_err(|e| error(Some(background_span), e))?;
@@ -176,11 +185,7 @@ impl Theme {
             .into_iter()
             .map(|element| {
                 let span = element.span();
-                element
-                    .into_inner()
-                    .try_into::<RawElement>()
-                    .map_err(|err| err.message().to_owned())
-                    .and_then(|raw| raw.resolve(dir, system_fonts))
+                resolve_element(element.into_inner(), dir, system_fonts)
                     .map_err(|e| error(Some(span), e))
             })
             .collect::<Result<_, _>>()?;
@@ -194,63 +199,84 @@ impl Theme {
     }
 }
 
-impl RawElement {
-    fn resolve(self, dir: &Path, system_fonts: &Path) -> Result<Element, String> {
-        Ok(match self {
-            Self::Text {
-                text,
-                at,
-                align,
-                font,
-                font_size,
-                color: hex,
-            } => {
-                if !(font_size.is_finite() && font_size > 0.0) {
-                    return Err("`font_size` must be above zero".into());
+// Not a tagged enum: serde buffers those, and errors then lose the key they are about.
+fn resolve_element(
+    element: toml::Value,
+    dir: &Path,
+    system_fonts: &Path,
+) -> Result<Element, String> {
+    let toml::Value::Table(mut table) = element else {
+        return Err("an element must be a table".into());
+    };
+    let kind = table.remove("type").ok_or("missing `type`")?;
+    match kind.as_str() {
+        Some("text") => fields::<RawText>(table)?
+            .resolve(dir, system_fonts)
+            .map(Element::Text),
+        Some("bar") => fields::<RawBar>(table)?.resolve().map(Element::Bar),
+        Some("image") => fields::<RawImage>(table)?.resolve(dir).map(Element::Image),
+        Some(other) => Err(format!(
+            "unknown `type` {other:?}: expected \"text\", \"bar\" or \"image\""
+        )),
+        None => Err("`type` must be a string".into()),
+    }
+}
+
+fn fields<T: DeserializeOwned>(table: toml::Table) -> Result<T, String> {
+    toml::Value::Table(table)
+        .try_into()
+        // Unlike `message`, the full text names the key, on a line of its own.
+        .map_err(|err: toml::de::Error| err.to_string().trim_end().replace('\n', " "))
+}
+
+impl RawText {
+    fn resolve(self, dir: &Path, system_fonts: &Path) -> Result<Text, String> {
+        if !(self.font_size.is_finite() && self.font_size > 0.0) {
+            return Err("`font_size` must be above zero".into());
+        }
+        Ok(Text {
+            template: Template::parse(&self.text)?,
+            at: self.at,
+            align: self.align,
+            font: find_font(dir, system_fonts, &self.font)?,
+            font_size: self.font_size,
+            color: color(&self.color)?,
+        })
+    }
+}
+
+impl RawBar {
+    fn resolve(self) -> Result<Bar, String> {
+        check_id(&self.sensor)?;
+        let range = self
+            .range
+            .unwrap_or([Limit::Number(0.0), Limit::Number(100.0)]);
+        for limit in &range {
+            match limit {
+                Limit::Number(n) if !n.is_finite() => {
+                    return Err("`range` limits must be finite".into());
                 }
-                Element::Text(Text {
-                    template: Template::parse(&text)?,
-                    at,
-                    align,
-                    font: find_font(dir, system_fonts, &font)?,
-                    font_size,
-                    color: color(&hex)?,
-                })
+                Limit::Number(_) => {}
+                Limit::Sensor(id) => check_id(id)?,
             }
-            Self::Bar {
-                sensor,
-                at,
-                size,
-                range,
-                color: hex,
-                track,
-                direction,
-            } => {
-                check_id(&sensor)?;
-                let range = range.unwrap_or([Limit::Number(0.0), Limit::Number(100.0)]);
-                for limit in &range {
-                    match limit {
-                        Limit::Number(n) if !n.is_finite() => {
-                            return Err("`range` limits must be finite".into());
-                        }
-                        Limit::Number(_) => {}
-                        Limit::Sensor(id) => check_id(id)?,
-                    }
-                }
-                Element::Bar(Bar {
-                    sensor,
-                    at,
-                    size: non_zero(size)?,
-                    range,
-                    color: color(&hex)?,
-                    track: track.map_or(Ok([0; 4]), |hex| color(&hex))?,
-                    direction,
-                })
-            }
-            Self::Image { path, at } => Element::Image(Image {
-                path: find_file(dir, &path)?,
-                at,
-            }),
+        }
+        Ok(Bar {
+            sensor: self.sensor,
+            at: self.at,
+            size: non_zero(self.size)?,
+            range,
+            color: color(&self.color)?,
+            track: self.track.map_or(Ok([0; 4]), |hex| color(&hex))?,
+            direction: self.direction,
+        })
+    }
+}
+
+impl RawImage {
+    fn resolve(self, dir: &Path) -> Result<Image, String> {
+        Ok(Image {
+            path: find_file(dir, &self.path)?,
+            at: self.at,
         })
     }
 }
@@ -579,10 +605,39 @@ track = "#222734"
             (HEAD.replace("320", "-1"), "theme.toml:2: "),
             (format!("{HEAD}speed = 1\n"), "theme.toml:4: "),
             (format!("{HEAD}oops\n"), "theme.toml:4: "),
+            (HEAD.replace("480", "480, 999"), "theme.toml:2: "),
+            (HEAD.replace(", 480", ""), "theme.toml:2: "),
         ] {
             let message = folder.error(&toml);
             assert!(message.contains(expected), "{message}");
         }
+    }
+
+    #[test]
+    fn element_errors_name_the_key() {
+        let folder = Folder::new("keys");
+        let bar = "type = \"bar\"\nsensor = \"a/b\"\ncolor = \"#000000\"";
+        for (keys, key) in [
+            ("at = \"x\"\nsize = [1, 1]", "`at`"),
+            ("at = [0, 0, 0]\nsize = [1, 1]", "`at`"),
+            ("at = [0, 0]\nsize = [1, 1, 1]", "`size`"),
+            ("at = [0, 0]\nsize = [1, 1]\nrange = [0, 1, 2]", "`range`"),
+            (
+                "at = [0, 0]\nsize = [1, 1]\ndirection = \"in\"",
+                "`direction`",
+            ),
+        ] {
+            let message = folder.error(&format!("{HEAD}[[element]]\n{bar}\n{keys}\n"));
+            assert!(message.contains(key), "{message}");
+            assert!(!message.contains('\n'), "{message}");
+        }
+        let message = folder.error(&format!(
+            "{HEAD}[[element]]\n{bar}\nat = [0, 0]\nsize = [1, 1]\nrange = [0, true]\n"
+        ));
+        assert!(message.contains("a number or a sensor id"), "{message}");
+        assert!(message.contains("`range`"), "{message}");
+        assert!(!message.contains("Limit"), "{message}");
+        assert!(!message.contains("untagged"), "{message}");
     }
 
     #[test]

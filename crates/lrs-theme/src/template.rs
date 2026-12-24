@@ -107,13 +107,16 @@ fn sensor_part(placeholder: &str) -> Result<Part, String> {
 }
 
 fn number_format(spec: &str) -> Result<Format, String> {
-    let (unit, decimals) = spec.split_once('.').unwrap_or(("", spec));
+    let (unit, decimals) = match spec.split_once('.') {
+        Some((unit, decimals)) => (Some(unit), decimals),
+        None => (None, spec),
+    };
     let power = match unit {
-        "" => Some(0),
-        "kb" => Some(1),
-        "mb" => Some(2),
-        "gb" => Some(3),
-        "tb" => Some(4),
+        None => Some(0),
+        Some("kb") => Some(1),
+        Some("mb") => Some(2),
+        Some("gb") => Some(3),
+        Some("tb") => Some(4),
         _ => None,
     };
     match (power, decimals.as_bytes()) {
@@ -202,6 +205,7 @@ mod tests {
             "{a/b|+1}",
             "{a/b|pb.1}",
             "{a/b|}",
+            "{a/b|.1}",
             "{A/b}",
             "{a/}",
             "{a/{b}",
