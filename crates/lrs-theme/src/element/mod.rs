@@ -260,6 +260,7 @@ pub(crate) mod tests {
                 update: Update::Rects {
                     command_cost: 11,
                     max_pixels: 1000,
+                    needs_neighbors: false,
                 },
             };
             Scene::new(theme, info).unwrap()

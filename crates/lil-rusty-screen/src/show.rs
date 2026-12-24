@@ -403,6 +403,7 @@ mod tests {
         update: Update::Rects {
             command_cost: 11,
             max_pixels: 400,
+            needs_neighbors: false,
         },
     };
     const COLOR: [u8; 3] = [255, 255, 255];
