@@ -31,7 +31,6 @@ impl GpuCounters {
         })
     }
 
-    // Utilization is the difference between two samples.
     pub(crate) fn collect(&mut self) {
         self.query.collect();
     }

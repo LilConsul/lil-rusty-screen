@@ -27,7 +27,6 @@ impl CpuClock {
         })
     }
 
-    // The performance counter is a rate, so it needs two samples.
     pub(super) fn collect(&mut self) {
         self.query.collect();
     }

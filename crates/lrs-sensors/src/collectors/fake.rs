@@ -20,7 +20,6 @@ impl Fake {
     }
 }
 
-/// In `0.0..=1.0`.
 fn wave(t: f64, phase: f64) -> f64 {
     0.5 + 0.5 * (t + phase).sin()
 }

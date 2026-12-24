@@ -9,7 +9,6 @@ use windows::Win32::Foundation::{STATUS_INFO_LENGTH_MISMATCH, STATUS_NO_MEMORY};
 use crate::collector::{Collector, CollectorError, Output};
 use crate::model::{Group, GroupKind, Kind};
 
-/// Number of slots in each ranking.
 const TOP: usize = 5;
 /// Process times advance in ticks of up to 15.6 ms; shorter spans are mostly rounding.
 const MIN_ELAPSED: Duration = Duration::from_millis(200);
@@ -60,7 +59,6 @@ impl ProcessQuery {
     const MAX_BYTES: usize = 32 * 1024 * 1024;
     const ATTEMPTS: usize = 4;
 
-    /// The new buffer size; `None` above [`MAX_BYTES`](Self::MAX_BYTES).
     fn grown(needed: usize, capacity: usize) -> Option<usize> {
         // Grow even if the reported size would have fitted, so that retrying helps.
         let base = needed.max(capacity);
@@ -125,9 +123,9 @@ impl Name<'_> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Process<'a> {
     pid: u64,
-    /// In 100 ns units, like `cpu_time`.
+    /// In 100 ns units.
     created: i64,
-    /// User plus kernel.
+    /// User plus kernel, in 100 ns units.
     cpu_time: i64,
     /// Private working set in bytes.
     memory: i64,

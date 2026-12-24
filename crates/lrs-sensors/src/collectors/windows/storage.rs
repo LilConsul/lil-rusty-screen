@@ -22,7 +22,6 @@ const DESCRIPTOR_BUFFER: usize = 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PhysicalDisk {
     pub index: u32,
-    /// See [`identify`].
     pub id: String,
     pub model: String,
 }

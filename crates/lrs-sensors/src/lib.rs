@@ -35,7 +35,6 @@ pub struct Options {
     pub ping_target: Option<String>,
 }
 
-/// Empty on systems other than Windows.
 #[must_use]
 #[cfg_attr(not(windows), allow(unused_mut, unused_variables))]
 pub fn default_collectors(options: &Options) -> Vec<Box<dyn Collector>> {
