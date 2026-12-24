@@ -8,6 +8,7 @@ mod ring;
 mod segments;
 mod shapes;
 mod text;
+mod two_way_bar;
 
 use std::time::Instant;
 
@@ -63,6 +64,7 @@ pub fn element_kinds() -> &'static [ElementKind] {
         bar::KIND,
         ring::KIND,
         segments::KIND,
+        two_way_bar::KIND,
         image::KIND,
         shapes::rectangle::KIND,
         shapes::ellipse::KIND,
