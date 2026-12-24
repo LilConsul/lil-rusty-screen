@@ -66,7 +66,8 @@ pub fn element_kinds() -> &'static [ElementKind] {
 pub struct Selection {
     /// Clockwise, starting with the one that is top left before turning.
     pub corners: [[f64; 2]; 4],
-    /// The point it turns around.
+    /// The point it turns around. At quarter turns a box may move by half a pixel to keep sharp edges,
+    /// and this point with it.
     pub pivot: [f64; 2],
 }
 

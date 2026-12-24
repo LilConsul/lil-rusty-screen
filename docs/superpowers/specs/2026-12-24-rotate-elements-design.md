@@ -72,8 +72,9 @@ rotation = -90               # along the left edge, from bottom to top
 - **Images** mix the four nearest pixels. Transparent pixels must not leave a dark or colored rim, and the
   edge of the image is smooth.
 - **Parts equal the whole**, as for shapes: a turned element under a moving bar leaves no seams.
-- **Cost on the display:** only pixels that differ are sent, as today, so a turned bar costs about as much as
-  an upright one.
+- **Cost on the display:** only pixels that differ are sent, as today. At quarter turns a bar costs as much as
+  an upright one; a slanted one was measured at 1.4 to 2 times that, because its smooth end covers more pixels
+  and the changes fit rectangles less well. One such bar still glides at 30 frames per second.
 
 The code that places a turned box moves out of the shapes, so that bars and images use the same one.
 

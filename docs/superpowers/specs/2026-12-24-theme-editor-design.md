@@ -315,7 +315,8 @@ pub trait Element {
     fn set_values(&mut self, snapshot: &Snapshot, now: Instant);
     fn advance(&mut self, now: Instant) -> Option<Rect>;   // what has to be drawn again
     fn is_moving(&self) -> bool;
-    fn bounds(&self) -> Rect;                              // for selecting and snapping
+    fn bounds(&self) -> Rect;                              // for snapping
+    fn selection(&self) -> Option<Selection>;              // the frame's corners and its turning point
     fn corners(&self) -> Vec<Corner>;                      // for the round handles; often none
     fn draw(&self, target: &mut Frame, area: Rect);
 }
