@@ -1,16 +1,7 @@
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use lrs_control::OffWhen;
-
-#[derive(Clone, Copy)]
-pub enum Reason {
-    Suspended,
-    MonitorsOff,
-    Locked,
-    /// By the user.
-    TurnedOff,
-}
+use lrs_control::{DarkReason, OffWhen};
 
 /// Whether the display should be off, and whether it already is.
 pub struct Dark {
@@ -40,7 +31,7 @@ impl Dark {
         }
     }
 
-    pub fn set(&self, reason: Reason, is_on: bool) {
+    pub fn set(&self, reason: DarkReason, is_on: bool) {
         self.change(|state| state.reasons[reason as usize] = is_on);
     }
 
@@ -59,12 +50,17 @@ impl Dark {
         }
     }
 
-    pub fn has(&self, reason: Reason) -> bool {
+    pub fn has(&self, reason: DarkReason) -> bool {
         self.lock().reasons[reason as usize]
     }
 
     pub fn is_wanted(&self) -> bool {
         self.lock().is_wanted()
+    }
+
+    /// Those that keep the display off now.
+    pub fn reasons(&self) -> Vec<DarkReason> {
+        self.lock().reasons()
     }
 
     /// The display is off now.
@@ -92,16 +88,25 @@ impl Dark {
 
 impl State {
     fn is_wanted(&self) -> bool {
+        !self.reasons().is_empty()
+    }
+
+    fn reasons(&self) -> Vec<DarkReason> {
         let OffWhen {
             sleep,
             locked,
             monitors_off,
         } = self.followed;
-        let [is_suspended, is_monitor_off, is_locked, is_turned_off] = self.reasons;
-        is_suspended && sleep
-            || is_monitor_off && monitors_off
-            || is_locked && locked
-            || is_turned_off
+        [
+            (DarkReason::Sleep, sleep),
+            (DarkReason::MonitorsOff, monitors_off),
+            (DarkReason::Locked, locked),
+            (DarkReason::TurnedOff, true),
+        ]
+        .into_iter()
+        .filter(|&(reason, is_followed)| is_followed && self.reasons[reason as usize])
+        .map(|(reason, _)| reason)
+        .collect()
     }
 }
 
@@ -112,25 +117,25 @@ mod tests {
     #[test]
     fn waking_a_locked_pc_keeps_it_dark() {
         let dark = Dark::new();
-        dark.set(Reason::Locked, true);
-        dark.set(Reason::Suspended, true);
-        dark.set(Reason::Suspended, false);
+        dark.set(DarkReason::Locked, true);
+        dark.set(DarkReason::Sleep, true);
+        dark.set(DarkReason::Sleep, false);
         assert!(dark.is_wanted());
-        dark.set(Reason::Locked, false);
+        dark.set(DarkReason::Locked, false);
         assert!(!dark.is_wanted());
     }
 
     #[test]
     fn confirmation_lasts_until_the_light_returns() {
         let dark = Dark::new();
-        dark.set(Reason::Locked, true);
+        dark.set(DarkReason::Locked, true);
         assert!(!dark.wait_confirmed(Duration::ZERO));
         dark.confirm();
-        dark.set(Reason::Suspended, true);
+        dark.set(DarkReason::Sleep, true);
         assert!(dark.wait_confirmed(Duration::ZERO));
-        dark.set(Reason::Locked, false);
-        dark.set(Reason::Suspended, false);
-        dark.set(Reason::Locked, true);
+        dark.set(DarkReason::Locked, false);
+        dark.set(DarkReason::Sleep, false);
+        dark.set(DarkReason::Locked, true);
         assert!(!dark.wait_confirmed(Duration::ZERO));
     }
 
@@ -146,7 +151,7 @@ mod tests {
     fn only_followed_reasons_count() {
         let dark = Dark::new();
         dark.follow(off_when(false));
-        dark.set(Reason::Locked, true);
+        dark.set(DarkReason::Locked, true);
         assert!(!dark.is_wanted());
         dark.follow(off_when(true));
         assert!(dark.is_wanted());
@@ -160,9 +165,9 @@ mod tests {
     fn turned_off_ignores_the_switches() {
         let dark = Dark::new();
         dark.follow(off_when(false));
-        dark.set(Reason::TurnedOff, true);
+        dark.set(DarkReason::TurnedOff, true);
         assert!(dark.is_wanted());
-        dark.set(Reason::TurnedOff, false);
+        dark.set(DarkReason::TurnedOff, false);
         assert!(!dark.is_wanted());
     }
 
@@ -170,7 +175,7 @@ mod tests {
     fn nobody_waits_for_a_display_that_stays_on() {
         let dark = Dark::new();
         dark.follow(off_when(false));
-        dark.set(Reason::Suspended, true);
+        dark.set(DarkReason::Sleep, true);
         let started = std::time::Instant::now();
         assert!(!dark.wait_confirmed(Duration::from_secs(5)));
         assert!(started.elapsed() < Duration::from_millis(100));
@@ -179,9 +184,23 @@ mod tests {
     #[test]
     fn a_reason_can_be_asked_for() {
         let dark = Dark::new();
-        dark.set(Reason::Locked, true);
-        assert!(!dark.has(Reason::TurnedOff));
-        dark.set(Reason::TurnedOff, true);
-        assert!(dark.has(Reason::TurnedOff));
+        dark.set(DarkReason::Locked, true);
+        assert!(!dark.has(DarkReason::TurnedOff));
+        dark.set(DarkReason::TurnedOff, true);
+        assert!(dark.has(DarkReason::TurnedOff));
+    }
+
+    #[test]
+    fn only_reasons_that_count_are_told() {
+        let dark = Dark::new();
+        for reason in [
+            DarkReason::Locked,
+            DarkReason::MonitorsOff,
+            DarkReason::TurnedOff,
+        ] {
+            dark.set(reason, true);
+        }
+        dark.follow(off_when(true));
+        assert_eq!(dark.reasons(), [DarkReason::Locked, DarkReason::TurnedOff]);
     }
 }

@@ -14,6 +14,8 @@ pub struct Monitor {
     fake: bool,
     /// The last one without mistakes.
     config: Config,
+    /// Of the last wanted state.
+    number: u64,
     /// What the last wanted state was made from.
     applied: Option<(Config, Vec<Stamp>)>,
     problem: Option<String>,
@@ -39,6 +41,7 @@ impl Monitor {
             paths,
             fake,
             config: Config::default(),
+            number: 0,
             applied: None,
             problem: None,
             messages: Vec::new(),
@@ -93,7 +96,11 @@ impl Monitor {
         if self.applied.as_ref() != Some(&source) {
             match self.load(&folder) {
                 Ok(loaded) => {
-                    wanted = Some(loaded);
+                    self.number += 1;
+                    wanted = Some(Wanted {
+                        number: self.number,
+                        ..loaded
+                    });
                     self.applied = Some(source);
                 }
                 Err(message) => {
@@ -116,6 +123,7 @@ impl Monitor {
         let config = &self.config;
         let (link, scene) = setup::load(folder, config)?;
         Ok(Wanted {
+            number: self.number,
             collectors: setup::collectors(config, &scene, self.fake, false),
             scene,
             link,

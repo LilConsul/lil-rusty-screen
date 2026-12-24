@@ -64,6 +64,7 @@ fn show_theme(args: &Args, folder: &Path, preview_file: Option<&Path>) -> Result
 
     let inbox = Inbox::default();
     inbox.put(Wanted {
+        number: 1,
         scene,
         link,
         brightness: config.brightness,
@@ -149,7 +150,7 @@ fn refresh_display(args: &DisplayArgs, duration: Duration) -> Result<(), String>
     let brightness = args.brightness.unwrap_or(Config::default().brightness);
     let display = setup::connect(&link, brightness).map_err(|err| match err.kind() {
         io::ErrorKind::NotFound => "display not found: is it plugged in?".into(),
-        _ => show::describe(&err),
+        _ => show::describe(&err).to_string(),
     })?;
     // Without collectors, only a stop ends a wait early.
     let sensors = Sensors::start(Vec::new());
@@ -159,8 +160,8 @@ fn refresh_display(args: &DisplayArgs, duration: Duration) -> Result<(), String>
         duration.as_secs() / 60
     ));
     refresh::run(
-        display,
-        &mut || setup::connect(&link, brightness),
+        display.display,
+        &mut || setup::connect(&link, brightness).map(|connected| connected.display),
         duration,
         stop,
         &mut log::line,
@@ -186,7 +187,9 @@ fn preview(sensors: &Sensors, mut scene: Scene, file: &Path) -> io::Result<()> {
     thread::sleep(WARM_UP);
     let now = Instant::now();
     let snapshot = sensors.snapshot();
-    setup::warn_missing(&scene, &snapshot, &mut log::line);
+    if let Some(warning) = setup::missing_warning(&scene.missing(&snapshot)) {
+        log::line(&warning);
+    }
     scene.set_values(&snapshot, now);
     scene.render(now + ANIMATION);
     scene.frame().write_png(file)

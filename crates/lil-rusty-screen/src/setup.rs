@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use lrs_control::Config;
 use lrs_lcd::{Display, Model, Size};
 use lrs_sensors::collectors::fake::Fake;
-use lrs_sensors::{Collector, Options, Snapshot, default_collectors, needs_gpu_watts, only_for};
+use lrs_sensors::{Collector, Options, default_collectors, needs_gpu_watts, only_for};
 use lrs_theme::{Scene, Theme};
 
 /// How to reach a display.
@@ -69,7 +69,12 @@ pub fn collectors(
     only_for(default_collectors(&options), scene.sensors())
 }
 
-pub fn connect(link: &Link, brightness: u8) -> io::Result<Box<dyn Display>> {
+pub struct Connected {
+    pub display: Box<dyn Display>,
+    pub port: String,
+}
+
+pub fn connect(link: &Link, brightness: u8) -> io::Result<Connected> {
     let port = match &link.port {
         Some(port) => port.clone(),
         None => link.model.find()?.ok_or(io::ErrorKind::NotFound)?,
@@ -80,14 +85,11 @@ pub fn connect(link: &Link, brightness: u8) -> io::Result<Box<dyn Display>> {
         .map_err(|err| explain_busy(err, &port))?;
     display.set_brightness(brightness)?;
     display.set_screen(true)?;
-    Ok(display)
+    Ok(Connected { display, port })
 }
 
-pub fn warn_missing(scene: &Scene, snapshot: &Snapshot, log: &mut dyn FnMut(&str)) {
-    let missing = scene.missing(snapshot);
-    if !missing.is_empty() {
-        log(&format!("warning: no such sensor: {}", missing.join(", ")));
-    }
+pub fn missing_warning(missing: &[&str]) -> Option<String> {
+    (!missing.is_empty()).then(|| format!("warning: no such sensor: {}", missing.join(", ")))
 }
 
 fn explain_busy(error: io::Error, port: &str) -> io::Error {
@@ -137,6 +139,8 @@ fn choose<T>(
 
 #[cfg(test)]
 mod tests {
+    use lrs_sensors::Snapshot;
+
     use super::*;
 
     fn default_theme() -> Scene {
@@ -156,13 +160,8 @@ mod tests {
 
     #[test]
     fn missing_sensors_are_one_warning() {
-        let mut messages = Vec::new();
-        warn_missing(&default_theme(), &Snapshot::default(), &mut |message| {
-            messages.push(message.to_owned());
-        });
-        let [message] = &messages[..] else {
-            panic!("{messages:?}");
-        };
+        let snapshot = Snapshot::default();
+        let message = missing_warning(&default_theme().missing(&snapshot)).unwrap();
         assert!(message.contains("cpu/load/total") && message.contains("memory/total"));
     }
 

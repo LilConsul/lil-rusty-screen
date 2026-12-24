@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use lrs_control::{DarkReason, DisplayStatus};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFY_ICON_MESSAGE,
@@ -17,8 +18,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Error, HSTRING, w};
 
-use crate::dark::Reason;
-use crate::show::Health;
 use crate::{log, session, stop};
 
 /// What Windows sends about the icon, with a mouse message inside.
@@ -110,14 +109,14 @@ pub fn set_tooltip(text: &str) {
 }
 
 /// The state in one line that fits a tooltip.
-pub fn tooltip(theme: &str, health: &Health, problem: Option<&str>) -> String {
+pub fn tooltip(theme: &str, display: &DisplayStatus, problem: Option<&str>) -> String {
     /// In UTF-16 units; Windows needs one more for the end.
     const LIMIT: usize = 127;
-    let state = match (problem, health) {
+    let state = match (problem, display) {
         (Some(problem), _) => problem.to_owned(),
-        (None, Health::Problem(problem)) => problem.clone(),
-        (None, Health::Dark) => format!("{theme} (display off)"),
-        (None, Health::Drawing | Health::Waiting) => theme.to_owned(),
+        (None, DisplayStatus::Dark { .. }) => format!("{theme} (display off)"),
+        (None, DisplayStatus::Connected { .. } | DisplayStatus::Waiting) => theme.to_owned(),
+        (None, problem) => problem.to_string(),
     };
     let words: Vec<_> = state.split_whitespace().collect();
     let mut text = format!("lil-rusty-screen: {}", words.join(" "));
@@ -257,8 +256,8 @@ fn run(item: Item) {
                 log::line(&format!("warning: cannot open the editor: {error}"));
             }
         }
-        Item::TurnOff => session::set(Reason::TurnedOff, true),
-        Item::TurnOn => session::set(Reason::TurnedOff, false),
+        Item::TurnOff => session::set(DarkReason::TurnedOff, true),
+        Item::TurnOn => session::set(DarkReason::TurnedOff, false),
         Item::Exit => stop::request(),
     }
 }
@@ -277,31 +276,40 @@ mod tests {
 
     #[test]
     fn the_tooltip_is_one_short_line() {
-        let display = Health::Problem("display not found".into());
-        for (health, problem, expected) in [
-            (&Health::Drawing, None, "lil-rusty-screen: mine"),
-            (&Health::Waiting, None, "lil-rusty-screen: mine"),
-            (&Health::Dark, None, "lil-rusty-screen: mine (display off)"),
-            (&display, None, "lil-rusty-screen: display not found"),
+        let connected = DisplayStatus::Connected {
+            model: "M".into(),
+            port: "COM4".into(),
+        };
+        let dark = DisplayStatus::Dark {
+            reasons: vec![DarkReason::Locked],
+        };
+        let failed = DisplayStatus::Failed {
+            message: "it broke".into(),
+        };
+        for (display, problem, expected) in [
+            (&connected, None, "lil-rusty-screen: mine"),
+            (&DisplayStatus::Waiting, None, "lil-rusty-screen: mine"),
+            (&dark, None, "lil-rusty-screen: mine (display off)"),
+            (&failed, None, "lil-rusty-screen: it broke"),
             (
-                &display,
+                &failed,
                 Some("a.toml:2: b"),
                 "lil-rusty-screen: a.toml:2: b",
             ),
-            (&Health::Dark, Some("a\r\n  b"), "lil-rusty-screen: a b"),
+            (&dark, Some("a\r\n  b"), "lil-rusty-screen: a b"),
         ] {
-            assert_eq!(tooltip("mine", health, problem), expected);
+            assert_eq!(tooltip("mine", display, problem), expected);
         }
 
         for start in ["", "x"] {
             let long = format!("{start}{}", "Я\n😀".repeat(100));
-            let text = tooltip("mine", &Health::Drawing, Some(&long));
+            let text = tooltip("mine", &connected, Some(&long));
             let units = text.encode_utf16().count();
             assert!((126..=127).contains(&units), "{units}");
             assert!(text.ends_with('…') && !text.contains('\n'), "{text}");
         }
         let exact = "x".repeat(127 - "lil-rusty-screen: ".len());
-        assert!(tooltip("mine", &Health::Drawing, Some(&exact)).ends_with("xx"));
+        assert!(tooltip("mine", &connected, Some(&exact)).ends_with("xx"));
     }
 
     #[test]

@@ -54,7 +54,7 @@ pub fn run(
                 pause(HOLD);
             }
             Err(error) => {
-                let message = describe(&error);
+                let message = describe(&error).to_string();
                 if !logged.contains(&message) {
                     log(&message);
                     logged.push(message);
@@ -64,7 +64,7 @@ pub fn run(
         }
     }
     if let Some(Err(error)) = display.map(|mut display| display.set_screen(false)) {
-        log(&describe(&error));
+        log(&describe(&error).to_string());
     }
 }
 
