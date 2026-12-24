@@ -316,6 +316,10 @@ fn build_group(cpu: Option<&[(String, f64)]>, ram: &[(String, f64)]) -> Group {
 }
 
 impl Collector for ProcessesCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("processes/")
+    }
+
     fn name(&self) -> &'static str {
         "processes"
     }

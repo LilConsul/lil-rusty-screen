@@ -249,6 +249,10 @@ fn is_published(row: &MIB_IF_ROW2) -> bool {
 }
 
 impl Collector for NetworkCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("net:")
+    }
+
     fn name(&self) -> &'static str {
         "network"
     }

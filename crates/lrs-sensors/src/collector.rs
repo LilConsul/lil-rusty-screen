@@ -11,6 +11,10 @@ pub trait Collector: Send {
 
     fn interval(&self) -> Duration;
 
+    /// Whether this collector may provide the `<group id>/<sensor id>` in `id`, judged by the
+    /// text alone, without reading hardware.
+    fn may_provide(&self, id: &str) -> bool;
+
     /// `None` means the devices never change after the first successful discovery.
     fn discover_interval(&self) -> Option<Duration> {
         Some(Duration::from_secs(5))
@@ -22,6 +26,17 @@ pub trait Collector: Send {
 
     /// Called after a successful `discover`. See the crate docs for absent versus `None`.
     fn collect(&mut self, out: &mut Output);
+}
+
+/// Drops the collectors that provide none of `ids`.
+pub fn only_for<'a>(
+    collectors: Vec<Box<dyn Collector>>,
+    ids: impl Iterator<Item = &'a str> + Clone,
+) -> Vec<Box<dyn Collector>> {
+    collectors
+        .into_iter()
+        .filter(|collector| ids.clone().any(|id| collector.may_provide(id)))
+        .collect()
 }
 
 #[derive(Debug, Default)]

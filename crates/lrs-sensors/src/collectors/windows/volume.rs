@@ -105,6 +105,10 @@ fn usage(used: u64, total: u64) -> Option<f64> {
 }
 
 impl Collector for VolumeCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("vol:")
+    }
+
     fn name(&self) -> &'static str {
         "volume"
     }

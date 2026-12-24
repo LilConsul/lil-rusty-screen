@@ -178,6 +178,14 @@ fn engine_id(kind: &str) -> String {
 }
 
 impl Collector for GpuCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.strip_prefix("gpu")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(index, _)| {
+                !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
+            })
+    }
+
     fn name(&self) -> &'static str {
         "gpu"
     }

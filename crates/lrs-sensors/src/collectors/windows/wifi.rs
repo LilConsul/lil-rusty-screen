@@ -186,6 +186,13 @@ fn kbit_to_bytes(kbit: u32) -> f64 {
 }
 
 impl Collector for WifiCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("net:")
+            && id
+                .split_once('/')
+                .is_some_and(|(_, sensor)| sensor.starts_with("wifi/"))
+    }
+
     fn name(&self) -> &'static str {
         "wifi"
     }

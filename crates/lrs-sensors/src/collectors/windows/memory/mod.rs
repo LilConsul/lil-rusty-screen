@@ -102,6 +102,10 @@ impl Usage {
 }
 
 impl Collector for MemoryCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("memory/")
+    }
+
     fn name(&self) -> &'static str {
         "memory"
     }
@@ -148,6 +152,14 @@ impl Collector for MemoryCollector {
         group.number("used", "Used", Kind::Data, data(Usage::used));
         group.number("available", "Available", Kind::Data, data(|u| u.available));
         group.number("total", "Total", Kind::Data, data(|u| u.total));
+        group.number(
+            "load",
+            "Load",
+            Kind::Load,
+            usage
+                .as_ref()
+                .map(|u| u.used() as f64 * 100.0 / u.total as f64),
+        );
         group.number(
             "commit/used",
             "Committed",
@@ -222,6 +234,11 @@ mod tests {
         let total = number(&out, "total");
         assert!(total > 0.0);
         assert!(number(&out, "used") <= total);
+        let load = out.groups()[0].sensor("load").expect("a load sensor");
+        assert_eq!(load.kind, Kind::Load);
+        let load = number(&out, "load");
+        assert!((0.0..=100.0).contains(&load));
+        assert!((load - number(&out, "used") / total * 100.0).abs() < 0.1);
         assert!(number(&out, "commit/limit") >= number(&out, "commit/used"));
         if let Some(pagefile) = out.groups()[0].sensor("pagefile/usage") {
             assert_eq!(pagefile.kind, Kind::Ratio);

@@ -139,6 +139,10 @@ fn active(idle: Option<f64>) -> Option<f64> {
 }
 
 impl Collector for DiskIoCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("disk:")
+    }
+
     fn name(&self) -> &'static str {
         "disk-io"
     }

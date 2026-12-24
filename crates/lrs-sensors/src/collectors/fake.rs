@@ -30,6 +30,12 @@ fn scaled(t: f64, phase: f64, min: f64, max: f64) -> f64 {
 }
 
 impl Collector for Fake {
+    fn may_provide(&self, id: &str) -> bool {
+        id.split_once('/').is_some_and(|(group, _)| {
+            matches!(group, "fake-cpu" | "fake-gpu0" | "fake-gpu1" | "fake-audio")
+        })
+    }
+
     fn name(&self) -> &'static str {
         "fake"
     }
@@ -192,6 +198,19 @@ mod tests {
             }
         }
         assert!(saw_none, "at least one sensor must report no value");
+    }
+
+    #[test]
+    fn fake_claims_every_id_it_publishes() {
+        let mut fake = ready();
+        let out = collect_once(&mut fake);
+        for group in out.groups() {
+            for sensor in &group.sensors {
+                let id = format!("{}/{}", group.id, sensor.id);
+                assert!(fake.may_provide(&id), "{id}");
+            }
+        }
+        assert!(!fake.may_provide("cpu/load"));
     }
 
     #[test]

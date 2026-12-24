@@ -152,6 +152,10 @@ fn parse_reply(reply: &[u8]) -> Option<f64> {
 }
 
 impl Collector for PingCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("ping/")
+    }
+
     fn name(&self) -> &'static str {
         "ping"
     }

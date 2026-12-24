@@ -103,6 +103,10 @@ fn describe_os(
 }
 
 impl Collector for SystemCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("system/")
+    }
+
     fn name(&self) -> &'static str {
         "system"
     }

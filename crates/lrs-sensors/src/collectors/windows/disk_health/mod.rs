@@ -142,6 +142,10 @@ fn read(disk: &Disk) -> Reading {
 }
 
 impl Collector for DiskHealthCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("disk:")
+    }
+
     fn name(&self) -> &'static str {
         "disk-health"
     }

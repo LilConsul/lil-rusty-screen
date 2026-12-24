@@ -43,6 +43,10 @@ struct State {
 }
 
 impl Collector for CpuCollector {
+    fn may_provide(&self, id: &str) -> bool {
+        id.starts_with("cpu/")
+    }
+
     fn name(&self) -> &'static str {
         "cpu"
     }

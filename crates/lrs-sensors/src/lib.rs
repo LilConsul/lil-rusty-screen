@@ -10,6 +10,10 @@
 //! A group's *primary* collector publishes it with [`Output::group`]. *Secondary*
 //! collectors add sensors to it with [`Output::extend`].
 //!
+//! [`only_for`] keeps the collectors that some ids need. Each one claims ids by their group
+//! id, matched exactly (`cpu`) or by prefix (`gpu` and digits, `disk:`, `vol:`, `net:`). Wi-Fi
+//! claims only the `wifi/` sensors of network groups.
+//!
 //! Third-party types (`windows`, `nvml-wrapper`) never appear in the public API.
 
 pub mod collectors;
@@ -20,7 +24,7 @@ mod runtime;
 
 pub use collector::*;
 pub use model::*;
-pub use runtime::{Diagnostic, Sensors, Snapshot};
+pub use runtime::{Diagnostic, Sensors, Snapshot, Waker};
 
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
@@ -77,5 +81,53 @@ mod tests {
             ..Options::default()
         };
         assert_eq!(names(&options).last(), Some(&"ping"));
+    }
+
+    fn with_ping() -> Vec<Box<dyn Collector>> {
+        default_collectors(&Options {
+            ping_target: Some("127.0.0.1".into()),
+            ..Options::default()
+        })
+    }
+
+    #[test]
+    fn only_for_keeps_what_the_ids_need() {
+        let needed = |ids: &[&str]| -> Vec<&'static str> {
+            only_for(with_ping(), ids.iter().copied())
+                .iter()
+                .map(|c| c.name())
+                .collect()
+        };
+        assert_eq!(
+            needed(&["cpu/load/total", "gpu0/temp/core", "memory/load"]),
+            ["cpu", "memory", "gpu"]
+        );
+        assert_eq!(needed(&["disk:0/temp"]), ["disk-io", "disk-health"]);
+        assert_eq!(needed(&["vol:c/used"]), ["volume"]);
+        assert_eq!(needed(&["net:a/down"]), ["network"]);
+        assert_eq!(needed(&["net:a/wifi/signal"]), ["network", "wifi"]);
+        assert_eq!(
+            needed(&["system/uptime", "processes/top_cpu/1/name", "ping/latency"]),
+            ["system", "processes", "ping"]
+        );
+        assert!(needed(&[]).is_empty());
+        assert!(needed(&["nope/x", "cpux/load", "gpu/load", "gpux/load", "cpu"]).is_empty());
+    }
+
+    #[test]
+    fn every_published_id_is_claimed() {
+        for mut collector in with_ping() {
+            if collector.discover().is_err() {
+                continue;
+            }
+            let mut out = Output::default();
+            collector.collect(&mut out);
+            for group in out.groups().iter().chain(out.extensions()) {
+                for sensor in &group.sensors {
+                    let id = format!("{}/{}", group.id, sensor.id);
+                    assert!(collector.may_provide(&id), "{}: {id}", collector.name());
+                }
+            }
+        }
     }
 }
