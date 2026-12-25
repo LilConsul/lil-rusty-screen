@@ -487,7 +487,8 @@ pub(crate) mod tests {
         }
 
         fn with(test: &str, limits: Limits, slow: Duration) -> Self {
-            let name = name(test);
+            // The tests of `pipe` run at the same time and name their pipes too.
+            let name = name(&format!("server-{test}"));
             let publisher = Publisher::new(status(0));
             let (sender, calls) = mpsc::channel();
             let handler = Arc::new(Recorder {
