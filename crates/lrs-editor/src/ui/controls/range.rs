@@ -12,5 +12,14 @@ const LIMIT: Syntax = Syntax {
 };
 
 pub fn build(value: &Value, setting: Setting, window: &mut Window, cx: &mut App) -> Built {
-    pair::parts(&["↦", "⇥"], LIMIT, true, value, setting, window, cx)
+    pair::parts(
+        &["↦", "⇥"],
+        LIMIT,
+        Limits::NONE,
+        true,
+        value,
+        setting,
+        window,
+        cx,
+    )
 }

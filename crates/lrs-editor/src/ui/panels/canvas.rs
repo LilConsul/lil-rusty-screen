@@ -522,7 +522,12 @@ impl Canvas {
                 return;
             }
             canvas.update(cx, |canvas, cx| {
-                let is_over = area.is_hovered(window);
+                // A button that was pressed elsewhere, such as on the name of a number.
+                let is_elsewhere = event.pressed_button.is_some()
+                    && !canvas.is_busy()
+                    && canvas.held.is_none()
+                    && !cx.has_active_drag();
+                let is_over = area.is_hovered(window) && !is_elsewhere;
                 if canvas.is_over != is_over {
                     canvas.is_over = is_over;
                     cx.notify();

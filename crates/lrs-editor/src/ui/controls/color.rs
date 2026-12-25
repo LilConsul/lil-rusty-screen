@@ -78,6 +78,7 @@ pub fn build(value: &Value, setting: Setting, window: &mut Window, cx: &mut App)
     show(value, window, cx);
     Built {
         view: view.into(),
+        number: None,
         show: Box::new(show),
     }
 }
