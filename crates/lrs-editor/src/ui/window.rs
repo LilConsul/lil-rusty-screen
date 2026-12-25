@@ -64,9 +64,10 @@ impl EditorWindow {
     ) -> Self {
         let state = cx.new(|_| State::new(theme));
         let canvas = cx.new(|cx| Canvas::new(state.clone(), cx));
-        let library = cx.new(|cx| Library::new(state.clone(), window, cx));
+        let focus = canvas.read(cx).focus_handle(cx);
+        let library = cx.new(|cx| Library::new(state.clone(), focus.clone(), window, cx));
         let properties = cx.new(|cx| Properties::new(state.clone(), window, cx));
-        window.focus(&canvas.read(cx).focus_handle(cx), cx);
+        window.focus(&focus, cx);
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let may_close = view.update(cx, |this, cx| this.may_close(window, cx));
@@ -521,9 +522,9 @@ pub(crate) mod tests {
     }
 
     pub const BOX: &str = "[[element]]\ntype = \"rectangle\"\nat = [100, 100]\nsize = [100, 80]\ncolor = \"#ffffff\"\n";
-    const FAR: &str =
+    pub const FAR: &str =
         "[[element]]\ntype = \"rectangle\"\nat = [-500, 0]\nsize = [10, 10]\ncolor = \"#ffffff\"\n";
-    const EMPTY: &str = "[[element]]\ntype = \"text\"\ntext = \"\"\nat = [5, 5]\nfont = \"segoeui.ttf\"\nfont_size = 20\ncolor = \"#ffffff\"\n";
+    pub const EMPTY: &str = "[[element]]\ntype = \"text\"\ntext = \"\"\nat = [5, 5]\nfont = \"segoeui.ttf\"\nfont_size = 20\ncolor = \"#ffffff\"\n";
 
     #[gpui_kit::test]
     async fn the_window_shows_the_editor(cx: &mut TestAppContext) {
@@ -576,6 +577,33 @@ pub(crate) mod tests {
         let middle = f64::from(bounds.at[0]) + f64::from(bounds.size.width) / 2.0;
         assert!((middle - 200.0).abs() <= 1.0, "{bounds:?}");
         rig.act(cx, |_, window, cx| window.click("undo", cx));
+        assert_eq!(rig.text(cx), theme_text(""));
+    }
+
+    #[gpui_kit::test]
+    async fn escape_ends_the_drag_of_a_found_sensor(cx: &mut TestAppContext) {
+        let rig = Rig::open("", cx).await;
+        let to = rig.on_screen([200.0, 300.0], cx);
+        rig.act(cx, |view, _, cx| {
+            let state = view.read(cx).state().clone();
+            let values = snapshot("cpu/load/total", 12.0);
+            state.update(cx, |state, cx| state.set_values(values, Vec::new(), cx));
+        });
+        rig.act(cx, |_, window, cx| {
+            window.click("search", cx);
+            window.input("load", cx);
+        });
+        rig.act(cx, |_, window, cx| {
+            let from = window.find("sensor-cpu/load/total").bounds().center();
+            window.pointer_down(from, MouseButton::Left, cx);
+            window.pointer_move(from + point(px(9.0), px(0.0)), Some(MouseButton::Left), cx);
+            window.pointer_move(to, Some(MouseButton::Left), cx);
+        });
+        rig.act(cx, |_, window, cx| window.press("escape", cx));
+        rig.act(cx, |_, window, cx| {
+            window.pointer_up(to, MouseButton::Left, cx);
+            assert!(window.try_find("sensor-cpu/load/total").is_some());
+        });
         assert_eq!(rig.text(cx), theme_text(""));
     }
 
@@ -656,6 +684,38 @@ pub(crate) mod tests {
             window.click("search", cx);
             window.input("ab", cx);
             for key in ["left", "delete", "ctrl-d", "ctrl-z", "backspace"] {
+                window.press(key, cx);
+            }
+        });
+        assert_eq!(rig.text(cx), text);
+    }
+
+    #[gpui_kit::test]
+    async fn brackets_restack_the_selected_element(cx: &mut TestAppContext) {
+        let rig = Rig::open(&[BOX, EMPTY, FAR].concat(), cx).await;
+        rig.edit(cx, |editing| editing.select(Some(0)));
+        // Ukrainian and Russian layouts have letters on these keys.
+        for (key, place) in [
+            ("ctrl-]", 1),
+            ("]", 2),
+            ("ctrl-[", 1),
+            ("[", 0),
+            ("ctrl-ї", 1),
+            ("ї", 2),
+            ("ctrl-х", 1),
+            ("х", 0),
+            ("ctrl-ъ", 1),
+            ("ъ", 2),
+        ] {
+            rig.act(cx, |_, window, cx| window.press(key, cx));
+            let selected = rig.read(cx, |editing| editing.selected());
+            assert_eq!(selected, Some(place), "{key}");
+            assert_eq!(rig.at(place, cx), [100, 100], "{key}");
+        }
+        let text = rig.text(cx);
+        rig.act(cx, |_, window, cx| {
+            window.click("search", cx);
+            for key in ["[", "ctrl-[", "х", "ctrl-ї"] {
                 window.press(key, cx);
             }
         });
