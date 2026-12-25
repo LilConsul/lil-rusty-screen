@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use lrs_lcd::Size;
 use serde::Deserialize;
 use toml::Spanned;
+use toml::de::DeTable;
 
 use crate::element::property::{Folders, color, find_file, non_zero};
-use crate::element::{ElementKind, Values, element_kinds};
+use crate::element::{Control, ElementKind, Values, element_kinds};
 
 #[derive(Debug, Clone)]
 pub struct Theme {
@@ -24,6 +25,12 @@ pub struct Theme {
 pub struct ElementSpec {
     pub kind: &'static ElementKind,
     pub values: Values,
+}
+
+impl PartialEq for ElementSpec {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.kind, other.kind) && self.values == other.values
+    }
 }
 
 /// Colors are RGBA.
@@ -85,6 +92,13 @@ struct RawTheme {
     element: Vec<Spanned<toml::Value>>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, expecting = "a page must be a table")]
+struct RawPage {
+    #[serde(default)]
+    element: Vec<toml::Value>,
+}
+
 /// Where Windows keeps its fonts.
 pub fn system_fonts() -> PathBuf {
     let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
@@ -132,13 +146,18 @@ impl Theme {
             theme: dir,
             fonts: system_fonts,
         };
+        let loader = Loader::new(kinds, folders);
         let elements = raw
             .element
             .into_iter()
-            .map(|element| {
+            .enumerate()
+            .map(|(index, element)| {
                 let span = element.span();
-                resolve_element(kinds, element.into_inner(), folders)
-                    .map_err(|e| error(Some(span), e))
+                loader.element(element.into_inner()).map_err(|problem| {
+                    let problem = problem.inside([Step::Key("element"), Step::Index(index)]);
+                    let span = span_of(text, &problem.path).unwrap_or(span);
+                    error(Some(span), problem.message)
+                })
             })
             .collect::<Result<_, _>>()?;
 
@@ -151,27 +170,133 @@ impl Theme {
     }
 }
 
-fn resolve_element(
-    kinds: &'static [ElementKind],
-    element: toml::Value,
-    folders: Folders<'_>,
-) -> Result<ElementSpec, String> {
-    let toml::Value::Table(mut table) = element else {
-        return Err("an element must be a table".into());
-    };
-    let key = table.remove("type").ok_or("missing `type`")?;
-    let key = key.as_str().ok_or("`type` must be a string")?;
-    let kind = kinds
-        .iter()
-        .find(|kind| kind.key == key)
-        .ok_or_else(|| format!("unknown `type` {key:?}: expected {}", list(kinds)))?;
-    // A key or a value may hold a line break, but a message is one line.
-    let values = Values::read(kind.properties, table, folders)
-        .map_err(|message| message.replace('\n', " "))?;
-    if let Some(check) = kind.check {
-        check(&values)?;
+/// A mistake in an element.
+#[derive(Debug)]
+pub(crate) struct Problem {
+    /// The way to the table with the mistake, starting at the element.
+    path: Vec<Step>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    Key(&'static str),
+    Index(usize),
+}
+
+impl From<String> for Problem {
+    fn from(message: String) -> Self {
+        Self {
+            path: Vec::new(),
+            message,
+        }
     }
-    Ok(ElementSpec { kind, values })
+}
+
+impl From<&str> for Problem {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+impl Problem {
+    fn inside(mut self, steps: [Step; 2]) -> Self {
+        self.path.splice(..0, steps);
+        self
+    }
+}
+
+/// Where the table at the end of `path` is. Values that were already read no longer know their place, so
+/// this reads the text again.
+fn span_of(text: &str, path: &[Step]) -> Option<Range<usize>> {
+    let (&Step::Key(first), rest) = path.split_first()? else {
+        return None;
+    };
+    let theme = DeTable::parse(text).ok()?;
+    let mut found = theme.get_ref().get(first)?;
+    for step in rest {
+        found = match *step {
+            Step::Key(key) => found.get_ref().get(key)?,
+            Step::Index(index) => found.get_ref().get(index)?,
+        };
+    }
+    Some(found.span())
+}
+
+/// Reads elements, also those on the pages of another one.
+#[derive(Clone, Copy)]
+pub(crate) struct Loader<'a> {
+    kinds: &'static [ElementKind],
+    pub folders: Folders<'a>,
+    is_on_page: bool,
+}
+
+impl<'a> Loader<'a> {
+    pub fn new(kinds: &'static [ElementKind], folders: Folders<'a>) -> Self {
+        Self {
+            kinds,
+            folders,
+            is_on_page: false,
+        }
+    }
+
+    fn element(self, element: toml::Value) -> Result<ElementSpec, Problem> {
+        let toml::Value::Table(mut table) = element else {
+            return Err("an element must be a table".into());
+        };
+        let key = table.remove("type").ok_or("missing `type`")?;
+        let key = key.as_str().ok_or("`type` must be a string")?;
+        let kinds = self.kinds;
+        let kind = kinds
+            .iter()
+            .find(|kind| kind.key == key)
+            .ok_or_else(|| format!("unknown `type` {key:?}: expected {}", list(kinds)))?;
+        let has_pages = |kind: &ElementKind| {
+            let mut controls = kind.properties.iter().map(|property| property.control);
+            controls.any(|control| matches!(control, Control::Pages { .. }))
+        };
+        if self.is_on_page && has_pages(kind) {
+            return Err(format!("a {key} cannot be on a page of another element").into());
+        }
+        // A key or a value may hold a line break, but a message is one line.
+        let values =
+            Values::read_with(kind.properties, table, self).map_err(|problem| Problem {
+                message: problem.message.replace('\n', " "),
+                ..problem
+            })?;
+        if let Some(check) = kind.check {
+            check(&values)?;
+        }
+        Ok(ElementSpec { kind, values })
+    }
+
+    /// Reads the pages under `key`.
+    pub fn pages(
+        self,
+        key: &'static str,
+        pages: Vec<toml::Value>,
+    ) -> Result<Vec<Vec<ElementSpec>>, Problem> {
+        let loader = Self {
+            is_on_page: true,
+            ..self
+        };
+        let page = |(index, page): (usize, toml::Value)| {
+            let place = [Step::Key(key), Step::Index(index)];
+            let raw: RawPage = page
+                .try_into()
+                .map_err(|err: toml::de::Error| Problem::from(err.message()).inside(place))?;
+            let elements = raw.element.into_iter().enumerate();
+            elements
+                .map(|(index, element)| {
+                    loader.element(element).map_err(|problem| {
+                        let on_page = [Step::Key("element"), Step::Index(index)];
+                        problem.inside(on_page).inside(place)
+                    })
+                })
+                .collect()
+        };
+        pages.into_iter().enumerate().map(page).collect()
+    }
 }
 
 /// `"a", "b" or "c"`
@@ -512,7 +637,7 @@ track = "#222734"
             (BAR.replace("\"bar\"", "5"), "`type` must be a string"),
             (
                 BAR.replace("\"bar\"", "\"dial\""),
-                "unknown `type` \"dial\": expected \"text\", \"digit_board\", \"bar\", \"ring\", \"segments\", \"two_way_bar\", \"stacked_bar\", \"image\", \"rectangle\", \"ellipse\", \"line\" or \"triangle\"",
+                "unknown `type` \"dial\": expected \"text\", \"digit_board\", \"bar\", \"ring\", \"segments\", \"two_way_bar\", \"stacked_bar\", \"image\", \"rectangle\", \"ellipse\", \"line\", \"triangle\" or \"carousel\"",
             ),
             (
                 add(RING, "start = 90\nend = 90"),

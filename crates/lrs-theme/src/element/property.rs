@@ -6,6 +6,7 @@ use serde::de::DeserializeOwned;
 
 use crate::frame::MAX_PICTURE_SIDE;
 use crate::template::{Template, check_id};
+use crate::theme::{ElementSpec, Loader, Problem};
 
 /// One setting of an element kind, as a theme file writes it and an editor shows it.
 #[derive(Debug)]
@@ -55,6 +56,10 @@ pub enum Control {
     Size,
     /// A size, or `"auto"` for the picture's own.
     ImageSize,
+    /// At least one page, each a table whose `element` lists what is on it.
+    Pages {
+        at_most: usize,
+    },
 }
 
 /// The lower limit of a number.
@@ -152,6 +157,7 @@ enum Setting {
     Position([i32; 2]),
     Size(Size),
     ImageSize(Option<Size>),
+    Pages(Vec<Vec<ElementSpec>>),
 }
 
 /// The checked properties of one element, in the order of its description.
@@ -177,23 +183,23 @@ impl Limit {
 }
 
 impl Values {
-    pub(crate) fn read(
+    pub(crate) fn read_with(
         properties: &'static [Property],
         mut table: toml::Table,
-        folders: Folders<'_>,
-    ) -> Result<Self, String> {
+        loader: Loader<'_>,
+    ) -> Result<Self, Problem> {
         let is_known = |key: &str| properties.iter().any(|property| property.key == key);
         if let Some(key) = table.keys().find(|key| !is_known(key)) {
             let known = expected(properties.iter().map(|property| property.key));
-            return Err(format!("unknown field `{key}`, {known}"));
+            return Err(format!("unknown field `{key}`, {known}").into());
         }
         let read = |property: &'static Property| {
             let value = match (table.remove(property.key), property.default) {
                 (Some(value), _) => value,
                 (None, Some(default)) => default.parse().expect("a default is valid TOML"),
-                (None, None) => return Err(format!("missing field `{}`", property.key)),
+                (None, None) => return Err(format!("missing field `{}`", property.key).into()),
             };
-            Ok((property.key, property.read(value, folders)?))
+            Ok((property.key, property.read(value, loader)?))
         };
         properties
             .iter()
@@ -202,7 +208,17 @@ impl Values {
             .map(Self)
     }
 
-    /// Every sensor id in templates, sensors, ranges, limits and parts, in order, repeats included.
+    #[cfg(test)]
+    pub(crate) fn read(
+        properties: &'static [Property],
+        table: toml::Table,
+        folders: Folders<'_>,
+    ) -> Result<Self, String> {
+        let loader = Loader::new(crate::element_kinds(), folders);
+        Self::read_with(properties, table, loader).map_err(|problem| problem.message)
+    }
+
+    /// Every sensor id in the settings, pages included, in order and with repeats.
     pub fn sensors(&self) -> impl Iterator<Item = &str> {
         self.0.iter().flat_map(|(_, setting)| match setting {
             Setting::Template(template) => template.sensors().collect(),
@@ -210,6 +226,10 @@ impl Values {
             Setting::Range(limits) => limits.iter().filter_map(Limit::sensor).collect(),
             Setting::Limit(limit) => limit.sensor().into_iter().collect(),
             Setting::Parts(parts) => parts.iter().map(|part| part.sensor.as_str()).collect(),
+            Setting::Pages(pages) => {
+                let elements = pages.iter().flatten();
+                elements.flat_map(|e| e.values.sensors()).collect()
+            }
             _ => Vec::new(),
         })
     }
@@ -316,6 +336,13 @@ impl Values {
         })
     }
 
+    pub fn pages(&self, key: &str) -> &[Vec<ElementSpec>] {
+        self.get(key, |setting| match setting {
+            Setting::Pages(pages) => Some(pages.as_slice()),
+            _ => None,
+        })
+    }
+
     fn get<'a, T>(&'a self, key: &str, pick: impl Fn(&'a Setting) -> Option<T>) -> T {
         self.0
             .iter()
@@ -326,8 +353,9 @@ impl Values {
 }
 
 impl Property {
-    fn read(&self, value: toml::Value, folders: Folders<'_>) -> Result<Setting, String> {
+    fn read(&'static self, value: toml::Value, loader: Loader<'_>) -> Result<Setting, Problem> {
         let key = self.key;
+        let folders = loader.folders;
         Ok(match self.control {
             Control::Template => {
                 Setting::Template(Template::parse(&self.convert::<String>(value)?)?)
@@ -342,7 +370,7 @@ impl Property {
                 for limit in &limits {
                     match limit {
                         Limit::Number(n) if !n.is_finite() => {
-                            return Err(format!("`{key}` limits must be finite"));
+                            return Err(format!("`{key}` limits must be finite").into());
                         }
                         Limit::Number(_) => {}
                         Limit::Sensor(id) => check_id(id)?,
@@ -354,7 +382,7 @@ impl Property {
                 let limit = self.convert(value)?;
                 match &limit {
                     Limit::Number(n) if !n.is_finite() => {
-                        return Err(format!("`{key}` must be finite"));
+                        return Err(format!("`{key}` must be finite").into());
                     }
                     Limit::Number(_) => {}
                     Limit::Sensor(id) => check_id(id)?,
@@ -366,7 +394,8 @@ impl Property {
                 if !(at_least..=at_most).contains(&parts.len()) {
                     return Err(format!(
                         "`{key}` must have at least {at_least} and at most {at_most} parts"
-                    ));
+                    )
+                    .into());
                 }
                 let part = |RawPart {
                                 sensor,
@@ -386,7 +415,7 @@ impl Property {
             Control::Count { at_most } => {
                 let count: u32 = self.convert(value)?;
                 if count > at_most {
-                    return Err(format!("`{key}` must be at most {at_most}"));
+                    return Err(format!("`{key}` must be at most {at_most}").into());
                 }
                 Setting::Count(count)
             }
@@ -409,7 +438,7 @@ impl Property {
                     Some(choice) => Setting::Choice(choice),
                     None => {
                         let known = expected(&mut keys);
-                        return Err(format!("unknown variant `{text}`, {known} in `{key}`"));
+                        return Err(format!("unknown variant `{text}`, {known} in `{key}`").into());
                     }
                 }
             }
@@ -430,11 +459,21 @@ impl Property {
                         // Scaling costs memory, unlike the size of a shape.
                         if sides.iter().any(|&side| side > MAX_PICTURE_SIDE) {
                             let most = MAX_PICTURE_SIDE;
-                            return Err(format!("`{key}` must be at most {most}x{most}"));
+                            return Err(format!("`{key}` must be at most {most}x{most}").into());
                         }
                         Some(non_zero(key, sides.map(|side| side as u16))?)
                     }
                 })
+            }
+            Control::Pages { at_most } => {
+                let pages: Vec<toml::Value> = self.convert(value)?;
+                let count = pages.len();
+                if count == 0 || count > at_most {
+                    let message =
+                        format!("`{key}` must be given 1 to {at_most} times, not {count}");
+                    return Err(message.into());
+                }
+                Setting::Pages(loader.pages(key, pages)?)
             }
         })
     }

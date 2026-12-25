@@ -1,6 +1,7 @@
 //! Element kinds. To add one, write its file here and list it in [`element_kinds()`].
 
 mod bar;
+mod carousel;
 mod digit_board;
 mod image;
 mod meter;
@@ -74,6 +75,7 @@ pub fn element_kinds() -> &'static [ElementKind] {
         shapes::ellipse::KIND,
         shapes::line::KIND,
         shapes::triangle::KIND,
+        carousel::KIND,
     ]
 }
 
@@ -87,7 +89,8 @@ pub struct Selection {
     pub pivot: [f64; 2],
 }
 
-/// One element on the screen. If its values name no sensor, it is drawn once and never changes.
+/// One element on the screen. If its values name no sensor and it is not timed, it is drawn once and
+/// never changes.
 pub trait Element: Send {
     fn set_values(&mut self, _snapshot: &Snapshot, _now: Instant) {}
 
@@ -98,6 +101,17 @@ pub trait Element: Send {
 
     /// When the running animation started, `None` at rest.
     fn moving_since(&self) -> Option<Instant> {
+        None
+    }
+
+    /// Whether it may change by itself, without a sensor.
+    fn is_timed(&self) -> bool {
+        false
+    }
+
+    /// When it changes next although it is at rest, or `None` if it waits for new values. Known after the
+    /// first `advance`, and always later than the last one.
+    fn next_change(&self) -> Option<Instant> {
         None
     }
 

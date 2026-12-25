@@ -81,14 +81,15 @@ impl Scene {
         let mut sensors: Vec<String> = Vec::new();
         let mut layers = Vec::new();
         for ElementSpec { kind, values } in &theme.elements {
-            let mut is_static = true;
+            let mut has_sensors = false;
             for id in values.sensors() {
-                is_static = false;
+                has_sensors = true;
                 if !sensors.iter().any(|known| known == id) {
                     sensors.push(id.to_owned());
                 }
             }
             let layer = (kind.build)(values, assets, size)?;
+            let is_static = !has_sensors && !layer.is_timed();
             if is_static && layers.is_empty() && !is_for_editing {
                 layer.draw(&mut base, whole(size));
             } else {
@@ -159,11 +160,14 @@ impl Scene {
         }
     }
 
-    /// When to render again, or `None` when nothing moves.
+    /// When to render again, or `None` when nothing changes without new values.
     pub fn next_frame(&self) -> Option<Instant> {
         let started = self.layers.iter().filter_map(|layer| layer.moving_since());
-        let first = started.min()?;
-        Some(self.last_render.map_or(first, |last| last + FRAME_INTERVAL))
+        let moving = started
+            .min()
+            .map(|first| self.last_render.map_or(first, |last| last + FRAME_INTERVAL));
+        let changes = self.layers.iter().filter_map(|layer| layer.next_change());
+        changes.chain(moving).min()
     }
 
     /// The pixels to send, in order. They count as shown from now on.
@@ -401,7 +405,7 @@ pub(crate) mod tests {
         Theme::parse(&(head + &elements.concat()), dir, &fonts()).unwrap()
     }
 
-    fn scene(elements: Vec<String>) -> Scene {
+    pub(crate) fn scene(elements: Vec<String>) -> Scene {
         Scene::new(theme(elements), rects()).unwrap()
     }
 
@@ -427,7 +431,7 @@ pub(crate) mod tests {
         bar("a/x", [10, 20], [100, 10], RED, "")
     }
 
-    fn values(values: &[(&'static str, Option<f64>)]) -> Snapshot {
+    pub(crate) fn values(values: &[(&'static str, Option<f64>)]) -> Snapshot {
         let mut group = Group::new("a", GroupKind::Cpu, "A");
         for &(id, value) in values {
             group.number(id, id, Kind::Load, value);
@@ -438,11 +442,11 @@ pub(crate) mod tests {
         }
     }
 
-    fn x(value: f64) -> Snapshot {
+    pub(crate) fn x(value: f64) -> Snapshot {
         values(&[("x", Some(value))])
     }
 
-    fn ms(millis: u64) -> Duration {
+    pub(crate) fn ms(millis: u64) -> Duration {
         Duration::from_millis(millis)
     }
 
@@ -470,17 +474,17 @@ pub(crate) mod tests {
             .collect()
     }
 
-    struct Screen(Vec<Option<[u8; 3]>>);
+    pub(crate) struct Screen(Vec<Option<[u8; 3]>>);
 
     impl Screen {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self(vec![
                 None;
                 usize::from(SCREEN.width) * usize::from(SCREEN.height)
             ])
         }
 
-        fn apply(&mut self, patches: &[Patch]) {
+        pub(crate) fn apply(&mut self, patches: &[Patch]) {
             for Patch { rect, rgb } in patches {
                 let pixels = usize::from(rect.width) * usize::from(rect.height);
                 assert!(pixels > 0 && pixels <= MAX_PIXELS as usize);
@@ -494,11 +498,11 @@ pub(crate) mod tests {
             }
         }
 
-        fn shows(&self, frame: &Frame) -> bool {
+        pub(crate) fn shows(&self, frame: &Frame) -> bool {
             quantized(frame).into_iter().map(Some).eq(self.0.clone())
         }
 
-        fn shows_shifted(&self, frame: &Frame, step: u64) -> bool {
+        pub(crate) fn shows_shifted(&self, frame: &Frame, step: u64) -> bool {
             let [dx, dy] = offset(step);
             let mut moved = Frame::new(SCREEN, [0; 3]);
             for y in 0..SCREEN.height {
@@ -513,7 +517,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn random(seed: u32) -> impl FnMut(u64) -> u64 {
+    pub(crate) fn random(seed: u32) -> impl FnMut(u64) -> u64 {
         let mut state = seed;
         move |limit| {
             state ^= state << 13;
