@@ -1,24 +1,29 @@
-//! The window: its bar, and the screen and the side column under it.
+//! The window: its bar and the page under it. The editor is the screen and the side column.
 
 use std::borrow::Cow;
+use std::io;
+use std::path::Path;
 use std::time::Duration;
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, TitleBar};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, Focusable, IntoElement, KeyBinding, Pixels, PromptButton, PromptLevel,
-    Render, Subscription, Window, actions, div, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyBinding, Pixels,
+    PromptButton, PromptLevel, Render, Subscription, Window, actions, div, px,
 };
 use rust_i18n::t;
 
 use crate::monitor::label::Label;
 use crate::monitor::link::{Connection, Order};
 use crate::storage::files::Theirs;
+use crate::system;
 use crate::theme::editing::Editing;
 use crate::ui::SIDE_WIDTH;
+use crate::ui::pages::Page;
+use crate::ui::pages::themes::{ThemesPage, Wish, is_active};
 use crate::ui::panels::canvas::Canvas;
 use crate::ui::panels::library::{Library, Picked};
 use crate::ui::panels::properties::Properties;
@@ -52,9 +57,14 @@ pub struct EditorWindow {
     canvas: Entity<Canvas>,
     library: Entity<Library>,
     properties: Entity<Properties>,
-    /// A question is open.
+    themes: Entity<ThemesPage>,
+    page: Page,
+    /// Keeps the keys of the window working on a page without a focus of its own.
+    focus: FocusHandle,
+    /// A question is open, or its answer is being carried out.
     is_asking: bool,
-    _events: [Subscription; 3],
+    recycle: fn(&Path) -> io::Result<()>,
+    _events: [Subscription; 4],
 }
 
 impl EditorWindow {
@@ -68,6 +78,7 @@ impl EditorWindow {
         let focus = canvas.read(cx).focus_handle(cx);
         let library = cx.new(|cx| Library::new(state.clone(), focus.clone(), window, cx));
         let properties = cx.new(|cx| Properties::new(state.clone(), window, cx));
+        let themes = cx.new(|cx| ThemesPage::new(state.clone(), cx));
         window.focus(&focus, cx);
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -78,23 +89,136 @@ impl EditorWindow {
             _events: [
                 cx.observe(&state, |_, _, cx| cx.notify()),
                 cx.subscribe_in(&library, window, |this, _, Picked(item), window, cx| {
-                    this.focus_canvas(window, cx);
+                    this.focus_page(window, cx);
                     this.canvas
                         .update(cx, |canvas, cx| canvas.add(item, None, cx));
                 }),
                 // A field is gone when another element is selected, and no keys would work.
-                cx.on_focus_lost(window, Self::focus_canvas),
+                cx.on_focus_lost(window, Self::focus_page),
+                cx.subscribe_in(&themes, window, |this, _, wish, window, cx| match wish {
+                    Wish::Open(folder) => this.open_theme(folder.clone(), window, cx),
+                    Wish::Delete { folder, name } => {
+                        this.delete_theme(folder.clone(), name, window, cx);
+                    }
+                }),
             ],
             state,
             canvas,
             library,
             properties,
+            themes,
+            page: Page::Editor,
+            focus: cx.focus_handle(),
             is_asking: false,
+            recycle: system::recycle,
         }
     }
 
-    fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.canvas.read(cx).focus_handle(cx), cx);
+    fn focus_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = match self.page {
+            Page::Editor => self.canvas.read(cx).focus_handle(cx),
+            Page::Themes => self.focus.clone(),
+        };
+        window.focus(&focus, cx);
+    }
+
+    fn go(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        // A gesture goes on where it began.
+        if page == self.page || self.canvas.read(cx).is_busy() {
+            return;
+        }
+        self.page = page;
+        self.themes.update(cx, |themes, cx| match page {
+            Page::Themes => themes.show(window, cx),
+            Page::Editor => themes.hide(window, cx),
+        });
+        self.focus_page(window, cx);
+        cx.notify();
+    }
+
+    /// Shows the theme in the editor. Asks first if the open one has unsaved changes.
+    fn open_theme(&mut self, folder: String, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        if self.is_asking {
+            return;
+        }
+        if state.open_folder() == Some(&folder) {
+            self.go(Page::Editor, window, cx);
+        } else if state.is_saved() {
+            self.replace_theme(&folder, window, cx);
+        } else {
+            self.ask_to_leave(window, cx, move |this, window, cx| {
+                this.replace_theme(&folder, window, cx);
+            });
+        }
+    }
+
+    fn replace_theme(&mut self, folder: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.update(cx, |state, cx| state.open(folder, cx)) {
+            self.canvas.update(cx, |canvas, cx| canvas.reset(cx));
+            self.go(Page::Editor, window, cx);
+        }
+    }
+
+    fn delete_theme(
+        &mut self,
+        folder: String,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_asking {
+            return;
+        }
+        let question = [
+            t!("themes.delete-question", name = name),
+            t!("themes.delete-detail"),
+        ];
+        let answers = [t!("themes.delete"), t!("themes.cancel")];
+        self.ask(
+            question,
+            &answers,
+            window,
+            cx,
+            move |this, answer, window, cx| {
+                // The settings may have changed while the question was open.
+                if answer == 0 && !is_active(this.state.read(cx), &folder) {
+                    this.recycle_theme(folder, window, cx);
+                }
+            },
+        );
+    }
+
+    fn recycle_theme(&mut self, folder: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self
+            .state
+            .read(cx)
+            .paths()
+            .map(|paths| paths.theme(&folder))
+        else {
+            return;
+        };
+        self.is_asking = true;
+        let recycle = self.recycle;
+        let recycling = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { recycle(&path) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = recycling.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.is_asking = false;
+                this.state.update(cx, |state, cx| match result {
+                    Ok(()) if state.open_folder() == Some(&folder) => state.open_active(cx),
+                    Ok(()) => {}
+                    Err(error) => state.tell(format!("{}: {error}", path.display()), cx),
+                });
+                if this.page == Page::Themes {
+                    this.themes.update(cx, |themes, cx| themes.show(window, cx));
+                }
+            });
+        })
+        .detach();
     }
 
     /// Notices changes that other programs make.
@@ -166,7 +290,7 @@ impl EditorWindow {
         );
     }
 
-    /// Asks what to do with unsaved changes, and then closes the window itself.
+    /// `false` if the window closes later, after a question about unsaved changes.
     fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.is_asking {
             return false;
@@ -175,6 +299,20 @@ impl EditorWindow {
             self.state.update(cx, |state, _| state.close());
             return true;
         }
+        self.ask_to_leave(window, cx, |this, window, cx| {
+            this.state.update(cx, |state, _| state.close());
+            window.remove_window();
+        });
+        false
+    }
+
+    /// Asks what to do with unsaved changes, and calls `then` unless the user cancels.
+    fn ask_to_leave(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let question = [t!("close.question"), t!("close.detail")];
         let answers = [t!("close.save"), t!("close.discard"), t!("close.cancel")];
         self.ask(
@@ -182,19 +320,17 @@ impl EditorWindow {
             &answers,
             window,
             cx,
-            |this, answer, window, cx| {
+            move |this, answer, window, cx| {
                 let is_done = match answer {
                     0 => this.save(window, cx),
                     1 => true,
                     _ => false,
                 };
                 if is_done {
-                    this.state.update(cx, |state, _| state.close());
-                    window.remove_window();
+                    then(this, window, cx);
                 }
             },
         );
-        false
     }
 
     /// Asks a question and calls `then` with the number of the answer. The last one is also that of
@@ -237,12 +373,22 @@ impl EditorWindow {
         &self.properties
     }
 
+    #[cfg(test)]
+    pub fn themes(&self) -> &Entity<ThemesPage> {
+        &self.themes
+    }
+
+    #[cfg(test)]
+    pub fn set_recycle(&mut self, recycle: fn(&Path) -> io::Result<()>) {
+        self.recycle = recycle;
+    }
+
     pub fn canvas(&self) -> &Entity<Canvas> {
         &self.canvas
     }
 
     fn step(&mut self, step: fn(&mut Editing) -> bool, cx: &mut Context<Self>) {
-        if !self.canvas.read(cx).is_busy() {
+        if self.page == Page::Editor && !self.canvas.read(cx).is_busy() {
             self.state.update(cx, |state, cx| state.edit(cx, step));
         }
     }
@@ -279,6 +425,22 @@ impl EditorWindow {
         }
     }
 
+    fn tabs(&self, cx: &mut Context<Self>) -> Vec<Button> {
+        let pages = [
+            ("page-editor", Page::Editor, t!("bar.editor")),
+            ("page-themes", Page::Themes, t!("bar.themes")),
+        ];
+        let tab = |(id, page, label): (&'static str, Page, Cow<'static, str>)| {
+            Button::new(id)
+                .small()
+                .ghost()
+                .selected(self.page == page)
+                .label(label.into_owned())
+                .on_click(cx.listener(move |this, _, window, cx| this.go(page, window, cx)))
+        };
+        pages.map(tab).into()
+    }
+
     fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let status = self.status(cx);
         let state = self.state.read(cx);
@@ -301,17 +463,19 @@ impl EditorWindow {
             .flex()
             .items_center()
             .gap(space::S)
-            .child(t!("window.title").into_owned())
-            .child(
-                button("undo", "icons/undo-2.svg", t!("bar.undo").into_owned())
-                    .disabled(!can_undo)
-                    .on_click(cx.listener(|this, _, _, cx| this.step(Editing::undo, cx))),
-            )
-            .child(
-                button("redo", "icons/redo-2.svg", t!("bar.redo").into_owned())
-                    .disabled(!can_redo)
-                    .on_click(cx.listener(|this, _, _, cx| this.step(Editing::redo, cx))),
-            )
+            .children(self.tabs(cx))
+            .when(self.page == Page::Editor, |bar| {
+                bar.child(
+                    button("undo", "icons/undo-2.svg", t!("bar.undo").into_owned())
+                        .disabled(!can_undo)
+                        .on_click(cx.listener(|this, _, _, cx| this.step(Editing::undo, cx))),
+                )
+                .child(
+                    button("redo", "icons/redo-2.svg", t!("bar.redo").into_owned())
+                        .disabled(!can_redo)
+                        .on_click(cx.listener(|this, _, _, cx| this.step(Editing::redo, cx))),
+                )
+            })
             .child(div().flex_1())
             .child(status)
             .child(
@@ -345,15 +509,14 @@ impl EditorWindow {
     }
 }
 
-impl Render for EditorWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let bar = self.bar(cx);
-        let theme = cx.theme();
+impl EditorWindow {
+    /// The screen and the side column.
+    fn editor(&self, cx: &App) -> impl IntoElement + use<> {
         let side = div()
             .id("side")
             .test_support()
             .size_full()
-            .bg(theme.sidebar)
+            .bg(cx.theme().sidebar)
             .child(
                 v_resizable("side-panels")
                     .child(
@@ -369,12 +532,25 @@ impl Render for EditorWindow {
                             .child(self.properties.clone()),
                     ),
             );
-        let screen = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(div().flex_1().min_h_0().child(self.canvas.clone()));
-        let notice = self.state.read(cx).notice().cloned().map(|notice| {
+        h_resizable("columns")
+            .child(
+                resizable_panel()
+                    .size_range(px(300.0)..Pixels::MAX)
+                    .child(self.canvas.clone()),
+            )
+            .child(
+                resizable_panel()
+                    .size(SIDE_WIDTH)
+                    .size_range(px(240.0)..px(700.0))
+                    .fixed()
+                    .child(side),
+            )
+    }
+
+    fn notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let theme = cx.theme();
+        let notice = self.state.read(cx).notice().cloned()?;
+        Some(
             div()
                 .id("notice")
                 .test_support()
@@ -397,10 +573,23 @@ impl Render for EditorWindow {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.state.update(cx, |state, cx| state.forget_notice(cx));
                         })),
-                )
-        });
+                ),
+        )
+    }
+}
+
+impl Render for EditorWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let bar = self.bar(cx);
+        let page: AnyElement = match self.page {
+            Page::Editor => self.editor(cx).into_any_element(),
+            Page::Themes => self.themes.clone().into_any_element(),
+        };
+        let notice = self.notice(cx);
+        let theme = cx.theme();
         div()
             .key_context(CONTEXT)
+            .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.step(Editing::undo, cx)))
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.step(Editing::redo, cx)))
             .on_action(cx.listener(|this, _: &Save, window, cx| {
@@ -412,23 +601,8 @@ impl Render for EditorWindow {
             .bg(theme.background)
             .text_color(theme.foreground)
             .child(TitleBar::new().child(bar))
-            .child(
-                div().flex_1().min_h_0().child(
-                    h_resizable("columns")
-                        .child(
-                            resizable_panel()
-                                .size_range(px(300.0)..Pixels::MAX)
-                                .child(screen.children(notice)),
-                        )
-                        .child(
-                            resizable_panel()
-                                .size(SIDE_WIDTH)
-                                .size_range(px(240.0)..px(700.0))
-                                .fixed()
-                                .child(side),
-                        ),
-                ),
-            )
+            .child(div().flex_1().min_h_0().child(page))
+            .children(notice)
             .child(pointers::settled())
     }
 }

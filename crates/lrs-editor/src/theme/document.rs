@@ -348,7 +348,7 @@ fn property(kind: &'static ElementKind, key: &str) -> &'static Property {
         .unwrap_or_else(|| panic!("{} has no `{key}`", kind.key))
 }
 
-fn put(table: &mut Table, key: &str, value: Value) {
+pub fn put(table: &mut Table, key: &str, value: Value) {
     let mut value = plain(&value);
     match table.get_mut(key).and_then(Item::as_value_mut) {
         Some(old) => {

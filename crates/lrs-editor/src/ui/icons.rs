@@ -5,7 +5,10 @@ use std::borrow::Cow;
 use gpui_kit::assets::{Assets, icon_assets};
 use gpui_kit::{AssetSource, Result, SharedString};
 
-icon_assets!(Own, [BringToFront, Gauge, Scan, SendToBack, Trash, X]);
+icon_assets!(
+    Own,
+    [BringToFront, Gauge, Pencil, Scan, SendToBack, Trash, X]
+);
 
 /// Those that the controls of the kit need, and our own.
 pub struct Icons;

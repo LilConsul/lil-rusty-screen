@@ -2,6 +2,7 @@
 
 pub mod controls;
 pub mod icons;
+pub mod pages;
 pub mod panels;
 pub mod pointers;
 pub mod state;

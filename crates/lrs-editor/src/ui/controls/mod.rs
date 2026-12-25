@@ -15,6 +15,8 @@ mod range;
 mod sensor;
 mod template;
 
+pub use pick::Choice;
+
 use std::rc::Rc;
 
 use gpui_kit::{AnyView, App, Entity, SharedString, Window};
@@ -64,6 +66,17 @@ pub fn picture(value: &Value, fit: fn(Size) -> Fit, setting: Setting, cx: &mut A
 /// A text without sensors.
 pub fn text(value: &Value, setting: Setting, window: &mut Window, cx: &mut App) -> Built {
     field::build(field::TEXT, value, setting, window, cx)
+}
+
+/// One of the choices, whose values are texts.
+pub fn pick(
+    choices: Vec<Choice>,
+    value: &Value,
+    setting: Setting,
+    window: &mut Window,
+    cx: &mut App,
+) -> Built {
+    pick::build(choices, value, setting, window, cx)
 }
 
 pub fn build(

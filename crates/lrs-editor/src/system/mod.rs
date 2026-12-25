@@ -1,13 +1,24 @@
-//! What comes from Windows: its fonts, its pointers, and which programs run.
+//! What comes from Windows: its fonts, its pointers, which programs run, and the recycle bin.
 
 pub mod fonts;
 pub mod pointers;
 
+use std::io;
+use std::path::Path;
+
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, GetLastError, HANDLE, WAIT_OBJECT_0,
+};
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::System::Threading::{
     CreateEventW, INFINITE, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE, SetEvent, WaitForSingleObject,
+};
+use windows::Win32::UI::Shell::{
+    FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
+    FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IShellItem,
+    SHCreateItemFromParsingName,
 };
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::core::{HSTRING, PCWSTR};
@@ -54,6 +65,45 @@ pub fn has_mutex(name: &str) -> bool {
     unsafe {
         let mutex = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name);
         mutex.map(|mutex| CloseHandle(mutex)).is_ok()
+    }
+}
+
+/// Moves the folder to the recycle bin. Where there is none, Windows asks before it deletes.
+pub fn recycle(folder: &Path) -> io::Result<()> {
+    let folder = HSTRING::from(std::path::absolute(folder)?.as_os_str());
+    // The shell needs a thread with a COM of its own kind.
+    let thread = std::thread::spawn(move || {
+        // SAFETY: each success is paired with `CoUninitialize`, after the last COM object is gone.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok()?;
+        let result = move_to_bin(&folder);
+        // SAFETY: as above.
+        unsafe { CoUninitialize() };
+        result
+    });
+    let result = thread.join();
+    Ok(result.unwrap_or_else(|_| Err(windows::Win32::Foundation::E_UNEXPECTED.into()))?)
+}
+
+fn move_to_bin(folder: &HSTRING) -> windows::core::Result<()> {
+    // SAFETY: COM is ready on this thread, and all objects end here.
+    unsafe {
+        let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+        operation.SetOperationFlags(
+            FOF_ALLOWUNDO
+                | FOF_NOCONFIRMATION
+                | FOF_NOERRORUI
+                | FOF_SILENT
+                | FOF_WANTNUKEWARNING
+                | FOFX_EARLYFAILURE
+                | FOFX_RECYCLEONDELETE,
+        )?;
+        let item: IShellItem = SHCreateItemFromParsingName(folder, None)?;
+        operation.DeleteItem(&item, None)?;
+        operation.PerformOperations()?;
+        match operation.GetAnyOperationsAborted()?.as_bool() {
+            true => Err(ERROR_CANCELLED.into()),
+            false => Ok(()),
+        }
     }
 }
 
