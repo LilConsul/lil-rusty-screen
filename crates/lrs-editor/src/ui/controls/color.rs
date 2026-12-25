@@ -1,14 +1,17 @@
 //! A color as `#rrggbb` or `#rrggbbaa`, and a picker.
 
-use gpui_kit::component::Sizable;
+use gpui_kit::TestSupportExt;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
+use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Hsla, IntoElement, Render, Rgba, Subscription, div};
 
 use super::field::{Field, TEXT};
 use super::*;
+use crate::ui::style::{ROW, round, space};
 
 struct Color {
+    id: SharedString,
     field: Entity<Field>,
     picker: Entity<ColorPickerState>,
     _events: Subscription,
@@ -60,6 +63,7 @@ pub fn build(value: &Value, setting: Setting, window: &mut Window, cx: &mut App)
             }
         };
         Color {
+            id: format!("{key}-picker").into(),
             field,
             _events: cx.subscribe_in(&picker, window, picked),
             picker,
@@ -95,11 +99,20 @@ impl Color {
 }
 
 impl Render for Color {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
-            .gap_1()
-            .child(ColorPicker::new(&self.picker).small())
+            .items_start()
+            .gap(space::XS)
+            .child(
+                div()
+                    .id(self.id.clone())
+                    .test_support()
+                    // Seen through a transparent color.
+                    .bg(cx.theme().border)
+                    .rounded(round::S)
+                    .child(ColorPicker::new(&self.picker).with_size(ROW)),
+            )
             .child(self.field.clone())
     }
 }

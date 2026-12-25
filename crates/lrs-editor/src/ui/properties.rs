@@ -8,7 +8,8 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Window, div, px,
+    App, Context, Div, Entity, IntoElement, Pixels, Render, SharedString, Subscription, Window,
+    div, px,
 };
 use lrs_theme::{Control, ElementKind, Property, Role};
 use rust_i18n::t;
@@ -21,6 +22,9 @@ use crate::images::Fit;
 use crate::ui::controls::{self, Built, OnChange, Setting};
 use crate::ui::library::kind_name;
 use crate::ui::state::State;
+use crate::ui::style::{ROW, space};
+
+const LABEL_WIDTH: Pixels = px(96.0);
 
 const NAME: Property = head("name", "Name", Control::Template);
 const BACKGROUND: Property = head("background", "Background", Control::Color);
@@ -213,8 +217,8 @@ impl Properties {
             div()
                 .flex()
                 .flex_wrap()
-                .gap_1()
-                .pt_2()
+                .gap(space::XS)
+                .pt(space::XS)
                 .child(
                     button("forward", "icons/bring-to-front.svg", forward).on_click(cx.listener(
                         |this, _, _, cx| this.edit(cx, |editing| editing.restack_selected(true)),
@@ -274,12 +278,16 @@ impl Render for Properties {
             let label = name(&format!("property.{}", row.property.key), row.property.name);
             div()
                 .flex()
-                .gap_2()
+                .gap(space::S)
                 .child(
                     div()
+                        .id(SharedString::from(format!("row-{}", row.property.name)))
+                        .test_support()
                         .flex_none()
-                        .w(px(84.0))
-                        .pt(px(3.0))
+                        .flex()
+                        .items_center()
+                        .w(LABEL_WIDTH)
+                        .h(ROW)
                         .text_color(dim)
                         .child(label),
                 )
@@ -290,10 +298,10 @@ impl Render for Properties {
             .test_support()
             .size_full()
             .overflow_y_scroll()
-            .p_3()
+            .p(space::M)
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(space::S)
             .text_sm()
             .child(div().text_color(dim).child(title))
             .children(rows)
@@ -328,6 +336,37 @@ mod tests {
     }
 
     const TEXT: &str = "[[element]]\ntype = \"text\"\ntext = \"Hello\"\nat = [5, 5]\nfont = \"segoeui.ttf\"\nfont_size = 20\ncolor = \"#ffffff\"\n";
+
+    #[gpui_kit::test]
+    async fn the_parts_of_a_row_stand_on_one_line(cx: &mut TestAppContext) {
+        let rig = Rig::open(&format!("{TEXT}{BOX}"), cx).await;
+        for (index, rows) in [
+            (
+                0,
+                &[
+                    &["row-Color", "color-picker", "color"] as &[_],
+                    &["row-Position", "at-0", "at-1"],
+                    &["row-Font", "font"],
+                    &["row-Size", "font_size"],
+                ] as &[&[&'static str]],
+            ),
+            (1, &[&["row-Corners", "radius", "split-corners"]]),
+        ] {
+            rig.edit(cx, |editing| editing.select(Some(index)));
+            rig.act(cx, |_, window, _| {
+                for row in rows {
+                    let places = row.iter().map(|&id| {
+                        let place = window.find(id).bounds();
+                        (id, place.top(), place.size.height)
+                    });
+                    let places: Vec<_> = places.collect();
+                    let is_even = places.iter().all(|place| place.1 == places[0].1);
+                    let is_high = places.iter().all(|place| place.2 == ROW);
+                    assert!(is_even && is_high, "{places:?}");
+                }
+            });
+        }
+    }
 
     #[gpui_kit::test]
     async fn a_value_typed_into_a_field_changes_the_theme(cx: &mut TestAppContext) {

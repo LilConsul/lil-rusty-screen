@@ -29,10 +29,11 @@ use crate::images::Fit;
 use crate::picture;
 use crate::ui::SELECTION;
 use crate::ui::state::{State, ask_for_picture};
+use crate::ui::style::{round, space};
 use crate::view::{Look, View};
 
 const CONTEXT: &str = "Canvas";
-const BEZEL: Pixels = px(9.0);
+const BEZEL: Pixels = space::S;
 
 actions!(
     canvas,
@@ -478,11 +479,11 @@ impl Canvas {
             .id("zoom")
             .occlude()
             .absolute()
-            .left_3()
-            .bottom_3()
+            .left(space::M)
+            .bottom(space::M)
             .flex()
             .items_center()
-            .rounded_md()
+            .rounded(round::S)
             .border_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().sidebar)
@@ -506,16 +507,16 @@ impl Canvas {
     /// The value that a gesture changes, or the icon for turning, beside the pointer.
     fn beside_pointer(&self, window: &Window, cx: &App) -> Option<gpui_kit::AnyElement> {
         let view = self.view.get()?;
-        let at = window.mouse_position() - view.room.origin + point(px(16.0), px(16.0));
+        let at = window.mouse_position() - view.room.origin + point(space::L, space::L);
         let place = div().absolute().left(at.x).top(at.y);
         let theme = cx.theme();
         if let Some(gesture) = &self.gesture {
             let value = gesture.value(self.state.read(cx).editing()?)?;
             let label = place
                 .id("value")
-                .px_2()
-                .py_0p5()
-                .rounded_md()
+                .px(space::S)
+                .py(space::XS)
+                .rounded(round::S)
                 .bg(rgb(SELECTION))
                 .text_color(theme.background)
                 .text_sm()
@@ -561,7 +562,7 @@ fn paint(scenery: &Scenery, window: &mut Window) {
     );
     window.paint_quad(quad(
         bezel,
-        px(10.0),
+        round::L,
         rgb(0x08090b),
         px(1.0),
         rgb(0x3a404c),
@@ -608,10 +609,10 @@ fn paint(scenery: &Scenery, window: &mut Window) {
         ));
     };
     for &corner in &outline.corners {
-        handle(corner, px(9.0), px(2.0));
+        handle(corner, space::S, px(0.0));
     }
-    for &round in &outline.rounds {
-        handle(round, px(8.0), px(4.0));
+    for &at in &outline.rounds {
+        handle(at, space::S, space::S / 2.0);
     }
 }
 
@@ -676,7 +677,7 @@ impl Render for Canvas {
                 .id("problem")
                 .absolute()
                 .inset_0()
-                .p_8()
+                .p(space::XL)
                 .flex()
                 .items_center()
                 .justify_center()

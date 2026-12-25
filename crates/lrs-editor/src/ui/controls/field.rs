@@ -8,13 +8,14 @@ use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable, IntoElement, KeyDownEvent, MouseButton,
-    MouseMoveEvent, Render, SharedString, Subscription, Window, div, px,
+    MouseMoveEvent, Render, SharedString, Subscription, Window, div,
 };
 use rust_i18n::t;
 use toml_edit::Value;
 
 use super::{Built, OnChange, Setting};
 use crate::document::{is_same, number, number_value};
+use crate::ui::style::space;
 
 /// How a value looks in a field, and back.
 #[derive(Clone, Copy)]
@@ -182,7 +183,7 @@ impl Field {
         div()
             .id(SharedString::from(format!("{}-label", self.id)))
             .test_support()
-            .px_1()
+            .px(space::XS)
             .cursor_ew_resize()
             .text_color(cx.theme().muted_foreground)
             .child(label)
@@ -255,7 +256,7 @@ impl Render for Field {
                 div()
                     .id(SharedString::from(format!("{}-problem", self.id)))
                     .test_support()
-                    .pt(px(2.0))
+                    .pt(space::XS)
                     .text_xs()
                     .text_color(cx.theme().danger)
                     .child(problem)
