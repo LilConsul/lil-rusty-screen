@@ -103,7 +103,7 @@ impl Library {
 
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         TabBar::new("library-tabs")
-            .segmented()
+            .underline()
             .small()
             .selected_index(self.page as usize)
             .child(Tab::new().label(t!("library.sensors").into_owned()))
