@@ -1,6 +1,7 @@
 //! Element kinds. To add one, write its file here and list it in [`element_kinds()`].
 
 mod bar;
+mod digit_board;
 mod image;
 mod meter;
 pub(crate) mod property;
@@ -62,6 +63,7 @@ pub struct Corner {
 pub fn element_kinds() -> &'static [ElementKind] {
     &[
         text::KIND,
+        digit_board::KIND,
         bar::KIND,
         ring::KIND,
         segments::KIND,

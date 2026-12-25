@@ -317,7 +317,7 @@ fn glyph_box(glyph: &OutlinedGlyph, [x, y]: [i32; 2]) -> ([i32; 2], Size) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::element::tests::{
         SCREEN, assert_leaves_no_marks, assert_parts_equal_the_whole, build, build_in, draw,
@@ -340,7 +340,7 @@ mod tests {
         ]
     }
 
-    fn set_units_per_em(font: &mut [u8], units: u16) {
+    pub(in crate::element) fn set_units_per_em(font: &mut [u8], units: u16) {
         let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
         let record = font[12..][..tables * 16]
             .chunks(16)

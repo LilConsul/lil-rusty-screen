@@ -86,6 +86,17 @@ impl Template {
         out
     }
 
+    /// Whether the text can hold one of `characters`, whatever the sensors say.
+    pub(crate) fn may_show(&self, characters: &[char]) -> bool {
+        self.parts.iter().any(|part| match part {
+            Part::Literal(text) => text.contains(characters),
+            Part::Sensor { format, .. } => match format {
+                Format::Readable => true,
+                Format::Number { decimals, .. } => *decimals > 0 && characters.contains(&'.'),
+            },
+        })
+    }
+
     pub fn sensors(&self) -> impl Iterator<Item = &str> {
         self.parts.iter().filter_map(|part| match part {
             Part::Literal(_) => None,
@@ -212,6 +223,21 @@ mod tests {
         ] {
             assert!(Template::parse(text).is_err(), "{text:?} parsed");
         }
+    }
+
+    #[test]
+    fn knows_what_it_may_show() {
+        let marks = ['.', ':'];
+        for (text, may_show) in [
+            ("{cpu/temp|0}%", false),
+            ("{cpu/temp|1}", true),
+            ("{cpu/temp}", true),
+            ("5:", true),
+        ] {
+            let template = Template::parse(text).unwrap();
+            assert_eq!(template.may_show(&marks), may_show, "{text}");
+        }
+        assert!(!Template::parse("{cpu/temp|1}").unwrap().may_show(&[':']));
     }
 
     #[test]
