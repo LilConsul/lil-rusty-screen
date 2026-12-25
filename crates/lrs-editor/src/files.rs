@@ -90,7 +90,10 @@ mod tests {
             let reader = scope.spawn(|| {
                 let mut reads = 0;
                 while !is_done.load(Ordering::Relaxed) {
-                    let text = fs::read_to_string(&file).unwrap();
+                    // Windows may hide or lock the file for a moment.
+                    let Ok(text) = fs::read_to_string(&file) else {
+                        continue;
+                    };
                     assert!(texts.contains(&text), "{} bytes", text.len());
                     reads += 1;
                 }
