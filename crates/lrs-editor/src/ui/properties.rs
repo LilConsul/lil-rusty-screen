@@ -444,6 +444,40 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    async fn a_kind_of_the_test_gets_its_panel(cx: &mut TestAppContext) {
+        let rectangle = kind(element_kinds(), "rectangle");
+        let mood = Property {
+            key: "mood",
+            name: "Mood",
+            control: Control::Count { at_most: 9 },
+            role: Role::Plain,
+            default: Some("3"),
+            initial: None,
+        };
+        let properties = rectangle
+            .properties
+            .iter()
+            .map(|property| Property { ..*property });
+        let kinds = Vec::leak(vec![ElementKind {
+            key: "invented",
+            name: "Invented",
+            properties: Vec::leak(properties.chain([mood]).collect()),
+            build: |values, assets, screen| {
+                (kind(element_kinds(), "rectangle").build)(values, assets, screen)
+            },
+            check: None,
+            group: None,
+        }]);
+        let theme = Editing::open(".".into(), &theme_text(""), kinds);
+        let rig = Rig::with(theme.map_err(|error| error.to_string()), cx).await;
+        rig.act(cx, |_, window, cx| window.click("kind-invented", cx));
+        assert!(rig.text(cx).contains("type = \"invented\""));
+        assert_eq!(value(&rig, "mood", cx), "3");
+        fill(&rig, "mood", "7", cx);
+        assert!(rig.text(cx).contains("mood = 7"));
+    }
+
+    #[gpui_kit::test]
     async fn nothing_selected_shows_the_theme(cx: &mut TestAppContext) {
         let rig = Rig::open(BOX, cx).await;
         assert_eq!(value(&rig, "name", cx), "Test");

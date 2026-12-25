@@ -440,3 +440,301 @@ fn collectors(options: &lrs_sensors::Options, is_fake: bool) -> Vec<Box<dyn Coll
         default_collectors(options)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{
+        AppContext, ExternalPaths, FileDropEvent, InputEvent, TestAppContext, VisualTestContext,
+    };
+
+    use super::*;
+    use crate::link::{Answer, Sent};
+    use crate::tests::{Folder, theme_text};
+    use crate::ui::window::tests::{BOX, Rig};
+
+    /// The window on real files: a theme "a" in the settings, open or not.
+    struct Desk {
+        folder: Folder,
+        paths: Paths,
+        rig: Rig,
+    }
+
+    impl Desk {
+        async fn open(test: &str, cx: &mut TestAppContext) -> Self {
+            Self::with(test, "a", &theme_text(BOX), cx).await
+        }
+
+        async fn with(test: &str, theme: &str, text: &str, cx: &mut TestAppContext) -> Self {
+            let folder = Folder::new(test);
+            let paths = Paths::at(folder.path());
+            for name in ["a", "b"] {
+                fs::create_dir_all(paths.theme(name)).unwrap();
+                fs::write(paths.theme(name).join(FILE), text).unwrap();
+            }
+            fs::write(paths.config(), "theme = \"a\"\n").unwrap();
+            let opened = open_theme(&paths.theme(theme), element_kinds());
+            let rig = Rig::with(opened, cx).await;
+            let desk = Self { folder, paths, rig };
+            desk.state(cx, |state, _| state.use_files(desk.paths.clone()));
+            desk
+        }
+
+        fn state<T>(
+            &self,
+            cx: &mut TestAppContext,
+            act: impl FnOnce(&mut State, &mut Context<State>) -> T,
+        ) -> T {
+            self.rig.act(cx, |view, _, cx| {
+                let state = view.read(cx).state().clone();
+                state.update(cx, act)
+            })
+        }
+
+        fn rename(&self, name: &'static str, cx: &mut TestAppContext) {
+            self.rig.edit(cx, |editing| {
+                editing
+                    .change(None, |document| document.set_head("name", name.into()))
+                    .unwrap();
+            });
+        }
+
+        fn look(&self, cx: &mut TestAppContext) {
+            self.rig.act(cx, |view, window, cx| {
+                view.update(cx, |view, cx| view.look(window, cx));
+            });
+        }
+
+        fn click(&self, id: &'static str, cx: &mut TestAppContext) {
+            self.rig.act(cx, |_, window, cx| window.click(id, cx));
+        }
+
+        fn has_notice(&self, cx: &mut TestAppContext) -> bool {
+            let is_told = self.state(cx, |state, _| state.notice.is_some());
+            let is_seen = self
+                .rig
+                .act(cx, |_, window, _| window.try_find("notice").is_some());
+            assert_eq!(is_told, is_seen);
+            is_told
+        }
+
+        fn file(&self) -> PathBuf {
+            self.paths.theme("a").join(FILE)
+        }
+
+        fn on_disk(&self) -> String {
+            fs::read_to_string(self.file()).unwrap()
+        }
+
+        /// Whether the window closed at once.
+        fn close(&self, cx: &mut TestAppContext) -> bool {
+            VisualTestContext::from_window(self.rig.window, cx).simulate_close()
+        }
+
+        fn is_open(&self, cx: &mut TestAppContext) -> bool {
+            cx.update_window(self.rig.window, |_, _, _| {}).is_ok()
+        }
+
+        /// A file outside the theme.
+        fn picture(&self, side: u32) -> PathBuf {
+            let file = self.folder.path().join("photo.png");
+            image::RgbImage::new(side, side).save(&file).unwrap();
+            file
+        }
+    }
+
+    fn named(name: &str) -> String {
+        theme_text(BOX).replace("Test", name)
+    }
+
+    #[gpui_kit::test]
+    async fn closing_with_changes_asks(cx: &mut TestAppContext) {
+        for (answer, is_open, name) in [
+            ("Cancel", true, "Test"),
+            ("Don't save", false, "Test"),
+            ("Save", false, "Mine"),
+        ] {
+            let desk = Desk::open("closing", cx).await;
+            let copy = desk.paths.theme("a").join("copy.png");
+            fs::write(&copy, "").unwrap();
+            desk.state(cx, |state, _| state.imported.add(copy.clone()));
+            desk.rename("Mine", cx);
+            assert!(!desk.close(cx));
+            cx.simulate_prompt_answer(answer);
+            cx.run_until_parked();
+            assert_eq!(desk.is_open(cx), is_open, "{answer}");
+            assert_eq!(desk.on_disk(), named(name), "{answer}");
+            assert_eq!(copy.exists(), is_open, "nothing uses the copy");
+        }
+        let desk = Desk::open("closing", cx).await;
+        assert!(desk.close(cx));
+        assert!(!cx.has_pending_prompt());
+    }
+
+    #[gpui_kit::test]
+    async fn a_failed_save_loses_nothing(cx: &mut TestAppContext) {
+        let desk = Desk::open("failed-save", cx).await;
+        desk.rename("Mine", cx);
+        // A folder in the place of the file cannot be replaced.
+        fs::remove_file(desk.file()).unwrap();
+        fs::create_dir(desk.file()).unwrap();
+        desk.click("save", cx);
+        assert!(desk.has_notice(cx));
+        assert!(!desk.state(cx, |state, _| state.is_saved()));
+        assert_eq!(desk.rig.text(cx), named("Mine"));
+        fs::remove_dir(desk.file()).unwrap();
+        desk.rig.act(cx, |_, window, cx| window.press("ctrl-s", cx));
+        assert_eq!(desk.on_disk(), named("Mine"));
+        assert!(!desk.has_notice(cx));
+    }
+
+    #[gpui_kit::test]
+    async fn a_deleted_theme_can_be_saved_again(cx: &mut TestAppContext) {
+        let desk = Desk::open("deleted", cx).await;
+        fs::remove_dir_all(desk.paths.theme("a")).unwrap();
+        desk.look(cx);
+        assert!(desk.has_notice(cx));
+        desk.look(cx);
+        desk.click("save", cx);
+        assert_eq!(desk.on_disk(), theme_text(BOX));
+        assert!(!desk.has_notice(cx));
+    }
+
+    #[gpui_kit::test]
+    async fn changes_from_outside_arrive(cx: &mut TestAppContext) {
+        let desk = Desk::open("outside", cx).await;
+        fs::write(desk.file(), named("Theirs")).unwrap();
+        desk.look(cx);
+        assert_eq!(desk.rig.text(cx), named("Theirs"));
+        assert!(!cx.has_pending_prompt());
+        // Half written: told once, and the picture stays.
+        fs::write(desk.file(), "name = ").unwrap();
+        desk.look(cx);
+        assert!(desk.has_notice(cx));
+        desk.click("close-notice", cx);
+        desk.look(cx);
+        assert!(!desk.has_notice(cx));
+        fs::write(desk.file(), named("Repaired")).unwrap();
+        desk.look(cx);
+        assert_eq!(desk.rig.text(cx), named("Repaired"));
+
+        // With unsaved changes only the user can decide.
+        for (mine, answer, name) in [
+            ("Mine", "Keep my version", "Mine"),
+            ("Changed", "Load the file", "Theirs"),
+        ] {
+            desk.rename(mine, cx);
+            fs::write(desk.file(), named("Theirs")).unwrap();
+            desk.look(cx);
+            cx.simulate_prompt_answer(answer);
+            cx.run_until_parked();
+            assert_eq!(desk.rig.text(cx), named(name));
+            desk.look(cx);
+            assert!(!cx.has_pending_prompt());
+            assert_eq!(desk.on_disk(), named("Theirs"));
+            desk.click("save", cx);
+            assert_eq!(desk.on_disk(), named(name));
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn saving_asks_before_it_replaces_other_changes(cx: &mut TestAppContext) {
+        let desk = Desk::open("replacing", cx).await;
+        desk.rename("Mine", cx);
+        fs::write(desk.file(), named("Theirs")).unwrap();
+        desk.click("save", cx);
+        assert_eq!(desk.on_disk(), named("Theirs"));
+        cx.simulate_prompt_answer("Keep my version");
+        cx.run_until_parked();
+        assert_eq!(desk.on_disk(), named("Mine"));
+    }
+
+    #[gpui_kit::test]
+    async fn saving_a_shown_draft_makes_it_the_active_theme(cx: &mut TestAppContext) {
+        let desk = Desk::with("active", "b", &theme_text(BOX), cx).await;
+        let config = || fs::read_to_string(desk.paths.config()).unwrap();
+        desk.rename("One", cx);
+        desk.click("save", cx);
+        assert_eq!(config(), "theme = \"a\"\n", "nothing was shown");
+        desk.rename("Two", cx);
+        desk.state(cx, |state, _| {
+            state.news.sent = Some(Sent {
+                text: String::new(),
+                answer: Answer::Number(1),
+            });
+        });
+        desk.click("save", cx);
+        assert_eq!(config(), "theme = \"b\"\n");
+        assert_eq!(desk.on_disk(), named("Test"), "another theme");
+    }
+
+    #[gpui_kit::test]
+    async fn a_broken_theme_opens_once_it_is_repaired(cx: &mut TestAppContext) {
+        let desk = Desk::with("repaired", "a", "name = ", cx).await;
+        desk.look(cx);
+        assert!(desk.state(cx, |state, _| state.problem().is_some()));
+        fs::write(desk.file(), named("Good")).unwrap();
+        desk.look(cx);
+        assert_eq!(desk.rig.text(cx), named("Good"));
+    }
+
+    #[gpui_kit::test]
+    async fn an_element_with_a_picture_asks_for_it(cx: &mut TestAppContext) {
+        let desk = Desk::open("picture", cx).await;
+        let photo = desk.picture(50);
+        let count = |cx: &mut TestAppContext| desk.rig.read(cx, |e| e.document().len());
+        desk.click("kind-image", cx);
+        cx.simulate_path_prompt_response(|_| None);
+        cx.run_until_parked();
+        assert_eq!(count(cx), 1);
+
+        desk.click("kind-image", cx);
+        cx.simulate_path_prompt_response(|_| Some(vec![photo.clone()]));
+        cx.run_until_parked();
+        assert_eq!(count(cx), 2);
+        assert!(desk.rig.text(cx).contains("path = \"photo.png\""));
+        assert_eq!(desk.rig.at(1, cx), [160 - 25, 240 - 25]);
+        assert!(desk.paths.theme("a").join("photo.png").exists());
+
+        fs::write(&photo, "no picture").unwrap();
+        desk.click("kind-image", cx);
+        cx.simulate_path_prompt_response(|_| Some(vec![photo.clone()]));
+        cx.run_until_parked();
+        assert_eq!(count(cx), 2);
+        assert!(desk.has_notice(cx));
+    }
+
+    #[gpui_kit::test]
+    async fn dropped_files_become_elements(cx: &mut TestAppContext) {
+        let desk = Desk::open("dropped", cx).await;
+        let photo = desk.picture(40);
+        let position = desk.rig.on_screen([100.0, 200.0], cx);
+        desk.rig.act(cx, |_, window, cx| {
+            let paths = ExternalPaths([photo].into_iter().collect());
+            for event in [
+                FileDropEvent::Entered { position, paths },
+                FileDropEvent::Pending { position },
+                FileDropEvent::Submit { position },
+            ] {
+                window.dispatch_event(event.to_platform_input(), cx);
+                window.render_frame(cx);
+            }
+        });
+        cx.run_until_parked();
+        assert_eq!(desk.rig.at(1, cx), [80, 180]);
+    }
+
+    #[gpui_kit::test]
+    async fn a_background_can_be_a_picture(cx: &mut TestAppContext) {
+        let desk = Desk::open("background", cx).await;
+        let photo = desk.picture(500);
+        desk.click("background-file", cx);
+        cx.simulate_path_prompt_response(|_| Some(vec![photo]));
+        cx.run_until_parked();
+        assert!(desk.rig.text(cx).contains("background = \"photo.png\""));
+        let file = desk.paths.theme("a").join("photo.png");
+        assert_eq!(image::image_dimensions(file).unwrap(), (320, 480));
+    }
+}

@@ -358,9 +358,7 @@ impl Worker {
                 answer,
             })
         };
-        let is_connected = |news: &News| matches!(news.connection, Connection::Connected(_));
-        if !is_connected(&self.shared.lock().news) {
-            // Another version understands no drafts.
+        if !self.is_connected() {
             return;
         }
         self.shared.change(|news| news.sent = sent(Answer::Waiting));
@@ -376,8 +374,16 @@ impl Worker {
         self.shared.change(|news| news.sent = sent(answer));
     }
 
-    /// `None` without a monitor, or if the connection was lost.
+    /// Not to a monitor of another version, which understands nothing but `stop`.
+    fn is_connected(&self) -> bool {
+        matches!(self.shared.lock().news.connection, Connection::Connected(_))
+    }
+
+    /// `None` without a monitor of this version, or if the connection was lost.
     fn request(&mut self, command: &Command) -> Option<Result<u64, Problem>> {
+        if !self.is_connected() {
+            return None;
+        }
         match self.client.as_ref()?.request(command) {
             Ok(number) => Some(Ok(number)),
             Err(RequestError::Refused(problem)) => Some(Err(problem)),
@@ -451,9 +457,16 @@ impl Worker {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
     use std::sync::mpsc::{self, Receiver, Sender};
 
     use lrs_control::{ClientId, DisplayStatus, Handler, Publisher, Server, Source};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, PIPE_TYPE_BYTE};
+    use windows::core::HSTRING;
 
     use super::*;
     use crate::tests::Folder;
@@ -672,6 +685,60 @@ mod tests {
         });
         drop(mutex);
         rig.wait("end", |news| news.connection == Connection::NotRunning);
+    }
+
+    #[test]
+    fn another_version_can_only_be_restarted() {
+        let mut rig = Rig::new("version");
+        let requests = serve_as_another_version(&rig.folder);
+        rig.wait("version", |news| {
+            news.connection == Connection::OtherVersion("9.0".into())
+        });
+        rig.show("one");
+        rig.send(Order::Redraw);
+        rig.send(Order::Restart);
+        // It is asked for nothing that it may not understand.
+        let request = |requests: &Receiver<String>| requests.recv_timeout(SOON).unwrap();
+        assert!(request(&requests).contains("\"hello\""));
+        assert!(request(&requests).contains("\"stop\""));
+        let news = rig.wait("message", |news| {
+            matches!(news.connection, Connection::Failed(_))
+        });
+        assert_eq!(news.sent, None);
+    }
+
+    /// Answers one client as a monitor with another protocol does.
+    fn serve_as_another_version(folder: &Folder) -> Receiver<String> {
+        let name = HSTRING::from(Paths::at(folder.path()).pipe().unwrap());
+        let (sender, requests) = mpsc::channel();
+        // SAFETY: the name outlives the call.
+        let pipe = unsafe {
+            CreateNamedPipeW(
+                &name,
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE,
+                1,
+                512,
+                512,
+                0,
+                None,
+            )
+        };
+        assert!(!pipe.is_invalid());
+        // SAFETY: the pipe was opened above, and nothing else closes it.
+        let mut pipe = unsafe { File::from_raw_handle(pipe.0) };
+        thread::spawn(move || {
+            // SAFETY: the pipe is open. A client that was faster is no mistake.
+            let _ = unsafe { ConnectNamedPipe(HANDLE(pipe.as_raw_handle()), None) };
+            let mut lines = BufReader::new(pipe.try_clone().unwrap()).lines();
+            let hello = lines.next().unwrap().unwrap();
+            pipe.write_all(b"{\"id\":1,\"ok\":{\"protocol\":9,\"version\":\"9.0\"}}\n")
+                .unwrap();
+            for line in [hello, lines.next().unwrap().unwrap()] {
+                sender.send(line).unwrap();
+            }
+        });
+        requests
     }
 
     #[test]

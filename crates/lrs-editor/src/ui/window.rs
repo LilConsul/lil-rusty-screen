@@ -97,7 +97,7 @@ impl EditorWindow {
         .detach();
     }
 
-    fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A gesture goes on with the element that it began with.
         if !self.is_asking && !self.canvas.read(cx).is_busy() {
             let theirs = self.state.update(cx, |state, cx| state.look_at_files(cx));
