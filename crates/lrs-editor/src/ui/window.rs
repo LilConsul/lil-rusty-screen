@@ -221,6 +221,7 @@ impl EditorWindow {
                     Ok(()) => {}
                     Err(error) => state.tell(format!("{}: {error}", path.display()), cx),
                 });
+                this.canvas.update(cx, |canvas, cx| canvas.reset(cx));
                 if this.page == Page::Themes {
                     this.themes.update(cx, |themes, cx| themes.show(window, cx));
                 }

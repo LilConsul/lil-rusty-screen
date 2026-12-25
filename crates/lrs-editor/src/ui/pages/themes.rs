@@ -1073,4 +1073,22 @@ mod tests {
             assert_eq!(orders(cx), expected, "{id}");
         }
     }
+
+    #[gpui_kit::test]
+    async fn renaming_does_not_hide_the_changes_of_others(cx: &mut TestAppContext) {
+        let desk = Desk::open("rename-conflict", cx).await;
+        desk.rename("Mine", cx);
+        desk.press("page-themes", cx);
+        let theirs = theme_text(BOX).replace("#000000", "#111111");
+        desk.write("a", &theirs);
+        desk.look(cx);
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        desk.press("rename-a", cx);
+        desk.type_name("Other", cx);
+        assert_eq!(desk.on_disk(), theirs.replace("Test", "Other"));
+        desk.rig.act(cx, |_, window, cx| window.press("ctrl-s", cx));
+        assert!(cx.has_pending_prompt());
+        assert_eq!(desk.on_disk(), theirs.replace("Test", "Other"));
+    }
 }

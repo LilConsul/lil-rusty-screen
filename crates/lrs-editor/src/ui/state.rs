@@ -219,13 +219,23 @@ impl State {
     /// Changes the name inside the theme; unsaved changes of the open one stay unsaved.
     pub fn rename_theme(&mut self, folder: &str, name: &str, cx: &mut Context<Self>) {
         let Some(paths) = self.paths() else { return };
+        let path = paths.theme(folder);
         let is_open = self.open_folder() == Some(folder);
-        match themes::rename(&paths.theme(folder), name) {
+        let before = std::fs::read_to_string(path.join(FILE));
+        match themes::rename(&path, name) {
             Ok(text) if is_open => {
-                self.edit(cx, |editing| {
+                let is_ours = self.edit(cx, |editing| {
                     let _ = editing.change(None, |document| document.set_head("name", name.into()));
-                    editing.set_saved(text);
+                    let is_ours = before.is_ok_and(|before| before == editing.on_disk());
+                    if is_ours {
+                        editing.set_saved(text.clone());
+                    }
+                    is_ours
                 });
+                // What another program wrote before still waits for the user's decision.
+                if is_ours == Some(false) {
+                    self.put_off(Ok(text));
+                }
             }
             Ok(_) => cx.notify(),
             Err(problem) => self.tell(problem, cx),
