@@ -22,6 +22,7 @@ use crate::ui::SIDE_WIDTH;
 use crate::ui::panels::canvas::Canvas;
 use crate::ui::panels::library::{Library, Picked};
 use crate::ui::panels::properties::Properties;
+use crate::ui::pointers;
 use crate::ui::state::State;
 use crate::ui::style::space;
 
@@ -427,6 +428,7 @@ impl Render for EditorWindow {
                         ),
                 ),
             )
+            .child(pointers::settled())
     }
 }
 
@@ -441,6 +443,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::screen::gesture::place;
+    use crate::screen::pointer::Pointer;
     use crate::tests::{snapshot, theme_text};
     use crate::theme::document::pair;
     use crate::ui::{self, SMALLEST};
@@ -489,6 +492,14 @@ pub(crate) mod tests {
                 .unwrap();
             cx.run_until_parked();
             result
+        }
+
+        /// Follows a drag, which waits for the next frame. A test window has none of its own.
+        pub fn next_frame(&self, cx: &mut TestAppContext) {
+            self.act(cx, |view, _, cx| {
+                let canvas = view.read(cx).canvas().clone();
+                canvas.update(cx, |canvas, cx| canvas.follow(cx));
+            });
         }
 
         pub fn read<T>(&self, cx: &mut TestAppContext, read: impl FnOnce(&Editing) -> T) -> T {
@@ -794,6 +805,88 @@ pub(crate) mod tests {
             assert_eq!(rig.on_screen(start, cx), to);
         }
         assert_eq!(rig.text(cx), text);
+    }
+
+    fn shown(cx: &mut TestAppContext) -> Option<Pointer> {
+        cx.update(|cx| pointers::shown(cx))
+    }
+
+    #[gpui_kit::test]
+    async fn the_pointer_says_what_it_would_do(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        rig.edit(cx, |editing| editing.select(Some(0)));
+        for (at, expected) in [
+            ([210.0, 90.0], Some(Pointer::Turn(315))),
+            ([200.0, 100.0], Some(Pointer::Resize(135))),
+            ([200.0, 140.0], Some(Pointer::Resize(0))),
+            ([150.0, 140.0], None),
+        ] {
+            let at = rig.on_screen(at, cx);
+            rig.act(cx, |_, window, cx| window.pointer_move(at, None, cx));
+            assert_eq!(shown(cx), expected);
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn the_pointer_stays_during_a_drag(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        rig.edit(cx, |editing| editing.select(Some(0)));
+        let left = Some(MouseButton::Left);
+        let side = rig.on_screen([200.0, 140.0], cx);
+        let outside = rig.act(cx, |_, window, _| window.find("side").bounds().center());
+        rig.act(cx, |_, window, cx| {
+            window.pointer_move(side, None, cx);
+            window.pointer_down(side, MouseButton::Left, cx);
+            window.pointer_move(outside, left, cx);
+        });
+        assert_eq!(shown(cx), Some(Pointer::Resize(0)));
+        rig.act(cx, |_, window, cx| {
+            window.pointer_up(outside, MouseButton::Left, cx);
+        });
+        assert_eq!(shown(cx), None);
+        rig.act(cx, |_, window, cx| window.press("ctrl-z", cx));
+
+        // From the top right corner to below the bottom right one: a quarter turn.
+        let [from, to] = [[210.0, 90.0], [200.0, 200.0]].map(|at| rig.on_screen(at, cx));
+        rig.act(cx, |_, window, cx| {
+            window.pointer_move(from, None, cx);
+            window.pointer_down(from, MouseButton::Left, cx);
+            window.pointer_move(to, left, cx);
+        });
+        rig.next_frame(cx);
+        // From the center, the pointer went from 40 degrees above the right to 50 below it.
+        assert_eq!(shown(cx), Some(Pointer::Turn(45)));
+    }
+
+    #[gpui_kit::test]
+    async fn hands_show_what_can_be_dragged(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        let from = rig.on_screen([150.0, 140.0], cx);
+        let to = from + point(px(10.0), px(10.0));
+        rig.act(cx, |_, window, cx| {
+            window.pointer_down(from, MouseButton::Middle, cx);
+            window.pointer_move(to, Some(MouseButton::Middle), cx);
+        });
+        assert_eq!(shown(cx), Some(Pointer::ClosedHand));
+        rig.act(cx, |_, window, cx| {
+            window.pointer_up(to, MouseButton::Middle, cx);
+        });
+        assert_eq!(shown(cx), None);
+
+        let item = rig.act(cx, |_, window, _| {
+            window.find("kind-text").bounds().center()
+        });
+        rig.act(cx, |_, window, cx| window.pointer_move(item, None, cx));
+        assert_eq!(shown(cx), Some(Pointer::OpenHand));
+        rig.act(cx, |_, window, cx| {
+            window.pointer_down(item, MouseButton::Left, cx);
+            window.pointer_move(from, Some(MouseButton::Left), cx);
+        });
+        assert_eq!(shown(cx), Some(Pointer::ClosedHand));
+        rig.act(cx, |_, window, cx| {
+            window.pointer_up(from, MouseButton::Left, cx);
+        });
+        assert_ne!(shown(cx), Some(Pointer::ClosedHand));
     }
 
     #[gpui_kit::test]

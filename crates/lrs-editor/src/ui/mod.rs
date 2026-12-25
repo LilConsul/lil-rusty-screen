@@ -3,6 +3,7 @@
 pub mod controls;
 pub mod icons;
 pub mod panels;
+pub mod pointers;
 pub mod state;
 pub mod style;
 pub mod window;

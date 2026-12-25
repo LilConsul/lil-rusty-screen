@@ -30,6 +30,7 @@ use crate::storage::images::Fit;
 use crate::theme::catalog::{self, Item, for_sensor};
 use crate::theme::editing::Editing;
 use crate::ui::SELECTION;
+use crate::ui::pointers;
 use crate::ui::state::{State, ask_for_picture};
 use crate::ui::style::{round, space};
 
@@ -229,6 +230,7 @@ impl Canvas {
     fn press(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.view.get() else { return };
         window.focus(&self.focus, cx);
+        self.hovered = self.grip(at, cx);
         let point = view.to_theme(at);
         self.gesture = self.state.update(cx, |state, cx| {
             state.edit(cx, |editing| Gesture::press(editing, point, view.pixel()))?
@@ -285,13 +287,8 @@ impl Canvas {
         cx: &mut Context<Self>,
     ) {
         if self.gesture.is_none() {
-            let target = self.view.get().and_then(|view| {
-                let editing = self.state.read(cx).editing()?;
-                target(editing, view.to_theme(at), view.pixel())
-            });
-            let grip = target.map(|(_, grip)| grip);
-            // The icon for turning follows the pointer.
-            if grip != self.hovered || matches!(grip, Some(Grip::Turn(_))) {
+            let grip = self.grip(at, cx);
+            if grip != self.hovered {
                 self.hovered = grip;
                 cx.notify();
             }
@@ -302,8 +299,15 @@ impl Canvas {
         }
     }
 
+    fn grip(&self, at: Point<Pixels>, cx: &App) -> Option<Grip> {
+        let view = self.view.get()?;
+        let editing = self.state.read(cx).editing()?;
+        let (_, grip) = target(editing, view.to_theme(at), view.pixel())?;
+        Some(grip)
+    }
+
     /// Brings the gesture to the last place of the pointer.
-    fn follow(&mut self, cx: &mut Context<Self>) {
+    pub fn follow(&mut self, cx: &mut Context<Self>) {
         let (Some((at, keys)), Some(view)) = (self.moved_to.take(), self.view.get()) else {
             return;
         };
@@ -386,16 +390,31 @@ impl Canvas {
         })
     }
 
-    fn cursor(&self, outline: Option<&Outline>) -> CursorStyle {
+    /// Our own pointer for what the mouse holds or would grab.
+    fn pointer(&self, outline: Option<&Outline>) -> Option<Pointer> {
         if self.held.is_some() {
-            return CursorStyle::ClosedHand;
+            return Some(Pointer::ClosedHand);
         }
-        match (self.hovered, outline) {
-            (Some(Grip::Round(_)), _) => CursorStyle::PointingHand,
-            (Some(grip), Some(outline)) => {
-                Pointer::of(grip, &outline.frame).map_or(CursorStyle::Arrow, Pointer::closest)
-            }
-            _ => CursorStyle::Arrow,
+        Pointer::of(self.hovered?, &outline?.frame)
+    }
+
+    fn paint_pointer(&self, scenery: &Scenery, window: &mut Window, cx: &mut App) {
+        let pointer = self.pointer(scenery.outline.as_ref());
+        let style = match self.hovered {
+            Some(Grip::Round(_)) if self.held.is_none() => CursorStyle::PointingHand,
+            _ => pointer.map_or(CursorStyle::Arrow, Pointer::closest),
+        };
+        // What the mouse holds decides, wherever the mouse goes.
+        let is_holding = self.gesture.is_some() || self.held.is_some();
+        if is_holding {
+            window.set_window_cursor_style(style);
+        } else {
+            window.set_cursor_style(style, &scenery.hitbox);
+        }
+        if let Some(pointer) = pointer
+            && (is_holding || scenery.hitbox.is_hovered(window))
+        {
+            pointers::want(pointer, cx);
         }
     }
 
@@ -448,8 +467,8 @@ impl Canvas {
                 }
             });
         });
-        let canvas = entity.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        let (canvas, area) = (entity.clone(), hitbox.clone());
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase != DispatchPhase::Capture {
                 return;
             }
@@ -460,6 +479,8 @@ impl Canvas {
                 if event.button == MouseButton::Left && canvas.gesture.is_some() {
                     canvas.moved_to = Some((event.position, keys(event.modifiers)));
                     canvas.release(cx);
+                    let is_over = area.is_hovered(window);
+                    canvas.hovered = is_over.then(|| canvas.grip(event.position, cx)).flatten();
                 }
             });
         });
@@ -503,27 +524,25 @@ impl Canvas {
         Some(row)
     }
 
-    /// The value that a gesture changes, or the icon for turning, beside the pointer.
-    fn beside_pointer(&self, window: &Window, cx: &App) -> Option<gpui_kit::AnyElement> {
+    /// The value that a gesture changes, beside the pointer.
+    fn beside_pointer(&self, window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
         let view = self.view.get()?;
+        let value = self.gesture.as_ref()?;
+        let value = value.value(self.state.read(cx).editing()?)?;
         let at = window.mouse_position() - view.room.origin + point(space::L, space::L);
-        let place = div().absolute().left(at.x).top(at.y);
-        let theme = cx.theme();
-        if let Some(gesture) = &self.gesture {
-            let value = gesture.value(self.state.read(cx).editing()?)?;
-            let label = place
-                .id("value")
-                .px(space::S)
-                .py(space::XS)
-                .rounded(round::S)
-                .bg(rgb(SELECTION))
-                .text_color(theme.background)
-                .text_sm()
-                .child(SharedString::from(value));
-            return Some(label.into_any_element());
-        }
-        let icon = Icon::empty().path("icons/rotate-cw.svg");
-        matches!(self.hovered, Some(Grip::Turn(_))).then(|| place.child(icon).into_any_element())
+        let label = div()
+            .absolute()
+            .left(at.x)
+            .top(at.y)
+            .id("value")
+            .px(space::S)
+            .py(space::XS)
+            .rounded(round::S)
+            .bg(rgb(SELECTION))
+            .text_color(cx.theme().background)
+            .text_sm()
+            .child(SharedString::from(value));
+        Some(label)
     }
 }
 
@@ -622,8 +641,7 @@ impl Render for Canvas {
             move |_, scenery, window, cx| {
                 let Some(scenery) = scenery else { return };
                 paint(&scenery, window);
-                let cursor = painter.read(cx).cursor(scenery.outline.as_ref());
-                window.set_cursor_style(cursor, &scenery.hitbox);
+                painter.update(cx, |canvas, cx| canvas.paint_pointer(&scenery, window, cx));
                 Self::listen(&painter, &scenery.hitbox, window);
             },
         );
