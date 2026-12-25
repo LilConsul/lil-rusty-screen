@@ -107,6 +107,7 @@ mod tests {
     const STRIPS: Update = Update::Rects {
         command_cost: 11,
         max_pixels: 100,
+        needs_neighbors: false,
     };
 
     /// What happened on every display of one run.

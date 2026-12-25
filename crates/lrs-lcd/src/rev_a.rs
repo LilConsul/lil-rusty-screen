@@ -77,6 +77,8 @@ impl<W: Write> RevA<W> {
         update: Update::Rects {
             command_cost: 11,
             max_pixels: 6400,
+            // Seen on the display: dark blue sent only with orange turned green or purple.
+            needs_neighbors: true,
         },
     };
 
