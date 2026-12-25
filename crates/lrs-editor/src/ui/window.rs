@@ -1016,6 +1016,78 @@ pub(crate) mod tests {
         assert_ne!(rig.at(0, cx), [100, 100]);
     }
 
+    fn hint(rig: &Rig, cx: &mut TestAppContext) -> Option<usize> {
+        cx.update(|cx| rig.view.read(cx).canvas().read(cx).hint())
+    }
+
+    #[gpui_kit::test]
+    async fn an_element_under_the_pointer_gets_a_hint(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        let inside = rig.on_screen([150.0, 140.0], cx);
+        let near = inside + point(px(9.0), px(9.0));
+        let beside = rig.act(cx, |_, window, _| window.find("side").bounds().center());
+        let go = |to, button, cx: &mut TestAppContext| {
+            rig.act(cx, |_, window, cx| window.pointer_move(to, button, cx));
+        };
+        go(inside, None, cx);
+        assert_eq!(hint(&rig, cx), Some(0));
+        go(beside, None, cx);
+        assert_eq!(hint(&rig, cx), None);
+        go(inside, None, cx);
+        space(&rig, true, cx);
+        assert_eq!(hint(&rig, cx), None);
+        space(&rig, false, cx);
+        assert_eq!(hint(&rig, cx), Some(0));
+        for button in [MouseButton::Middle, MouseButton::Left] {
+            rig.act(cx, |_, window, cx| window.pointer_down(inside, button, cx));
+            go(near, Some(button), cx);
+            assert_eq!(hint(&rig, cx), None);
+            rig.act(cx, |_, window, cx| window.pointer_up(near, button, cx));
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn a_hint_goes_with_its_element(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        let inside = rig.on_screen([150.0, 140.0], cx);
+        rig.act(cx, |_, window, cx| window.pointer_move(inside, None, cx));
+        assert_eq!(hint(&rig, cx), Some(0));
+        rig.act(cx, |_, window, cx| window.press("tab", cx));
+        assert_eq!(hint(&rig, cx), None);
+        rig.act(cx, |_, window, cx| window.press("delete", cx));
+        assert_eq!(hint(&rig, cx), None);
+        rig.act(cx, |_, window, cx| window.press("ctrl-z", cx));
+        rig.edit(cx, |editing| editing.select(None));
+        assert_eq!(hint(&rig, cx), Some(0));
+        rig.act(cx, |_, window, cx| window.press("ctrl-y", cx));
+        assert_eq!(hint(&rig, cx), None);
+    }
+
+    #[gpui_kit::test]
+    async fn the_value_stays_in_the_window(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        let from = rig.on_screen([150.0, 140.0], cx);
+        let left = Some(MouseButton::Left);
+        rig.act(cx, |_, window, cx| {
+            window.pointer_down(from, MouseButton::Left, cx);
+        });
+        let window_size = size(px(1180.0), px(860.0));
+        for [x, y] in [
+            [1175.0, 855.0],
+            [1175.0, 300.0],
+            [400.0, 855.0],
+            [1400.0, 990.0],
+        ] {
+            let to = point(px(x), px(y));
+            rig.act(cx, |_, window, cx| window.pointer_move(to, left, cx));
+            rig.next_frame(cx);
+            let label = rig.act(cx, |_, window, _| window.find("value").bounds());
+            assert!(label.right() <= window_size.width, "{to:?}: {label:?}");
+            assert!(label.bottom() <= window_size.height, "{to:?}: {label:?}");
+            assert!(!label.contains(&to), "{to:?}: {label:?}");
+        }
+    }
+
     #[gpui_kit::test]
     async fn positions_convert_both_ways(cx: &mut TestAppContext) {
         let rig = Rig::open("", cx).await;

@@ -10,20 +10,20 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Action, App, BorderStyle, Bounds, Context, CursorStyle, DispatchPhase, Entity, ExternalPaths,
-    FocusHandle, Focusable, Hitbox, HitboxBehavior, IntoElement, KeyBinding, KeyDownEvent,
-    KeyUpEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PathBuilder, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent,
-    SharedString, Subscription, Task, Window, actions, canvas, div, fill, point, px, quad, rgb,
-    size,
+    Action, Anchor, App, BorderStyle, Bounds, Context, CursorStyle, DispatchPhase, Entity,
+    ExternalPaths, FocusHandle, Focusable, Hitbox, HitboxBehavior, IntoElement, KeyBinding,
+    KeyDownEvent, KeyUpEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, RenderImage, ScrollDelta,
+    ScrollEvent, SharedString, Subscription, Task, Window, actions, anchored, canvas, deferred,
+    div, fill, point, px, quad, rgb, size,
 };
 use lrs_lcd::Rect;
 use lrs_theme::{ElementKind, Frame};
 use rust_i18n::t;
 use toml_edit::Value;
 
-use crate::screen::geometry::{Grip, Guide};
-use crate::screen::gesture::{Gesture, Keys, Outline, outline, target};
+use crate::screen::geometry::{self, Grip, Guide};
+use crate::screen::gesture::{Gesture, Keys, Outline, hinted, outline, target};
 use crate::screen::picture;
 use crate::screen::pointer::Pointer;
 use crate::screen::view::{Look, View};
@@ -103,6 +103,7 @@ pub struct Canvas {
     hovered: Option<Grip>,
     /// The pointer is over the canvas. GPUI says no while keys are pressed.
     is_over: bool,
+    hint: Option<usize>,
     animation: Option<Task<()>>,
     _events: [Subscription; 3],
 }
@@ -122,6 +123,8 @@ struct Scenery {
     part: Rect,
     image: Arc<RenderImage>,
     outline: Option<Outline>,
+    /// The frame of the element that a click would select.
+    hint: Option<[[f64; 2]; 4]>,
     guides: Vec<Guide>,
 }
 
@@ -147,6 +150,7 @@ impl Canvas {
             moved_to: None,
             hovered: None,
             is_over: false,
+            hint: None,
             animation: None,
         }
     }
@@ -214,6 +218,11 @@ impl Canvas {
             })
             .detach();
         }
+    }
+
+    /// The element that the last frame offered for a click.
+    pub fn hint(&self) -> Option<usize> {
+        self.hint
     }
 
     pub fn is_busy(&self) -> bool {
@@ -312,7 +321,7 @@ impl Canvas {
     ) {
         if self.gesture.is_none() {
             let grip = self.grip(at, cx);
-            if grip != self.hovered {
+            if grip != self.hovered || self.hinted(at, cx) != self.hint {
                 self.hovered = grip;
                 cx.notify();
             }
@@ -328,6 +337,13 @@ impl Canvas {
         let editing = self.state.read(cx).editing()?;
         let (_, grip) = target(editing, view.to_theme(at), view.pixel())?;
         Some(grip)
+    }
+
+    fn hinted(&self, at: Point<Pixels>, cx: &App) -> Option<usize> {
+        let is_idle = self.gesture.is_none() && self.held.is_none() && !self.has_space;
+        let view = self.view.get().filter(|_| is_idle && self.is_over)?;
+        let editing = self.state.read(cx).editing()?;
+        hinted(editing, view.to_theme(at), view.pixel())
     }
 
     /// Brings the gesture to the last place of the pointer.
@@ -376,6 +392,13 @@ impl Canvas {
         let frame = editing.scene().frame();
         let view = View::new(frame.size(), room, window.scale_factor(), self.look);
         self.view.set(Some(view));
+        // In every frame, because elements come and go under a pointer that rests.
+        self.hint = self.hinted(window.mouse_position(), cx);
+        let editing = self.state.read(cx).editing()?;
+        let hint = self.hint.and_then(|index| {
+            let selection = editing.scene().elements()[index].selection()?;
+            Some(geometry::frame(&selection, view.pixel()))
+        });
         let outline = outline(editing, view.pixel());
         let next = editing.scene().next_frame();
 
@@ -410,6 +433,7 @@ impl Canvas {
             part,
             image: Arc::clone(&self.drawn.as_ref()?.image),
             outline,
+            hint,
             guides: self.guides.clone(),
         })
     }
@@ -556,17 +580,20 @@ impl Canvas {
         Some(row)
     }
 
-    /// The value that a gesture changes, beside the pointer.
+    /// The value that a gesture changes, beside the pointer. On the other side of it where the
+    /// window ends.
     fn beside_pointer(&self, window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
-        let view = self.view.get()?;
         let value = self.gesture.as_ref()?;
         let value = value.value(self.state.read(cx).editing()?)?;
-        let at = window.mouse_position() - view.room.origin + point(space::L, space::L);
+        let at = window.mouse_position();
+        let end = window.viewport_size();
+        let at = point(
+            at.x.clamp(px(0.0), end.width),
+            at.y.clamp(px(0.0), end.height),
+        );
         let label = div()
-            .absolute()
-            .left(at.x)
-            .top(at.y)
             .id("value")
+            .test_support()
             .px(space::S)
             .py(space::XS)
             .rounded(round::S)
@@ -574,7 +601,9 @@ impl Canvas {
             .text_color(cx.theme().background)
             .text_sm()
             .child(SharedString::from(value));
-        Some(label)
+        let around = Bounds::centered_at(at, size(space::L * 2.0, space::L * 2.0));
+        let place = anchored().attach(around, Anchor::BottomRight).child(label);
+        Some(deferred(place))
     }
 }
 
@@ -635,14 +664,20 @@ fn paint(scenery: &Scenery, window: &mut Window) {
         };
         window.paint_quad(fill(line, rgb(0xff4fa0)));
     }
+    let mut stroke = |frame: &[[f64; 2]; 4], width: Pixels| {
+        let mut path = PathBuilder::stroke(width);
+        path.add_polygon(&frame.map(|corner| view.to_window(corner)), true);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, rgb(SELECTION));
+        }
+    };
+    if let Some(hint) = &scenery.hint {
+        stroke(hint, px(1.0));
+    }
     let Some(outline) = &scenery.outline else {
         return;
     };
-    let mut path = PathBuilder::stroke(px(1.5));
-    path.add_polygon(&outline.frame.map(|corner| view.to_window(corner)), true);
-    if let Ok(path) = path.build() {
-        window.paint_path(path, rgb(SELECTION));
-    }
+    stroke(&outline.frame, px(1.5));
     let mut handle = |at: [f64; 2], side: Pixels, rounding: Pixels| {
         let center = view.to_window(at);
         let bounds = Bounds::centered_at(center, size(side, side));

@@ -105,6 +105,14 @@ pub fn target(editing: &Editing, point: Point, zoom: f64) -> Option<(usize, Grip
     of_selected.or_else(|| Some((topmost(editing, point, zoom)?, Grip::Body)))
 }
 
+/// The element that a click at `point` would select, if it is not selected yet. `None` over what
+/// changes the selected element.
+pub fn hinted(editing: &Editing, point: Point, zoom: f64) -> Option<usize> {
+    let (_, grip) = target(editing, point, zoom)?;
+    let clicked = topmost(editing, point, zoom).filter(|_| grip == Grip::Body);
+    clicked.filter(|&index| editing.selected() != Some(index))
+}
+
 fn topmost(editing: &Editing, point: Point, zoom: f64) -> Option<usize> {
     let elements = editing.scene().elements().iter();
     let selections: Vec<_> = elements.map(|element| element.selection()).collect();
@@ -587,6 +595,42 @@ mod tests {
         drag(&mut editing, corner, [150.0, 230.0], NONE);
         assert_ne!(get(&editing, 0, "rotation"), "0");
         assert_eq!(editing.selected(), Some(0));
+    }
+
+    #[test]
+    fn a_hint_shows_what_a_click_selects() {
+        let small = "at = [150, 120]\nsize = [20, 20]\ncolor = \"#ffffff\"";
+        let mut editing = a_box(&element("rectangle", small));
+        for (selected, cases) in [
+            (
+                None,
+                &[
+                    ([110.0, 110.0], Some(0)),
+                    ([160.0, 130.0], Some(1)),
+                    ([10.0, 10.0], None),
+                ][..],
+            ),
+            (
+                Some(0),
+                &[
+                    ([110.0, 170.0], None),
+                    ([160.0, 130.0], Some(1)),
+                    // The corner, the side, and the place for turning.
+                    ([200.0, 100.0], None),
+                    ([200.0, 140.0], None),
+                    ([210.0, 90.0], None),
+                ],
+            ),
+        ] {
+            for &(point, expected) in cases {
+                editing.select(selected);
+                assert_eq!(hinted(&editing, point, 1.0), expected, "{point:?}");
+                if expected.is_some() {
+                    drag(&mut editing, point, point, NONE);
+                    assert_eq!(editing.selected(), expected);
+                }
+            }
+        }
     }
 
     #[test]
