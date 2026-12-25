@@ -32,12 +32,12 @@ mod tests {
         let sources = crate::i18n::tests::sources();
         let paths: Vec<_> = sources
             .iter()
-            .flat_map(|source| source.split("\"icons/").skip(1))
+            .flat_map(|source| source.split(concat!("\"icons", "/")).skip(1))
             .filter_map(|rest| rest.split_once(".svg\"").map(|(name, _)| name))
             .collect();
         assert!(paths.len() > 5);
         let is_missing = |name: &&str| {
-            let icon = Icons.load(&["icons/", name, ".svg"].concat());
+            let icon = Icons.load(&["icons", "/", name, ".svg"].concat());
             !matches!(icon, Ok(Some(_)))
         };
         let missing: Vec<_> = paths.into_iter().filter(is_missing).collect();

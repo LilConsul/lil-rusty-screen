@@ -5,11 +5,12 @@ use std::time::Duration;
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, Focusable, IntoElement, KeyBinding, PromptButton, PromptLevel, Render,
-    Subscription, Window, actions, div, px, relative,
+    App, Context, Entity, Focusable, IntoElement, KeyBinding, Pixels, PromptButton, PromptLevel,
+    Render, Subscription, Window, actions, div, px,
 };
 use rust_i18n::t;
 
@@ -23,6 +24,9 @@ use crate::ui::properties::Properties;
 use crate::ui::state::State;
 
 const CONTEXT: &str = "Editor";
+/// The two parts of the side column share a higher or lower window in this proportion.
+const LIBRARY_HEIGHT: Pixels = px(440.0);
+const PROPERTIES_HEIGHT: Pixels = px(386.0);
 
 actions!(editor, [Undo, Redo, Save]);
 
@@ -336,23 +340,28 @@ impl Render for EditorWindow {
         let side = div()
             .id("side")
             .test_support()
-            .flex_none()
-            .w(SIDE_WIDTH)
-            .h_full()
+            .size_full()
             .bg(theme.sidebar)
-            .border_l_1()
-            .border_color(theme.sidebar_border)
+            .child(
+                v_resizable("side-panels")
+                    .child(
+                        resizable_panel()
+                            .size(LIBRARY_HEIGHT)
+                            .size_range(px(160.0)..Pixels::MAX)
+                            .child(self.library.clone()),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size(PROPERTIES_HEIGHT)
+                            .size_range(px(80.0)..Pixels::MAX)
+                            .child(self.properties.clone()),
+                    ),
+            );
+        let screen = div()
+            .size_full()
             .flex()
             .flex_col()
-            .child(div().flex_1().min_h_0().child(self.library.clone()))
-            .child(
-                div()
-                    .flex_none()
-                    .h(relative(0.46))
-                    .border_t_1()
-                    .border_color(theme.sidebar_border)
-                    .child(self.properties.clone()),
-            );
+            .child(div().flex_1().min_h_0().child(self.canvas.clone()));
         let notice = self.state.read(cx).notice().cloned().map(|notice| {
             div()
                 .id("notice")
@@ -392,21 +401,21 @@ impl Render for EditorWindow {
             .text_color(theme.foreground)
             .child(TitleBar::new().child(bar))
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .child(div().flex_1().min_h_0().child(self.canvas.clone()))
-                            .children(notice),
-                    )
-                    .child(side),
+                div().flex_1().min_h_0().child(
+                    h_resizable("columns")
+                        .child(
+                            resizable_panel()
+                                .size_range(px(300.0)..Pixels::MAX)
+                                .child(screen.children(notice)),
+                        )
+                        .child(
+                            resizable_panel()
+                                .size(SIDE_WIDTH)
+                                .size_range(px(240.0)..px(700.0))
+                                .fixed()
+                                .child(side),
+                        ),
+                ),
             )
     }
 }
@@ -415,8 +424,8 @@ impl Render for EditorWindow {
 pub(crate) mod tests {
     use gpui_kit::test::{TestEventExt, TestWindowExt};
     use gpui_kit::{
-        AnyWindowHandle, Modifiers, MouseButton, Pixels, Point, TestAppContext, WindowOptions,
-        point, px, size,
+        AnyWindowHandle, Modifiers, MouseButton, Point, ScrollDelta, TestAppContext, WindowOptions,
+        point, size,
     };
     use lrs_theme::element_kinds;
 
@@ -542,6 +551,10 @@ pub(crate) mod tests {
             state.update(cx, |state, cx| state.set_values(values, Vec::new(), cx));
         });
         rig.act(cx, |_, window, cx| {
+            assert!(window.try_find("sensor-cpu/load/total").is_none());
+            window.click("section-cpu", cx);
+        });
+        rig.act(cx, |_, window, cx| {
             let from = window.find("sensor-cpu/load/total").bounds().center();
             window.drag(from, to, cx);
         });
@@ -636,6 +649,122 @@ pub(crate) mod tests {
                 window.press(key, cx);
             }
         });
+        assert_eq!(rig.text(cx), text);
+    }
+
+    #[gpui_kit::test]
+    async fn groups_of_sensors_open_with_a_click_or_a_search(cx: &mut TestAppContext) {
+        let rig = Rig::open("", cx).await;
+        rig.act(cx, |view, _, cx| {
+            let state = view.read(cx).state().clone();
+            let values = snapshot("cpu/load/total", 12.0);
+            state.update(cx, |state, cx| state.set_values(values, Vec::new(), cx));
+        });
+        let mut is_open = |act: &dyn Fn(&mut Window, &mut App)| {
+            rig.act(cx, |_, window, cx| act(window, cx));
+            rig.act(cx, |_, window, _| {
+                window.try_find("sensor-cpu/load/total").is_some()
+            })
+        };
+        assert!(!is_open(&|_, _| {}));
+        assert!(is_open(&|window, cx| window.click("section-cpu", cx)));
+        assert!(!is_open(&|window, cx| window.click("section-cpu", cx)));
+        assert!(is_open(&|window, cx| {
+            window.click("search", cx);
+            window.input("load", cx);
+        }));
+    }
+
+    #[gpui_kit::test]
+    async fn borders_between_the_panels_can_be_dragged(cx: &mut TestAppContext) {
+        let rig = Rig::open("", cx).await;
+        let places = |cx: &mut TestAppContext| {
+            rig.act(cx, |_, window, _| {
+                ["stage", "side", "elements", "properties"].map(|id| window.find(id).bounds())
+            })
+        };
+        let [stage, side, elements, properties] = places(cx);
+        assert_eq!(stage.right(), side.left());
+        for (from, by) in [
+            (
+                point(side.left(), side.center().y),
+                point(px(-90.0), px(0.0)),
+            ),
+            (
+                point(side.center().x, elements.bottom()),
+                point(px(0.0), px(50.0)),
+            ),
+            (
+                point(side.center().x, properties.top()),
+                point(px(0.0), px(-60.0)),
+            ),
+        ] {
+            rig.act(cx, |_, window, cx| window.drag(from, from + by, cx));
+        }
+        let [new_stage, new_side, new_elements, new_properties] = places(cx);
+        let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() <= 2.0;
+        assert!(near(new_side.size.width, side.size.width + px(90.0)));
+        assert!(near(new_stage.size.width, stage.size.width - px(90.0)));
+        assert!(near(
+            new_elements.size.height,
+            elements.size.height + px(50.0)
+        ));
+        assert!(near(
+            new_properties.size.height,
+            properties.size.height + px(60.0)
+        ));
+    }
+
+    #[gpui_kit::test]
+    async fn the_wheel_makes_the_screen_larger_at_the_pointer(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        let at = rig.on_screen([120.0, 110.0], cx);
+        let view = |cx: &mut TestAppContext| {
+            cx.update(|cx| rig.view.read(cx).canvas().read(cx).view().unwrap())
+        };
+        let before = view(cx);
+        rig.act(cx, |_, window, cx| {
+            window.pointer_move(at, None, cx);
+            for _ in 0..4 {
+                window.scroll("stage", ScrollDelta::Lines(point(0.0, 3.0)), cx);
+            }
+        });
+        assert!(view(cx).percent() > before.percent());
+        // Elements are still found where they are drawn.
+        let [from, to] = [[110.0, 110.0], [130.0, 120.0]].map(|at| rig.on_screen(at, cx));
+        rig.act(cx, |_, window, cx| {
+            window.change_modifiers(Modifiers::alt(), cx);
+            window.drag(from, to, cx);
+            window.change_modifiers(Modifiers::none(), cx);
+        });
+        assert_eq!(rig.at(0, cx), [120, 110]);
+        rig.act(cx, |_, window, cx| window.click("whole", cx));
+        assert_eq!(view(cx), before);
+        rig.act(cx, |_, window, cx| window.click("closer", cx));
+        assert!(view(cx).percent() > before.percent());
+        rig.act(cx, |_, window, cx| window.press("ctrl-0", cx));
+        assert_eq!(view(cx), before);
+    }
+
+    #[gpui_kit::test]
+    async fn the_screen_follows_the_middle_button(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        let text = rig.text(cx);
+        for (button, start) in [
+            (MouseButton::Middle, [150.0, 140.0]),
+            (MouseButton::Left, [-30.0, 200.0]),
+        ] {
+            let from = rig.on_screen(start, cx);
+            let to = from + point(px(40.0), px(-25.0));
+            rig.act(cx, |_, window, cx| {
+                window.pointer_down(from, button, cx);
+                window.pointer_move(to, Some(button), cx);
+                window.pointer_up(to, button, cx);
+                // Let go.
+                window.pointer_move(from, None, cx);
+            });
+            assert_eq!(rig.on_screen(start, cx), to);
+        }
         assert_eq!(rig.text(cx), text);
     }
 

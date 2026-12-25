@@ -6,17 +6,19 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::{ActiveTheme, Icon};
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Action, App, BorderStyle, Bounds, Context, CursorStyle, DispatchPhase, Entity, ExternalPaths,
     FocusHandle, Focusable, Hitbox, HitboxBehavior, IntoElement, KeyBinding, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, RenderImage,
-    SharedString, Subscription, Task, Window, actions, canvas, div, fill, point, px, quad, rgb,
-    size,
+    ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, actions, canvas, div, fill,
+    point, px, quad, rgb, size,
 };
-use lrs_lcd::Size;
+use lrs_lcd::Rect;
 use lrs_theme::{ElementKind, Frame};
+use rust_i18n::t;
 use toml_edit::Value;
 
 use crate::catalog::{self, Item, for_sensor};
@@ -27,15 +29,23 @@ use crate::images::Fit;
 use crate::picture;
 use crate::ui::SELECTION;
 use crate::ui::state::{State, ask_for_picture};
+use crate::view::{Look, View};
 
 const CONTEXT: &str = "Canvas";
-/// Around the screen, for its bezel.
-const MARGIN: Pixels = px(28.0);
 const BEZEL: Pixels = px(9.0);
 
 actions!(
     canvas,
-    [SelectNext, SelectPrevious, Remove, Duplicate, Cancel]
+    [
+        SelectNext,
+        SelectPrevious,
+        Remove,
+        Duplicate,
+        Cancel,
+        Closer,
+        Farther,
+        Whole
+    ]
 );
 
 /// Moves the selected element by pixels of the display.
@@ -52,6 +62,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("backspace", Remove, on),
         KeyBinding::new("ctrl-d", Duplicate, on),
         KeyBinding::new("escape", Cancel, on),
+        KeyBinding::new("ctrl-=", Closer, on),
+        KeyBinding::new("ctrl-+", Closer, on),
+        KeyBinding::new("ctrl--", Farther, on),
+        KeyBinding::new("ctrl-0", Whole, on),
     ]);
     for (key, with_shift, [x, y]) in [
         ("left", "shift-left", [-1, 0]),
@@ -72,6 +86,10 @@ pub struct Canvas {
     drawn: Option<Drawn>,
     /// Where the screen was in the last frame.
     view: Rc<Cell<Option<View>>>,
+    /// Where the user moved the screen; otherwise all of it is shown.
+    look: Option<Look>,
+    /// The place of the display that the pointer holds while it moves the screen.
+    held: Option<[f64; 2]>,
     gesture: Option<Gesture>,
     guides: Vec<Guide>,
     /// The last place of the pointer during a gesture, until a frame needs it.
@@ -83,65 +101,17 @@ pub struct Canvas {
 
 struct Drawn {
     frame: Frame,
-    zoom: u16,
+    part: Rect,
+    repeat: u16,
     image: Arc<RenderImage>,
-}
-
-/// Where the screen of the display is in the window.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct View {
-    /// Of the whole area around it.
-    stage: Point<Pixels>,
-    screen: Bounds<Pixels>,
-    /// Pixels of the PC's screen for one of the display.
-    zoom: u16,
-    scale_factor: f32,
-}
-
-impl View {
-    pub fn new(theme: Size, room: Bounds<Pixels>, scale_factor: f32) -> Self {
-        let inside = room.size - size(MARGIN * 2.0, MARGIN * 2.0);
-        let zoom = picture::zoom(theme, inside, scale_factor);
-        let side = |side: u16| px(f32::from(side) * f32::from(zoom) / scale_factor);
-        let screen = size(side(theme.width), side(theme.height));
-        // On a whole pixel, or the picture is blurred.
-        let snap = |v: Pixels| px((f32::from(v) * scale_factor).round() / scale_factor);
-        let origin = point(
-            snap(room.origin.x + ((room.size.width - screen.width) / 2.0).max(px(0.0))),
-            snap(room.origin.y + ((room.size.height - screen.height) / 2.0).max(px(0.0))),
-        );
-        Self {
-            stage: room.origin,
-            screen: Bounds::new(origin, screen),
-            zoom,
-            scale_factor,
-        }
-    }
-
-    fn pixel(self) -> f64 {
-        f64::from(self.zoom) / f64::from(self.scale_factor)
-    }
-
-    pub fn to_theme(self, at: Point<Pixels>) -> [f64; 2] {
-        let way = at - self.screen.origin;
-        [way.x, way.y].map(|v| f64::from(f32::from(v)) / self.pixel())
-    }
-
-    pub fn to_window(self, at: [f64; 2]) -> Point<Pixels> {
-        let [x, y] = at.map(|v| px((v * self.pixel()) as f32));
-        self.screen.origin + point(x, y)
-    }
-
-    /// Handles and snapping keep their size on the PC's screen.
-    fn handle_zoom(self) -> f64 {
-        self.pixel()
-    }
 }
 
 /// What is painted, collected before.
 struct Scenery {
     hitbox: Hitbox,
     view: View,
+    /// Of the screen, with its picture.
+    part: Rect,
     image: Arc<RenderImage>,
     outline: Option<Outline>,
     guides: Vec<Guide>,
@@ -155,6 +125,8 @@ impl Canvas {
             focus: cx.focus_handle(),
             drawn: None,
             view: Rc::default(),
+            look: None,
+            held: None,
             gesture: None,
             guides: Vec::new(),
             moved_to: None,
@@ -257,10 +229,50 @@ impl Canvas {
         window.focus(&self.focus, cx);
         let point = view.to_theme(at);
         self.gesture = self.state.update(cx, |state, cx| {
-            state.edit(cx, |editing| {
-                Gesture::press(editing, point, view.handle_zoom())
-            })?
+            state.edit(cx, |editing| Gesture::press(editing, point, view.pixel()))?
         });
+        // Beside the screen there is nothing else to drag.
+        if self.gesture.is_none() && !view.screen.contains(&at) {
+            self.hold(at, cx);
+        }
+    }
+
+    /// The screen follows the pointer from now on.
+    fn hold(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.gesture.is_none() {
+            self.held = self.view.get().map(|view| view.to_theme(at));
+            cx.notify();
+        }
+    }
+
+    /// Makes the screen larger by so many notches of the wheel, around `at` or its middle.
+    fn zoom(&mut self, notches: f32, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        if let Some(view) = self.view.get() {
+            let at = at.unwrap_or(view.room.center());
+            self.set_look(Some(view.zoomed(notches, at)), cx);
+        }
+    }
+
+    fn set_look(&mut self, look: Option<Look>, cx: &mut Context<Self>) {
+        self.look = look;
+        cx.notify();
+    }
+
+    fn scroll(&mut self, event: &ScrollEvent, window: &Window, cx: &mut Context<Self>) {
+        let Some(view) = self.view.get() else { return };
+        let delta = event.delta.pixel_delta(window.line_height());
+        if delta.y == px(0.0) {
+            let at = event.position;
+            let look = view.moved(view.to_theme(at), at + delta);
+            self.set_look(Some(look), cx);
+            return;
+        }
+        // Windows turns a notch into as many lines as its settings say.
+        let notches = match event.delta {
+            ScrollDelta::Lines(lines) => lines.y / 3.0,
+            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 60.0,
+        };
+        self.zoom(notches.clamp(-1.0, 1.0), Some(event.position), cx);
     }
 
     fn moved(
@@ -273,7 +285,7 @@ impl Canvas {
         if self.gesture.is_none() {
             let target = self.view.get().and_then(|view| {
                 let editing = self.state.read(cx).editing()?;
-                target(editing, view.to_theme(at), view.handle_zoom())
+                target(editing, view.to_theme(at), view.pixel())
             });
             let grip = target.map(|(_, grip)| grip);
             // The icon for turning follows the pointer.
@@ -332,18 +344,22 @@ impl Canvas {
         self.state.update(cx, |state, _| state.render(now));
         let editing = self.state.read(cx).editing()?;
         let frame = editing.scene().frame();
-        let view = View::new(frame.size(), room, window.scale_factor());
+        let view = View::new(frame.size(), room, window.scale_factor(), self.look);
         self.view.set(Some(view));
-        let outline = outline(editing, view.handle_zoom());
+        let outline = outline(editing, view.pixel());
         let next = editing.scene().next_frame();
 
-        let is_current = |drawn: &Drawn| drawn.zoom == view.zoom && drawn.frame == *frame;
+        // Only what is in sight, or a large zoom would cost too much.
+        let (part, repeat) = (view.visible(), view.repeat());
+        let is_current =
+            |drawn: &Drawn| drawn.repeat == repeat && drawn.part == part && drawn.frame == *frame;
         if !self.drawn.as_ref().is_some_and(is_current) {
-            let image = Arc::new(picture::enlarge(frame, view.zoom));
+            let image = Arc::new(picture::enlarge(frame, part, repeat));
             let frame = frame.clone();
             let old = self.drawn.replace(Drawn {
                 frame,
-                zoom: view.zoom,
+                part,
+                repeat,
                 image,
             });
             if let Some(old) = old {
@@ -361,6 +377,7 @@ impl Canvas {
         Some(Scenery {
             hitbox: window.insert_hitbox(room, HitboxBehavior::Normal),
             view,
+            part,
             image: Arc::clone(&self.drawn.as_ref()?.image),
             outline,
             guides: self.guides.clone(),
@@ -368,6 +385,9 @@ impl Canvas {
     }
 
     fn cursor(&self, outline: Option<&Outline>) -> CursorStyle {
+        if self.held.is_some() {
+            return CursorStyle::ClosedHand;
+        }
         match self.hovered {
             Some(Grip::Corner(corner)) => outline.map_or(CursorStyle::Arrow, |outline| {
                 let [a, b] = [corner, (corner + 2) % 4].map(|corner| outline.frame[corner]);
@@ -387,10 +407,19 @@ impl Canvas {
         let (canvas, area) = (entity.clone(), hitbox.clone());
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             let is_ours = phase == DispatchPhase::Bubble && area.is_hovered(window);
-            if is_ours && event.button == MouseButton::Left {
-                canvas.update(cx, |canvas, cx| canvas.press(event.position, window, cx));
+            if is_ours && matches!(event.button, MouseButton::Left | MouseButton::Middle) {
+                canvas.update(cx, |canvas, cx| match event.button {
+                    MouseButton::Left => canvas.press(event.position, window, cx),
+                    _ => canvas.hold(event.position, cx),
+                });
                 // Otherwise the focus goes elsewhere.
                 window.prevent_default();
+            }
+        });
+        let (canvas, area) = (entity.clone(), hitbox.clone());
+        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble && area.should_handle_scroll(window) {
+                canvas.update(cx, |canvas, cx| canvas.scroll(event, window, cx));
             }
         });
         // Also outside: Windows reports the pointer there while a button is down.
@@ -400,6 +429,14 @@ impl Canvas {
                 return;
             }
             canvas.update(cx, |canvas, cx| {
+                if let (Some(place), Some(view)) = (canvas.held, canvas.view.get()) {
+                    if event.pressed_button.is_some() {
+                        canvas.set_look(Some(view.moved(place, event.position)), cx);
+                    } else {
+                        canvas.held = None;
+                    }
+                    return;
+                }
                 let is_held = event.pressed_button == Some(MouseButton::Left);
                 if canvas.gesture.is_some() && !is_held {
                     // The release went to another window.
@@ -413,22 +450,63 @@ impl Canvas {
         });
         let canvas = entity.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-            if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                canvas.update(cx, |canvas, cx| {
-                    if canvas.gesture.is_some() {
-                        let last = (event.position, keys(event.modifiers));
-                        canvas.moved_to = Some(last);
-                        canvas.release(cx);
-                    }
-                });
+            if phase != DispatchPhase::Capture {
+                return;
             }
+            canvas.update(cx, |canvas, cx| {
+                if canvas.held.take().is_some() {
+                    cx.notify();
+                }
+                if event.button == MouseButton::Left && canvas.gesture.is_some() {
+                    canvas.moved_to = Some((event.position, keys(event.modifiers)));
+                    canvas.release(cx);
+                }
+            });
         });
+    }
+
+    /// Buttons for the size of the screen.
+    fn zoom_buttons(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let view = self.view.get()?;
+        let button = |id: &'static str| Button::new(id).small().ghost();
+        let sign = |id: &'static str, icon: &'static str, tooltip: String| {
+            button(id).icon(Icon::empty().path(icon)).tooltip(tooltip)
+        };
+        let farther = t!("canvas.farther").into_owned();
+        let closer = t!("canvas.closer").into_owned();
+        let row = div()
+            .id("zoom")
+            .occlude()
+            .absolute()
+            .left_3()
+            .bottom_3()
+            .flex()
+            .items_center()
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().sidebar)
+            .child(
+                sign("farther", "icons/minus.svg", farther)
+                    .on_click(cx.listener(|canvas, _, _, cx| canvas.zoom(-1.0, None, cx))),
+            )
+            .child(
+                button("whole")
+                    .label(format!("{} %", view.percent()))
+                    .tooltip(t!("canvas.whole").into_owned())
+                    .on_click(cx.listener(|canvas, _, _, cx| canvas.set_look(None, cx))),
+            )
+            .child(
+                sign("closer", "icons/plus.svg", closer)
+                    .on_click(cx.listener(|canvas, _, _, cx| canvas.zoom(1.0, None, cx))),
+            );
+        Some(row)
     }
 
     /// The value that a gesture changes, or the icon for turning, beside the pointer.
     fn beside_pointer(&self, window: &Window, cx: &App) -> Option<gpui_kit::AnyElement> {
         let view = self.view.get()?;
-        let at = window.mouse_position() - view.stage + point(px(16.0), px(16.0));
+        let at = window.mouse_position() - view.room.origin + point(px(16.0), px(16.0));
         let place = div().absolute().left(at.x).top(at.y);
         let theme = cx.theme();
         if let Some(gesture) = &self.gesture {
@@ -490,7 +568,8 @@ fn paint(scenery: &Scenery, window: &mut Window) {
         BorderStyle::Solid,
     ));
     let image = Arc::clone(&scenery.image);
-    let _ = window.paint_image(screen, screen, Default::default(), image, 0, false);
+    let place = view.bounds(scenery.part);
+    let _ = window.paint_image(place, place, Default::default(), image, 0, false);
 
     for guide in &scenery.guides {
         let line = match *guide {
@@ -582,6 +661,9 @@ impl Render for Canvas {
                 canvas.key(cx, |editing| editing.nudge(by));
             }))
             .on_action(cx.listener(|canvas, _: &Cancel, _, cx| canvas.cancel(cx)))
+            .on_action(cx.listener(|canvas, _: &Closer, _, cx| canvas.zoom(1.0, None, cx)))
+            .on_action(cx.listener(|canvas, _: &Farther, _, cx| canvas.zoom(-1.0, None, cx)))
+            .on_action(cx.listener(|canvas, _: &Whole, _, cx| canvas.set_look(None, cx)))
             .on_drop(cx.listener(|canvas, item: &Item, window, cx| {
                 canvas.drop_item(item, window, cx);
             }))
@@ -602,6 +684,8 @@ impl Render for Canvas {
                 .child(problem.clone());
             stage = stage.child(message);
         }
-        stage.children(self.beside_pointer(window, cx))
+        stage
+            .children(self.zoom_buttons(cx))
+            .children(self.beside_pointer(window, cx))
     }
 }

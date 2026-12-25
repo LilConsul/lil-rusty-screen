@@ -16,6 +16,7 @@ pub mod picture;
 pub mod settings;
 pub mod system;
 pub mod ui;
+pub mod view;
 
 use lrs_control::Paths;
 

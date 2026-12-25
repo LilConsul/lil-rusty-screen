@@ -1,9 +1,12 @@
 //! What can be dragged onto the screen: elements, and the sensors of this PC.
 
+use std::collections::HashSet;
+
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme, Sizable, button::Button};
+use gpui_kit::component::resizable::{resizable_panel, v_resizable};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, button::Button};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Div, Entity, EventEmitter, IntoElement, Pixels, Render, SharedString, Stateful,
@@ -12,15 +15,19 @@ use gpui_kit::{
 use lrs_theme::ElementKind;
 use rust_i18n::t;
 
-use crate::catalog::{self, Item, KindButton, Row};
+use crate::catalog::{self, Item, KindButton, Row, Section};
 use crate::i18n::name;
 use crate::ui::state::State;
 
 const KIND_HEIGHT: Pixels = px(40.0);
+/// Enough for two rows of buttons.
+const ELEMENTS_HEIGHT: Pixels = px(142.0);
 
 pub struct Library {
     state: Entity<State>,
     search: Entity<InputState>,
+    /// The ids of the groups of sensors that the user opened.
+    open: HashSet<String>,
     _changes: [Subscription; 2],
 }
 
@@ -69,6 +76,7 @@ impl Library {
             ],
             state,
             search,
+            open: HashSet::new(),
         }
     }
 
@@ -161,11 +169,53 @@ impl Library {
             .child(div().text_color(dim).child(SharedString::from(&row.value)))
             .test_support()
     }
+
+    /// The heading of a group of sensors, which opens and closes it.
+    fn section_heading(
+        section: &Section,
+        is_open: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let icon = if is_open {
+            "icons/chevron-down.svg"
+        } else {
+            "icons/chevron-right.svg"
+        };
+        let hover = theme.secondary_hover;
+        let id = section.id.clone();
+        div()
+            .id(SharedString::from(format!("section-{id}")))
+            .flex()
+            .items_center()
+            .gap_1()
+            .mt_1()
+            .py_1()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .text_color(theme.muted_foreground)
+            .on_click(cx.listener(move |library, _, _, cx| {
+                if !library.open.remove(&id) {
+                    library.open.insert(id.clone());
+                }
+                cx.notify();
+            }))
+            .child(Icon::empty().path(icon).xsmall())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_ellipsis()
+                    .child(SharedString::from(&section.name)),
+            )
+            .child(div().pr_2().child(section.rows.len().to_string()))
+            .test_support()
+    }
 }
 
 fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
-        .mt_3()
         .mb_1()
         .text_sm()
         .text_color(cx.theme().muted_foreground)
@@ -189,24 +239,62 @@ impl Render for Library {
         let is_empty = sections.is_empty() && !search.is_empty();
         let mut list = Vec::new();
         for section in sections {
-            list.push(heading(section.name, cx).into_any_element());
-            let rows = section.rows.iter();
-            list.extend(rows.map(|row| Self::sensor_row(row, cx).into_any_element()));
+            // What the search found is always in sight.
+            let is_open = !search.is_empty() || self.open.contains(&section.id);
+            list.push(Self::section_heading(&section, is_open, cx).into_any_element());
+            if is_open {
+                let rows = section.rows.iter();
+                list.extend(rows.map(|row| Self::sensor_row(row, cx).into_any_element()));
+            }
         }
-        div()
-            .id("library")
+        let elements = div()
+            .id("elements")
             .test_support()
             .size_full()
             .overflow_y_scroll()
             .p_3()
-            .text_sm()
-            .child(heading(t!("library.elements"), cx).mt_0())
-            .child(div().grid().grid_cols(3).gap(px(6.0)).children(buttons))
-            .child(heading(t!("library.sensors"), cx))
-            .child(Input::new(&self.search).id("search").small())
+            .child(heading(t!("library.elements"), cx))
+            .child(div().grid().grid_cols(3).gap(px(6.0)).children(buttons));
+        let list = div()
+            .id("sensors")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px_3()
+            .pb_3()
             .children(list)
             .when(is_empty, |list| {
                 list.child(heading(t!("library.nothing-found"), cx))
-            })
+            });
+        let sensors = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_none()
+                    .px_3()
+                    .pt_3()
+                    .pb_1()
+                    .child(heading(t!("library.sensors"), cx))
+                    .child(Input::new(&self.search).id("search").small()),
+            )
+            .child(list);
+        div().size_full().text_sm().child(
+            v_resizable("library")
+                .child(
+                    resizable_panel()
+                        .size(ELEMENTS_HEIGHT)
+                        .size_range(px(60.0)..px(400.0))
+                        .fixed()
+                        .child(elements),
+                )
+                .child(
+                    resizable_panel()
+                        .size_range(px(90.0)..Pixels::MAX)
+                        .child(sensors),
+                ),
+        )
     }
 }
