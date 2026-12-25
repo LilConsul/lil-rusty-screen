@@ -17,8 +17,10 @@ use lrs_theme::ElementKind;
 use rust_i18n::t;
 
 use crate::i18n::name;
+use crate::screen::pointer::Pointer;
 use crate::theme::catalog::{self, Item, KindButton, Row, Section};
 use crate::ui::panels::layers::Layers;
+use crate::ui::pointers;
 use crate::ui::state::State;
 use crate::ui::style::{ROW, round, space};
 
@@ -61,6 +63,7 @@ impl Render for Ghost {
             .text_color(cx.theme().primary_foreground)
             .text_sm()
             .child(self.0.clone())
+            .child(pointers::everywhere(Pointer::ClosedHand))
     }
 }
 
@@ -127,8 +130,10 @@ impl Library {
         let library = cx.entity();
         div()
             .id(id.into())
+            .relative()
             .rounded(round::S)
             .cursor_grab()
+            .child(pointers::over(Pointer::OpenHand))
             .hover(move |style| style.bg(hover))
             .on_drag(item, move |_, _, window, cx| {
                 // For Escape.

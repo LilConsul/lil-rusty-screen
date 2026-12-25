@@ -1,6 +1,7 @@
-//! What comes from Windows: its fonts, and which programs run.
+//! What comes from Windows: its fonts, its pointers, and which programs run.
 
 pub mod fonts;
+pub mod pointers;
 
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,

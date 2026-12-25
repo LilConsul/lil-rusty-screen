@@ -25,6 +25,7 @@ gpui-kit = { version = "=1.1.0", default-features = false, features = ["assets",
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 nvml-wrapper = "0.13.0"
 png = "0.18.1"
+raw-window-handle = "0.6.2"
 rust-i18n = "4.2.4"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

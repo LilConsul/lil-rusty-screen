@@ -63,9 +63,11 @@ running, so it changes what the display shows. Give it the same `--data`.
   It never names an element kind, a sensor or a display model: they come from the core with their
   properties, and anything unknown gets a text field. For a new `Control`, add a file in
   `src/ui/controls/` and a branch in `build`. Texts go through `t!` with their key in
-  `locales/en.yml`; a language is one more file there, but nothing chooses one yet. Icons are listed in
-  `src/ui/icons.rs`. Distances and corners come only from `src/ui/style.rs` (`space::S`, `round::S`); a
-  test finds others.
+  `locales/en.yml`; a language is one more file there, but nothing chooses one yet. Icons are listed
+  in `src/ui/icons.rs`. A pointer that Windows or GPUI lacks is in `src/screen/pointer.rs` and drawn
+  in `src/system/pointers/drawing.rs`; a view asks for it through `src/ui/pointers.rs` while it is
+  painted. Distances and corners come only from `src/ui/style.rs` (`space::S`, `round::S`); a test
+  finds others.
 - `themes/`: one folder per theme, each with a `theme.toml`.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
   `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.

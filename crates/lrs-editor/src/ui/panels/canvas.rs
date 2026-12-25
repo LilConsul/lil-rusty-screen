@@ -10,26 +10,29 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Action, App, BorderStyle, Bounds, Context, CursorStyle, DispatchPhase, Entity, ExternalPaths,
-    FocusHandle, Focusable, Hitbox, HitboxBehavior, IntoElement, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, RenderImage,
-    ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, actions, canvas, div, fill,
-    point, px, quad, rgb, size,
+    Action, Anchor, App, BorderStyle, Bounds, Context, CursorStyle, DispatchPhase, Entity,
+    ExternalPaths, FocusHandle, Focusable, Hitbox, HitboxBehavior, IntoElement, KeyBinding,
+    KeyDownEvent, KeyUpEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, RenderImage, ScrollDelta,
+    ScrollEvent, SharedString, Subscription, Task, Window, actions, anchored, canvas, deferred,
+    div, fill, point, px, quad, rgb, size,
 };
 use lrs_lcd::Rect;
 use lrs_theme::{ElementKind, Frame};
 use rust_i18n::t;
 use toml_edit::Value;
 
-use crate::screen::geometry::{Grip, Guide};
-use crate::screen::gesture::{Gesture, Keys, Outline, outline, target};
+use crate::screen::geometry::{self, Grip, Guide};
+use crate::screen::gesture::{Gesture, Keys, Outline, hinted, outline, target};
 use crate::screen::picture;
+use crate::screen::pointer::Pointer;
 use crate::screen::view::{Look, View};
 use crate::storage::images::Fit;
 use crate::theme::catalog::{self, Item, for_sensor};
 use crate::theme::editing::Editing;
 use crate::theme::edits::Restack;
 use crate::ui::SELECTION;
+use crate::ui::pointers;
 use crate::ui::state::{State, ask_for_picture};
 use crate::ui::style::{round, space};
 
@@ -109,13 +112,18 @@ pub struct Canvas {
     look: Option<Look>,
     /// The place of the display that the pointer holds while it moves the screen.
     held: Option<[f64; 2]>,
+    /// Space is down: the left button moves the screen.
+    has_space: bool,
     gesture: Option<Gesture>,
     guides: Vec<Guide>,
     /// The last place of the pointer during a gesture, until a frame needs it.
     moved_to: Option<(Point<Pixels>, Keys)>,
     hovered: Option<Grip>,
+    /// The pointer is over the canvas. GPUI says no while keys are pressed.
+    is_over: bool,
+    hint: Option<usize>,
     animation: Option<Task<()>>,
-    _changes: Subscription,
+    _events: [Subscription; 3],
 }
 
 struct Drawn {
@@ -133,23 +141,34 @@ struct Scenery {
     part: Rect,
     image: Arc<RenderImage>,
     outline: Option<Outline>,
+    /// The frame of the element that a click would select.
+    hint: Option<[[f64; 2]; 4]>,
     guides: Vec<Guide>,
 }
 
 impl Canvas {
-    pub fn new(state: Entity<State>, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
         Self {
-            _changes: cx.observe(&state, |_, _, cx| cx.notify()),
+            _events: [
+                cx.observe(&state, |_, _, cx| cx.notify()),
+                // Another window or field gets the release of the key.
+                cx.on_blur(&focus, window, |canvas, _, cx| canvas.set_space(false, cx)),
+                cx.observe_window_activation(window, |canvas, _, cx| canvas.set_space(false, cx)),
+            ],
             state,
-            focus: cx.focus_handle(),
+            focus,
             drawn: None,
             view: Rc::default(),
             look: None,
             held: None,
+            has_space: false,
             gesture: None,
             guides: Vec::new(),
             moved_to: None,
             hovered: None,
+            is_over: false,
+            hint: None,
             animation: None,
         }
     }
@@ -219,6 +238,11 @@ impl Canvas {
         }
     }
 
+    /// The element that the last frame offered for a click.
+    pub fn hint(&self) -> Option<usize> {
+        self.hint
+    }
+
     pub fn is_busy(&self) -> bool {
         self.gesture.is_some()
     }
@@ -246,6 +270,11 @@ impl Canvas {
     fn press(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.view.get() else { return };
         window.focus(&self.focus, cx);
+        if self.has_space {
+            self.hold(at, cx);
+            return;
+        }
+        self.hovered = self.grip(at, cx);
         let point = view.to_theme(at);
         self.gesture = self.state.update(cx, |state, cx| {
             state.edit(cx, |editing| Gesture::press(editing, point, view.pixel()))?
@@ -253,6 +282,13 @@ impl Canvas {
         // Beside the screen there is nothing else to drag.
         if self.gesture.is_none() && !view.screen.contains(&at) {
             self.hold(at, cx);
+        }
+    }
+
+    fn set_space(&mut self, is_down: bool, cx: &mut Context<Self>) {
+        if self.has_space != is_down {
+            self.has_space = is_down;
+            cx.notify();
         }
     }
 
@@ -302,13 +338,8 @@ impl Canvas {
         cx: &mut Context<Self>,
     ) {
         if self.gesture.is_none() {
-            let target = self.view.get().and_then(|view| {
-                let editing = self.state.read(cx).editing()?;
-                target(editing, view.to_theme(at), view.pixel())
-            });
-            let grip = target.map(|(_, grip)| grip);
-            // The icon for turning follows the pointer.
-            if grip != self.hovered || grip == Some(Grip::Turn) {
+            let grip = self.grip(at, cx);
+            if grip != self.hovered || self.hinted(at, cx) != self.hint {
                 self.hovered = grip;
                 cx.notify();
             }
@@ -319,8 +350,23 @@ impl Canvas {
         }
     }
 
+    fn grip(&self, at: Point<Pixels>, cx: &App) -> Option<Grip> {
+        let view = self.view.get()?;
+        let editing = self.state.read(cx).editing()?;
+        let (_, grip) = target(editing, view.to_theme(at), view.pixel())?;
+        Some(grip)
+    }
+
+    fn hinted(&self, at: Point<Pixels>, cx: &App) -> Option<usize> {
+        let is_busy = self.is_busy() || self.held.is_some() || cx.has_active_drag();
+        let is_idle = self.is_over && !is_busy && !self.has_space;
+        let view = self.view.get().filter(|_| is_idle)?;
+        let editing = self.state.read(cx).editing()?;
+        hinted(editing, view.to_theme(at), view.pixel())
+    }
+
     /// Brings the gesture to the last place of the pointer.
-    fn follow(&mut self, cx: &mut Context<Self>) {
+    pub fn follow(&mut self, cx: &mut Context<Self>) {
         let (Some((at, keys)), Some(view)) = (self.moved_to.take(), self.view.get()) else {
             return;
         };
@@ -368,6 +414,17 @@ impl Canvas {
         let frame = editing.scene().frame();
         let view = View::new(frame.size(), room, window.scale_factor(), self.look);
         self.view.set(Some(view));
+        // In every frame, because elements come and go under a pointer that rests.
+        let at = window.mouse_position();
+        self.hint = self.hinted(at, cx);
+        if self.gesture.is_none() {
+            self.hovered = self.is_over.then(|| self.grip(at, cx)).flatten();
+        }
+        let editing = self.state.read(cx).editing()?;
+        let hint = self.hint.and_then(|index| {
+            let selection = editing.scene().elements()[index].selection()?;
+            Some(geometry::frame(&selection, view.pixel()))
+        });
         let outline = outline(editing, view.pixel());
         let next = editing.scene().next_frame();
 
@@ -402,30 +459,44 @@ impl Canvas {
             part,
             image: Arc::clone(&self.drawn.as_ref()?.image),
             outline,
+            hint,
             guides: self.guides.clone(),
         })
     }
 
-    fn cursor(&self, outline: Option<&Outline>) -> CursorStyle {
+    /// Our own pointer for what the mouse holds or would grab.
+    fn pointer(&self, outline: Option<&Outline>) -> Option<Pointer> {
         if self.held.is_some() {
-            return CursorStyle::ClosedHand;
+            return Some(Pointer::ClosedHand);
         }
-        match self.hovered {
-            Some(Grip::Corner(corner)) => outline.map_or(CursorStyle::Arrow, |outline| {
-                let [a, b] = [corner, (corner + 2) % 4].map(|corner| outline.frame[corner]);
-                resize_cursor(a[0] - b[0], a[1] - b[1])
-            }),
-            Some(Grip::Round(_)) => CursorStyle::PointingHand,
-            Some(Grip::Turn) => CursorStyle::Crosshair,
-            Some(Grip::Body) | None => CursorStyle::Arrow,
+        if self.has_space {
+            return Some(Pointer::OpenHand);
+        }
+        Pointer::of(self.hovered?, &outline?.frame)
+    }
+
+    fn paint_pointer(&self, scenery: &Scenery, window: &mut Window, cx: &mut App) {
+        let pointer = self.pointer(scenery.outline.as_ref());
+        let style = match (pointer, self.hovered) {
+            (Some(pointer), _) => pointer.closest(),
+            (None, Some(Grip::Round(_))) => CursorStyle::PointingHand,
+            _ => CursorStyle::Arrow,
+        };
+        // What the mouse holds decides, wherever the mouse goes.
+        let is_holding = self.gesture.is_some() || self.held.is_some();
+        if is_holding {
+            window.set_window_cursor_style(style);
+        } else {
+            window.set_cursor_style(style, &scenery.hitbox);
+        }
+        if let Some(pointer) = pointer
+            && (is_holding || self.is_over)
+        {
+            pointers::want(pointer, cx);
         }
     }
 
     fn listen(entity: &Entity<Self>, hitbox: &Hitbox, window: &mut Window) {
-        let keys = |modifiers: gpui_kit::Modifiers| Keys {
-            alt: modifiers.alt,
-            shift: modifiers.shift,
-        };
         let (canvas, area) = (entity.clone(), hitbox.clone());
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             let is_ours = phase == DispatchPhase::Bubble && area.is_hovered(window);
@@ -451,6 +522,11 @@ impl Canvas {
                 return;
             }
             canvas.update(cx, |canvas, cx| {
+                let is_over = area.is_hovered(window);
+                if canvas.is_over != is_over {
+                    canvas.is_over = is_over;
+                    cx.notify();
+                }
                 if let (Some(place), Some(view)) = (canvas.held, canvas.view.get()) {
                     if event.pressed_button.is_some() {
                         canvas.set_look(Some(view.moved(place, event.position)), cx);
@@ -463,15 +539,15 @@ impl Canvas {
                 if canvas.gesture.is_some() && !is_held {
                     // The release went to another window.
                     canvas.release(cx);
-                } else if canvas.gesture.is_some() || area.is_hovered(window) {
+                } else if canvas.gesture.is_some() || is_over {
                     canvas.moved(event.position, keys(event.modifiers), window, cx);
                 } else if canvas.hovered.take().is_some() {
                     cx.notify();
                 }
             });
         });
-        let canvas = entity.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        let (canvas, area) = (entity.clone(), hitbox.clone());
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase != DispatchPhase::Capture {
                 return;
             }
@@ -482,6 +558,8 @@ impl Canvas {
                 if event.button == MouseButton::Left && canvas.gesture.is_some() {
                     canvas.moved_to = Some((event.position, keys(event.modifiers)));
                     canvas.release(cx);
+                    canvas.is_over = area.is_hovered(window);
+                    cx.notify();
                 }
             });
         });
@@ -525,27 +603,37 @@ impl Canvas {
         Some(row)
     }
 
-    /// The value that a gesture changes, or the icon for turning, beside the pointer.
-    fn beside_pointer(&self, window: &Window, cx: &App) -> Option<gpui_kit::AnyElement> {
-        let view = self.view.get()?;
-        let at = window.mouse_position() - view.room.origin + point(space::L, space::L);
-        let place = div().absolute().left(at.x).top(at.y);
-        let theme = cx.theme();
-        if let Some(gesture) = &self.gesture {
-            let value = gesture.value(self.state.read(cx).editing()?)?;
-            let label = place
-                .id("value")
-                .px(space::S)
-                .py(space::XS)
-                .rounded(round::S)
-                .bg(rgb(SELECTION))
-                .text_color(theme.background)
-                .text_sm()
-                .child(SharedString::from(value));
-            return Some(label.into_any_element());
-        }
-        let icon = Icon::empty().path("icons/rotate-cw.svg");
-        (self.hovered == Some(Grip::Turn)).then(|| place.child(icon).into_any_element())
+    /// The value that a gesture changes, beside the pointer. On the other side of it where the
+    /// window ends.
+    fn beside_pointer(&self, window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+        let value = self.gesture.as_ref()?;
+        let value = value.value(self.state.read(cx).editing()?)?;
+        let at = window.mouse_position();
+        let end = window.viewport_size();
+        let at = point(
+            at.x.clamp(px(0.0), end.width),
+            at.y.clamp(px(0.0), end.height),
+        );
+        let label = div()
+            .id("value")
+            .test_support()
+            .px(space::S)
+            .py(space::XS)
+            .rounded(round::S)
+            .bg(rgb(SELECTION))
+            .text_color(cx.theme().background)
+            .text_sm()
+            .child(SharedString::from(value));
+        let around = Bounds::centered_at(at, size(space::L * 2.0, space::L * 2.0));
+        let place = anchored().attach(around, Anchor::BottomRight).child(label);
+        Some(deferred(place))
+    }
+}
+
+fn keys(modifiers: Modifiers) -> Keys {
+    Keys {
+        alt: modifiers.alt,
+        shift: modifiers.shift,
     }
 }
 
@@ -562,16 +650,6 @@ fn add(
             state.tell(error.to_string(), cx);
         }
     });
-}
-
-fn resize_cursor(x: f64, y: f64) -> CursorStyle {
-    // Eighths of a turn; opposite directions share a pointer.
-    match (y.atan2(x).to_degrees() / 45.0).round() as i32 & 3 {
-        0 => CursorStyle::ResizeLeftRight,
-        1 => CursorStyle::ResizeUpLeftDownRight,
-        2 => CursorStyle::ResizeUpDown,
-        _ => CursorStyle::ResizeUpRightDownLeft,
-    }
 }
 
 fn paint(scenery: &Scenery, window: &mut Window) {
@@ -609,14 +687,20 @@ fn paint(scenery: &Scenery, window: &mut Window) {
         };
         window.paint_quad(fill(line, rgb(0xff4fa0)));
     }
+    let mut stroke = |frame: &[[f64; 2]; 4], width: Pixels| {
+        let mut path = PathBuilder::stroke(width);
+        path.add_polygon(&frame.map(|corner| view.to_window(corner)), true);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, rgb(SELECTION));
+        }
+    };
+    if let Some(hint) = &scenery.hint {
+        stroke(hint, px(1.0));
+    }
     let Some(outline) = &scenery.outline else {
         return;
     };
-    let mut path = PathBuilder::stroke(px(1.5));
-    path.add_polygon(&outline.frame.map(|corner| view.to_window(corner)), true);
-    if let Ok(path) = path.build() {
-        window.paint_path(path, rgb(SELECTION));
-    }
+    stroke(&outline.frame, px(1.5));
     let mut handle = |at: [f64; 2], side: Pixels, rounding: Pixels| {
         let center = view.to_window(at);
         let bounds = Bounds::centered_at(center, size(side, side));
@@ -654,8 +738,7 @@ impl Render for Canvas {
             move |_, scenery, window, cx| {
                 let Some(scenery) = scenery else { return };
                 paint(&scenery, window);
-                let cursor = painter.read(cx).cursor(scenery.outline.as_ref());
-                window.set_cursor_style(cursor, &scenery.hitbox);
+                painter.update(cx, |canvas, cx| canvas.paint_pointer(&scenery, window, cx));
                 Self::listen(&painter, &scenery.hitbox, window);
             },
         );
@@ -695,6 +778,28 @@ impl Render for Canvas {
                 canvas.key(cx, |editing| editing.nudge(by));
             }))
             .on_action(cx.listener(|canvas, _: &Cancel, window, cx| canvas.cancel(window, cx)))
+            .on_key_down(cx.listener(|canvas, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "space"
+                    && !event.keystroke.modifiers.modified()
+                    && canvas.gesture.is_none()
+                    && !event.is_held
+                {
+                    canvas.set_space(true, cx);
+                }
+            }))
+            .on_key_up(cx.listener(|canvas, event: &KeyUpEvent, _, cx| {
+                if event.keystroke.key == "space" {
+                    canvas.set_space(false, cx);
+                }
+            }))
+            .on_modifiers_changed(cx.listener(
+                |canvas, event: &ModifiersChangedEvent, window, cx| {
+                    if canvas.gesture.is_some() {
+                        canvas.moved_to = Some((window.mouse_position(), keys(event.modifiers)));
+                        canvas.follow(cx);
+                    }
+                },
+            ))
             .on_action(cx.listener(|canvas, _: &Closer, _, cx| canvas.zoom(1.0, None, cx)))
             .on_action(cx.listener(|canvas, _: &Farther, _, cx| canvas.zoom(-1.0, None, cx)))
             .on_action(cx.listener(|canvas, _: &Whole, _, cx| canvas.set_look(None, cx)))

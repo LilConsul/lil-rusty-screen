@@ -4171,6 +4171,7 @@ dependencies = [
  "lrs-lcd",
  "lrs-sensors",
  "lrs-theme",
+ "raw-window-handle",
  "rust-i18n",
  "toml_edit 0.25.22+spec-1.1.0",
  "ttf-parser",
