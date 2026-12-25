@@ -28,6 +28,7 @@ use crate::screen::view::{Look, View};
 use crate::storage::images::Fit;
 use crate::theme::catalog::{self, Item, for_sensor};
 use crate::theme::editing::Editing;
+use crate::theme::edits::Restack;
 use crate::ui::SELECTION;
 use crate::ui::state::{State, ask_for_picture};
 use crate::ui::style::{round, space};
@@ -42,6 +43,10 @@ actions!(
         SelectPrevious,
         Remove,
         Duplicate,
+        Forward,
+        Backward,
+        ToFront,
+        ToBack,
         Cancel,
         Closer,
         Farther,
@@ -68,6 +73,19 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl--", Farther, on),
         KeyBinding::new("ctrl-0", Whole, on),
     ]);
+    // Windows names a key by its letter in the current layout, here also the Ukrainian and the Russian.
+    for (key, with_ctrl) in [("[", "ctrl-["), ("х", "ctrl-х")] {
+        cx.bind_keys([
+            KeyBinding::new(key, ToBack, on),
+            KeyBinding::new(with_ctrl, Backward, on),
+        ]);
+    }
+    for (key, with_ctrl) in [("]", "ctrl-]"), ("ї", "ctrl-ї"), ("ъ", "ctrl-ъ")] {
+        cx.bind_keys([
+            KeyBinding::new(key, ToFront, on),
+            KeyBinding::new(with_ctrl, Forward, on),
+        ]);
+    }
     for (key, with_shift, [x, y]) in [
         ("left", "shift-left", [-1, 0]),
         ("right", "shift-right", [1, 0]),
@@ -657,6 +675,18 @@ impl Render for Canvas {
             }))
             .on_action(cx.listener(|canvas, _: &Duplicate, _, cx| {
                 canvas.key(cx, Editing::duplicate_selected);
+            }))
+            .on_action(cx.listener(|canvas, _: &Forward, _, cx| {
+                canvas.key(cx, |editing| editing.restack_selected(Restack::Forward));
+            }))
+            .on_action(cx.listener(|canvas, _: &Backward, _, cx| {
+                canvas.key(cx, |editing| editing.restack_selected(Restack::Back));
+            }))
+            .on_action(cx.listener(|canvas, _: &ToFront, _, cx| {
+                canvas.key(cx, |editing| editing.restack_selected(Restack::ToFront));
+            }))
+            .on_action(cx.listener(|canvas, _: &ToBack, _, cx| {
+                canvas.key(cx, |editing| editing.restack_selected(Restack::ToBack));
             }))
             .on_action(cx.listener(|canvas, &Nudge(by): &Nudge, _, cx| {
                 canvas.key(cx, |editing| editing.nudge(by));

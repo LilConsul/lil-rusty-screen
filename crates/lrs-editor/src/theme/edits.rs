@@ -7,6 +7,14 @@ use crate::screen::gesture::place;
 use crate::theme::document::{pair, pair_value};
 use crate::theme::editing::{Editing, Run};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restack {
+    Forward,
+    Back,
+    ToFront,
+    ToBack,
+}
+
 impl Editing {
     /// The next element, or the one before; also one that is covered or off the screen.
     pub fn select_next(&mut self, is_backwards: bool) {
@@ -50,13 +58,23 @@ impl Editing {
         }
     }
 
-    /// One step to the front or to the back.
-    pub fn restack_selected(&mut self, to_front: bool) {
-        let to = self.selected().and_then(|index| match to_front {
-            true => Some(index + 1).filter(|&to| to < self.document().len()),
-            false => index.checked_sub(1),
-        });
-        if let (Some(from), Some(to)) = (self.selected(), to)
+    pub fn restack_selected(&mut self, by: Restack) {
+        if let Some(from) = self.selected() {
+            let front = self.document().len() - 1;
+            let to = match by {
+                Restack::Forward => (from + 1).min(front),
+                Restack::Back => from.saturating_sub(1),
+                Restack::ToFront => front,
+                Restack::ToBack => 0,
+            };
+            self.restack(from, to);
+        }
+    }
+
+    /// Moves an element to the place `to` of the theme and selects it. The same place changes
+    /// nothing, not even the selection.
+    pub fn restack(&mut self, from: usize, to: usize) {
+        if from != to
             && self
                 .change(None, |document| document.move_to(from, to))
                 .is_ok()
@@ -161,16 +179,39 @@ mod tests {
         editing.select(Some(0));
         editing.duplicate_selected();
         assert_eq!((editing.selected(), at(&editing, 1)), (Some(1), [10, 10]));
-        editing.restack_selected(true);
-        editing.restack_selected(true);
+        editing.restack_selected(Restack::Forward);
+        editing.restack_selected(Restack::Forward);
         assert_eq!((editing.selected(), at(&editing, 3)), (Some(3), [10, 10]));
         let text = editing.document().text();
-        editing.restack_selected(true);
+        editing.restack_selected(Restack::Forward);
         assert_eq!(editing.document().text(), text);
         for _ in 0..5 {
-            editing.restack_selected(false);
+            editing.restack_selected(Restack::Back);
         }
         assert_eq!((editing.selected(), at(&editing, 0)), (Some(0), [10, 10]));
+    }
+
+    #[test]
+    fn an_element_goes_all_the_way() {
+        for from in 0..3_usize {
+            for (by, to) in [
+                (Restack::ToFront, 2),
+                (Restack::ToBack, 0),
+                (Restack::Forward, (from + 1).min(2)),
+                (Restack::Back, from.saturating_sub(1)),
+            ] {
+                let mut editing = open();
+                editing.select(Some(from));
+                let (start, place) = (editing.document().text(), at(&editing, from));
+                editing.restack_selected(by);
+                assert_eq!(editing.selected(), Some(to), "{from} {by:?}");
+                assert_eq!(at(&editing, to), place);
+                // No step at the front or the back.
+                assert_eq!(editing.can_undo(), from != to);
+                editing.undo();
+                assert_eq!(editing.document().text(), start);
+            }
+        }
     }
 
     #[test]

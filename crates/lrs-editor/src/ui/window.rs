@@ -663,6 +663,38 @@ pub(crate) mod tests {
     }
 
     #[gpui_kit::test]
+    async fn brackets_restack_the_selected_element(cx: &mut TestAppContext) {
+        let rig = Rig::open(&[BOX, EMPTY, FAR].concat(), cx).await;
+        rig.edit(cx, |editing| editing.select(Some(0)));
+        // Ukrainian and Russian layouts have letters on these keys.
+        for (key, place) in [
+            ("ctrl-]", 1),
+            ("]", 2),
+            ("ctrl-[", 1),
+            ("[", 0),
+            ("ctrl-ї", 1),
+            ("ї", 2),
+            ("ctrl-х", 1),
+            ("х", 0),
+            ("ctrl-ъ", 1),
+            ("ъ", 2),
+        ] {
+            rig.act(cx, |_, window, cx| window.press(key, cx));
+            let selected = rig.read(cx, |editing| editing.selected());
+            assert_eq!(selected, Some(place), "{key}");
+            assert_eq!(rig.at(place, cx), [100, 100], "{key}");
+        }
+        let text = rig.text(cx);
+        rig.act(cx, |_, window, cx| {
+            window.click("search", cx);
+            for key in ["[", "ctrl-[", "х", "ctrl-ї"] {
+                window.press(key, cx);
+            }
+        });
+        assert_eq!(rig.text(cx), text);
+    }
+
+    #[gpui_kit::test]
     async fn keys_act_on_the_canvas_after_a_click_in_the_panels(cx: &mut TestAppContext) {
         let rig = Rig::open(BOX, cx).await;
         rig.act(cx, |_, window, cx| window.press("tab", cx));
