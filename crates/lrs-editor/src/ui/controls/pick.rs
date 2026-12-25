@@ -101,7 +101,8 @@ impl Pick {
         }
         let row = position(&self.choices).map(|row| IndexPath::default().row(row));
         self.select.update(cx, |select, cx| {
-            if select.selected_index(cx) != row {
+            // Not its index: that is the highlighted row while the list is open.
+            if select.selected_value() != Some(&value) {
                 select.set_selected_index(row, window, cx);
             }
         });
