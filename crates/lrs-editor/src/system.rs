@@ -3,9 +3,11 @@
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
 };
-use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    CreateEventW, INFINITE, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE, SetEvent, WaitForSingleObject,
+};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
-use windows::core::PCWSTR;
+use windows::core::{HSTRING, PCWSTR};
 
 /// Whether this is the only editor in this Windows session. Otherwise the first one is asked to
 /// come to the front: it runs `show`, on a thread of its own.
@@ -42,14 +44,31 @@ fn first(name: PCWSTR, show: impl Fn() + Send + 'static) -> bool {
     true
 }
 
+/// Whether some program holds the mutex.
+pub fn has_mutex(name: &str) -> bool {
+    let name = HSTRING::from(name);
+    // SAFETY: `name` is valid, and the handle is closed once.
+    unsafe {
+        let mutex = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name);
+        mutex.map(|mutex| CloseHandle(mutex)).is_ok()
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use windows::core::HSTRING;
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::core::Owned;
 
     use super::*;
+
+    /// Until the result is dropped.
+    pub fn hold_mutex(name: &str) -> Owned<HANDLE> {
+        // SAFETY: the name is valid, and only `Owned` closes the handle.
+        unsafe { Owned::new(CreateMutexW(None, false, &HSTRING::from(name)).unwrap()) }
+    }
 
     #[test]
     fn a_second_start_calls_the_first() {

@@ -1,6 +1,19 @@
 //! The theme editor. This is the only crate that knows GPUI.
 
+pub mod catalog;
+pub mod document;
+pub mod editing;
+pub mod edits;
+pub mod files;
+pub mod fonts;
+pub mod geometry;
+pub mod gesture;
 pub mod i18n;
+pub mod images;
+pub mod label;
+pub mod link;
+pub mod picture;
+pub mod settings;
 pub mod system;
 pub mod ui;
 
@@ -34,8 +47,64 @@ impl Options {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use lrs_sensors::{Group, GroupKind, Kind, Sensor, Snapshot, Value};
+    use lrs_theme::ElementKind;
+
     use super::*;
+
+    /// An empty folder, removed at the end.
+    pub struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        pub fn new(name: &str) -> Self {
+            let name = format!("lrs-editor-{}-{name}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        pub fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    pub fn kind(kinds: &'static [ElementKind], key: &str) -> &'static ElementKind {
+        kinds.iter().find(|kind| kind.key == key).unwrap()
+    }
+
+    /// An upright black theme with `elements` as TOML.
+    pub fn theme_text(elements: &str) -> String {
+        format!("name = \"Test\"\nsize = [320, 480]\nbackground = \"#000000\"\n{elements}")
+    }
+
+    /// Of one sensor with the full id `id`.
+    pub fn snapshot(id: &str, value: f64) -> Snapshot {
+        let (group, sensor) = id.split_once('/').unwrap();
+        let sensor = Sensor {
+            id: sensor.into(),
+            name: sensor.into(),
+            kind: Kind::Load,
+            value: Some(Value::Number(value)),
+        };
+        let group = Group {
+            id: group.into(),
+            kind: GroupKind::Cpu,
+            name: group.into(),
+            sensors: vec![sensor],
+        };
+        Snapshot {
+            groups: vec![group],
+            diagnostics: Vec::new(),
+        }
+    }
 
     #[test]
     fn arguments() {

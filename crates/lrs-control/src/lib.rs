@@ -7,6 +7,9 @@ mod paths;
 mod pipe;
 mod server;
 
+/// Held by the monitor while it runs: one in each Windows session.
+pub const MONITOR_MUTEX: &str = r"Local\lil-rusty-screen-monitor";
+
 pub use client::{Client, Event, RequestError};
 pub use config::{Config, ConfigError, Loaded, OffWhen};
 pub use message::{

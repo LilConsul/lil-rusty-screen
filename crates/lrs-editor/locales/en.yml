@@ -1,3 +1,57 @@
 _version: 1
-window:
-  title: "lil-rusty-screen editor"
+
+window.title: "lil-rusty-screen editor"
+
+bar.undo: "Undo (Ctrl+Z)"
+bar.redo: "Redo (Ctrl+Y)"
+bar.reset: "Reset"
+bar.reset-tooltip: "Draw the whole display again"
+bar.save: "Save"
+bar.save-tooltip: "Save the theme (Ctrl+S)"
+bar.show: "Show on display"
+
+library.elements: "Elements"
+library.sensors: "Sensors"
+library.search: "Search sensors"
+library.nothing-found: "No such sensor"
+library.cost: "+%{megabytes} MB"
+
+properties.theme: "Theme"
+properties.sensors: "Insert a sensor"
+properties.each-corner: "Each corner on its own"
+properties.own-size: "Original size"
+properties.forward: "Bring forward"
+properties.back: "Send back"
+properties.duplicate: "Duplicate (Ctrl+D)"
+properties.delete: "Delete (Del)"
+properties.turn-into: "Turn into"
+properties.choose-picture: "Choose a picture"
+
+field.no-number: "This is not a number"
+field.no-toml: "This is not a TOML value"
+
+files.gone: "The theme's file is gone. Save to write it again."
+files.changed: "Another program changed this theme"
+files.changed-detail: "You have changes that are not saved."
+files.load: "Load the file"
+files.keep: "Keep my version"
+
+close.question: "Save the changes?"
+close.detail: "They are lost otherwise."
+close.save: "Save"
+close.discard: "Don't save"
+close.cancel: "Cancel"
+
+image.too-large: "%{width}x%{height} pixels are too many"
+
+display.up-to-date: "The display is up to date"
+display.older: "The display shows an older version"
+display.not-shown: "Not on the display"
+display.sending: "Sending to the display"
+display.dark: "The display is off"
+display.not-running: "The monitor is not running"
+display.changing: "One moment"
+display.other-folder: "The monitor runs with other settings"
+display.other-version: "The monitor has another version: %{version}"
+display.no-start: "The monitor did not start"
+display.no-end: "The old monitor does not end"

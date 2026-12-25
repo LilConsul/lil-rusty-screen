@@ -1,5 +1,10 @@
 //! The views. They draw the state and pass events to it.
 
+pub mod canvas;
+pub mod controls;
+pub mod library;
+pub mod properties;
+pub mod state;
 pub mod window;
 
 use async_channel::Receiver;
@@ -9,6 +14,7 @@ use gpui_kit::{App, Bounds, Hsla, Pixels, Size, WindowBounds, WindowOptions, px,
 use rust_i18n::t;
 
 use crate::Options;
+use crate::link::Target;
 use window::EditorWindow;
 
 pub const SMALLEST: Size<Pixels> = size(px(900.0), px(620.0));
@@ -21,6 +27,8 @@ pub const SELECTION: u32 = 0x57a6ff;
 /// Call once before the first window opens.
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    canvas::init(cx);
+    window::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {
         let color = |hex: u32| Hsla::from(rgb(hex));
@@ -80,8 +88,21 @@ pub fn open(options: Options, asked_to_show: Receiver<()>, cx: &mut App) {
     if let Some(bar) = &mut window.titlebar {
         bar.title = Some(t!("window.title").into());
     }
+    let theme = state::open_active(&options.paths);
+    let ping = state::load_config(&options.paths)
+        .ok()
+        .and_then(|config| config.ping);
     let opened = gpui_kit::open_window(window, cx, move |window, cx| {
-        cx.new(|cx| EditorWindow::new(&options, window, cx))
+        let view = cx.new(|cx| EditorWindow::new(theme, window, cx));
+        let state = view.read(cx).state().clone();
+        state.update(cx, |state, cx| {
+            state.read_sensors(ping, options.fake, cx);
+            state.read_fonts(cx);
+            state.use_files(options.paths.clone());
+            state.connect(Target::of(options.paths, options.fake), cx);
+        });
+        view.update(cx, |view, cx| view.watch_files(window, cx));
+        view
     });
     cx.spawn(async move |cx| {
         let window = match opened.await {

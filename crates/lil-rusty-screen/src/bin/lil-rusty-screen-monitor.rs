@@ -9,14 +9,14 @@ use lil_rusty_screen::control::Control;
 use lil_rusty_screen::monitor::Monitor;
 use lil_rusty_screen::show::Show;
 use lil_rusty_screen::{RECONNECT, log, session, setup, stop, tray, watch};
-use lrs_control::{Paths, Server};
+use lrs_control::{MONITOR_MUTEX, Paths, Server};
 use lrs_sensors::Sensors;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
-use windows::core::w;
+use windows::core::HSTRING;
 
 const USAGE: &str = "\
 Usage: lil-rusty-screen-monitor [--data <folder>] [--fake]
@@ -115,7 +115,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<(Paths, bool), String
 fn is_running() -> bool {
     // SAFETY: the name is valid, and nothing comes between the two calls.
     unsafe {
-        CreateMutexW(None, false, w!("Local\\lil-rusty-screen-monitor")).is_ok()
+        CreateMutexW(None, false, &HSTRING::from(MONITOR_MUTEX)).is_ok()
             && GetLastError() == ERROR_ALREADY_EXISTS
     }
 }
