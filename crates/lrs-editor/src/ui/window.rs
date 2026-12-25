@@ -64,9 +64,10 @@ impl EditorWindow {
     ) -> Self {
         let state = cx.new(|_| State::new(theme));
         let canvas = cx.new(|cx| Canvas::new(state.clone(), cx));
-        let library = cx.new(|cx| Library::new(state.clone(), window, cx));
+        let focus = canvas.read(cx).focus_handle(cx);
+        let library = cx.new(|cx| Library::new(state.clone(), focus.clone(), window, cx));
         let properties = cx.new(|cx| Properties::new(state.clone(), window, cx));
-        window.focus(&canvas.read(cx).focus_handle(cx), cx);
+        window.focus(&focus, cx);
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let may_close = view.update(cx, |this, cx| this.may_close(window, cx));
@@ -521,9 +522,9 @@ pub(crate) mod tests {
     }
 
     pub const BOX: &str = "[[element]]\ntype = \"rectangle\"\nat = [100, 100]\nsize = [100, 80]\ncolor = \"#ffffff\"\n";
-    const FAR: &str =
+    pub const FAR: &str =
         "[[element]]\ntype = \"rectangle\"\nat = [-500, 0]\nsize = [10, 10]\ncolor = \"#ffffff\"\n";
-    const EMPTY: &str = "[[element]]\ntype = \"text\"\ntext = \"\"\nat = [5, 5]\nfont = \"segoeui.ttf\"\nfont_size = 20\ncolor = \"#ffffff\"\n";
+    pub const EMPTY: &str = "[[element]]\ntype = \"text\"\ntext = \"\"\nat = [5, 5]\nfont = \"segoeui.ttf\"\nfont_size = 20\ncolor = \"#ffffff\"\n";
 
     #[gpui_kit::test]
     async fn the_window_shows_the_editor(cx: &mut TestAppContext) {
