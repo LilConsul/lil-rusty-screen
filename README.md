@@ -71,6 +71,10 @@ or press `Ctrl+]` and `Ctrl+[`, and `]` and `[` for all the way. *Show on displa
 `lil-rusty-screen-monitor` without saving it, and starts that if needed; *Reset* draws the whole
 display again. Saving keeps the comments in `theme.toml`.
 
+*Themes* makes, copies, renames and deletes themes, and picks the one for the display. *Settings*
+changes `config.toml` and applies it at once; there you also start or stop the monitor, and let it start
+with Windows.
+
 ## Display
 
 The supported display is the Turing Smart Screen 3.5" revision A. Only one program can use it at

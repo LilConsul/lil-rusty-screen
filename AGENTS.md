@@ -23,7 +23,8 @@ opens it too, so ask the owner before you run them.
 owner's settings.
 
 `just editor --data target/data --fake` opens the theme editor until its window is closed. It never opens
-the port itself, but its *Show on display* starts the monitor, which does.
+the port itself, but *Show on display*, *Use on display* and *Start* start the monitor, which does.
+*Start with Windows* puts a command with this `--data` into the registry.
 
 `just channel status` (or `draft <theme folder>`, `redraw`, `stop`) talks to a monitor that is already
 running, so it changes what the display shows. Give it the same `--data`.
@@ -56,18 +57,19 @@ running, so it changes what the display shows. Give it the same `--data`.
     (`geometry.rs`), drags (`gesture.rs`) and the picture (`picture.rs`).
   - `storage/`: themes, pictures and `config.toml` on the disk.
   - `monitor/`: the connection to the monitor (`link.rs`) and what the user reads about it (`label.rs`).
-  - `system/`: what comes from Windows, such as fonts.
-  - `ui/`: the views: `window.rs`, its parts in `panels/`, the property fields in `controls/`, and
-    `state.rs`, which they share. The other folders hold the logic and work without a window.
+  - `system/`: what comes from Windows: fonts, pointers, the recycle bin, starting with Windows.
+  - `ui/`: the views: `window.rs`, the parts of the editor in `panels/`, the other pages in `pages/`,
+    the fields in `controls/`, and `state.rs`, which they share. The other folders hold the logic and
+    work without a window.
 
   It never names an element kind, a sensor or a display model: they come from the core with their
   properties, and anything unknown gets a text field. For a new `Control`, add a file in
   `src/ui/controls/` and a branch in `build`. Texts go through `t!` with their key in
-  `locales/en.yml`; a language is one more file there, but nothing chooses one yet. Icons are listed
-  in `src/ui/icons.rs`. A pointer that Windows or GPUI lacks is in `src/screen/pointer.rs` and drawn
-  in `src/system/pointers/drawing.rs`; a view asks for it through `src/ui/pointers.rs` while it is
-  painted. Distances and corners come only from `src/ui/style.rs` (`space::S`, `round::S`); a test
-  finds others.
+  `locales/en.yml`; a language is one more file there, and the *Settings* page lists it by itself.
+  Icons are listed in `src/ui/icons.rs`. A pointer that Windows or GPUI lacks is in
+  `src/screen/pointer.rs` and drawn in `src/system/pointers/drawing.rs`; a view asks for it through
+  `src/ui/pointers.rs` while it is painted. Distances and corners come only from `src/ui/style.rs`
+  (`space::S`, `round::S`); a test finds others.
 - `themes/`: one folder per theme, each with a `theme.toml`.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
   `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.
