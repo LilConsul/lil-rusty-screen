@@ -124,12 +124,18 @@ impl Library {
     ) -> Stateful<Div> {
         let picked = item.clone();
         let hover = cx.theme().secondary_hover;
+        let library = cx.entity();
         div()
             .id(id.into())
             .rounded(round::S)
             .cursor_grab()
             .hover(move |style| style.bg(hover))
-            .on_drag(item, move |_, _, _, cx| cx.new(|_| Ghost(name.clone())))
+            .on_drag(item, move |_, _, window, cx| {
+                // For Escape.
+                let canvas = library.read(cx).canvas.clone();
+                window.focus(&canvas, cx);
+                cx.new(|_| Ghost(name.clone()))
+            })
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Picked(picked.clone()))))
     }
 

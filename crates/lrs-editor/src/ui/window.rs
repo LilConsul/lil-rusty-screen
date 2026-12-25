@@ -581,6 +581,33 @@ pub(crate) mod tests {
     }
 
     #[gpui_kit::test]
+    async fn escape_ends_the_drag_of_a_found_sensor(cx: &mut TestAppContext) {
+        let rig = Rig::open("", cx).await;
+        let to = rig.on_screen([200.0, 300.0], cx);
+        rig.act(cx, |view, _, cx| {
+            let state = view.read(cx).state().clone();
+            let values = snapshot("cpu/load/total", 12.0);
+            state.update(cx, |state, cx| state.set_values(values, Vec::new(), cx));
+        });
+        rig.act(cx, |_, window, cx| {
+            window.click("search", cx);
+            window.input("load", cx);
+        });
+        rig.act(cx, |_, window, cx| {
+            let from = window.find("sensor-cpu/load/total").bounds().center();
+            window.pointer_down(from, MouseButton::Left, cx);
+            window.pointer_move(from + point(px(9.0), px(0.0)), Some(MouseButton::Left), cx);
+            window.pointer_move(to, Some(MouseButton::Left), cx);
+        });
+        rig.act(cx, |_, window, cx| window.press("escape", cx));
+        rig.act(cx, |_, window, cx| {
+            window.pointer_up(to, MouseButton::Left, cx);
+            assert!(window.try_find("sensor-cpu/load/total").is_some());
+        });
+        assert_eq!(rig.text(cx), theme_text(""));
+    }
+
+    #[gpui_kit::test]
     async fn dropping_beside_the_screen_adds_nothing(cx: &mut TestAppContext) {
         let rig = Rig::open("", cx).await;
         let beside = rig.on_screen([-15.0, 300.0], cx);

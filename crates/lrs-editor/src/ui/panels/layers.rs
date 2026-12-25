@@ -20,6 +20,8 @@ pub const ROW_HEIGHT: Pixels = px(28.0);
 /// So near its edge, the list scrolls during a drag, by so much per frame.
 const EDGE: Pixels = px(20.0);
 const CREEP: Pixels = px(6.0);
+/// The height of the line that shows where a layer would land.
+const LINE: Pixels = px(2.0);
 
 pub struct Layers {
     state: Entity<State>,
@@ -225,15 +227,16 @@ impl Render for Layers {
             self.dragged = None;
         }
         let line = self.landing(window, cx).map(|Landing { gap, .. }| {
-            let y = ROW_HEIGHT * gap as f32 + self.scroll.offset().y - px(1.0);
+            let y = ROW_HEIGHT * gap as f32 + self.scroll.offset().y - LINE / 2.0;
+            let lowest = self.scroll.bounds().size.height - LINE;
             div()
                 .id("drop-line")
                 .test_support()
                 .absolute()
                 .left(space::M)
                 .right(space::M)
-                .top(y.max(px(0.0)))
-                .h(px(2.0))
+                .top(y.min(lowest).max(px(0.0)))
+                .h(LINE)
                 .bg(rgb(SELECTION))
         });
         let rows = self.state.read(cx).editing().map(rows).unwrap_or_default();
@@ -451,6 +454,26 @@ mod tests {
         assert!((shown.center().y - top).abs() <= px(2.0), "{shown:?}");
         release(&rig, to, cx);
         assert!(line(&rig, cx).is_none());
+    }
+
+    #[gpui_kit::test]
+    async fn the_line_stays_inside_a_scrolled_list(cx: &mut TestAppContext) {
+        let rig = Rig::open(&BOX.repeat(60), cx).await;
+        open_layers(&rig, cx);
+        rig.act(cx, |_, window, cx| {
+            window.scroll(
+                "layers",
+                ScrollDelta::Pixels(point(px(0.0), px(-9000.0))),
+                cx,
+            );
+        });
+        let list = bounds(&rig, "layers".into(), cx);
+        let to = on_row(&rig, 0, 0.8, cx);
+        hold(&rig, 3, to, cx);
+        let shown = line(&rig, cx).unwrap();
+        assert!(shown.bottom() <= list.bottom(), "{shown:?} {list:?}");
+        release(&rig, to, cx);
+        assert_eq!(selected(&rig, cx), Some(0));
     }
 
     #[gpui_kit::test]
