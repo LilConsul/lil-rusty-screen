@@ -478,6 +478,9 @@ impl EditorWindow {
                 .icon(Icon::empty().path(icon))
                 .tooltip(tooltip)
         };
+        // The bar is the caption, where Windows moves the window and keeps the release of the mouse
+        // button. The buttons are cut out of it.
+        let buttons = || div().occlude().flex().items_center().gap(space::S);
         div()
             .flex_1()
             .min_w_0()
@@ -485,48 +488,58 @@ impl EditorWindow {
             .flex()
             .items_center()
             .gap(space::S)
-            .children(self.tabs(cx))
-            .when(self.page == Page::Editor, |bar| {
-                bar.child(
-                    button("undo", "icons/undo-2.svg", t!("bar.undo").into_owned())
-                        .disabled(!can_undo)
-                        .on_click(cx.listener(|this, _, _, cx| this.step(Editing::undo, cx))),
-                )
-                .child(
-                    button("redo", "icons/redo-2.svg", t!("bar.redo").into_owned())
-                        .disabled(!can_redo)
-                        .on_click(cx.listener(|this, _, _, cx| this.step(Editing::redo, cx))),
-                )
-            })
+            .child(
+                buttons()
+                    .children(self.tabs(cx))
+                    .when(self.page == Page::Editor, |bar| {
+                        bar.child(
+                            button("undo", "icons/undo-2.svg", t!("bar.undo").into_owned())
+                                .disabled(!can_undo)
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.step(Editing::undo, cx)),
+                                ),
+                        )
+                        .child(
+                            button("redo", "icons/redo-2.svg", t!("bar.redo").into_owned())
+                                .disabled(!can_redo)
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.step(Editing::redo, cx)),
+                                ),
+                        )
+                    }),
+            )
             .child(div().flex_1())
             .child(status)
             .child(
-                Button::new("reset")
-                    .small()
-                    .label(t!("bar.reset").into_owned())
-                    .tooltip(t!("bar.reset-tooltip").into_owned())
-                    .disabled(!is_connected)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.state.read(cx).send(Order::Redraw);
-                    })),
-            )
-            .child(
-                Button::new("save")
-                    .small()
-                    .label(t!("bar.save").into_owned())
-                    .tooltip(t!("bar.save-tooltip").into_owned())
-                    .disabled(is_saved)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.save(window, cx);
-                    })),
-            )
-            .child(
-                Button::new("show")
-                    .small()
-                    .primary()
-                    .label(t!("bar.show").into_owned())
-                    .disabled(!has_theme)
-                    .on_click(cx.listener(|this, _, _, cx| this.show_on_display(cx))),
+                buttons()
+                    .child(
+                        Button::new("reset")
+                            .small()
+                            .label(t!("bar.reset").into_owned())
+                            .tooltip(t!("bar.reset-tooltip").into_owned())
+                            .disabled(!is_connected)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.state.read(cx).send(Order::Redraw);
+                            })),
+                    )
+                    .child(
+                        Button::new("save")
+                            .small()
+                            .label(t!("bar.save").into_owned())
+                            .tooltip(t!("bar.save-tooltip").into_owned())
+                            .disabled(is_saved)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.save(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("show")
+                            .small()
+                            .primary()
+                            .label(t!("bar.show").into_owned())
+                            .disabled(!has_theme)
+                            .on_click(cx.listener(|this, _, _, cx| this.show_on_display(cx))),
+                    ),
             )
     }
 }
@@ -1406,5 +1419,21 @@ pub(crate) mod tests {
         }
         let place = view.to_window([1.0, 0.0]) - view.to_window([0.0, 0.0]);
         assert!(place.x >= px(1.0) && place == point(place.x, px(0.0)));
+    }
+
+    #[gpui_kit::test]
+    async fn the_buttons_in_the_title_bar_do_not_move_the_window(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        // The space between two buttons shows whether they lie in the caption; moving the window is
+        // a panic in tests.
+        for id in ["page-editor", "page-themes", "save"] {
+            let button = rig.act(cx, |_, window, _| window.find(id).bounds());
+            let at = point(button.right() + px(2.0), button.center().y);
+            let mut cx = VisualTestContext::from_window(rig.window, cx);
+            let (button, modifiers) = (MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_down(at, button, modifiers);
+            cx.simulate_mouse_move(at + point(px(1.0), px(0.0)), Some(button), modifiers);
+            cx.simulate_mouse_up(at, button, modifiers);
+        }
     }
 }
