@@ -8,7 +8,7 @@ use lrs_theme::{ANIMATION, Assets, ElementKind, Scene, Theme, ThemeError, system
 
 use crate::document::Document;
 
-/// Steps that can be undone. Each keeps the whole text, a few KB.
+/// Steps that can be undone.
 const STEPS: usize = 200;
 
 pub struct Editing {
@@ -28,9 +28,9 @@ pub struct Editing {
     run: Option<Run>,
 }
 
-#[derive(Clone)]
 struct Step {
-    document: Document,
+    /// A few KB, while a parsed document takes 2 MB.
+    text: String,
     selected: Option<usize>,
 }
 
@@ -105,17 +105,18 @@ impl Editing {
     ) -> Result<T, ThemeError> {
         let mut document = self.document.clone();
         let result = edit(&mut document);
-        if document.text() == self.document.text() {
+        let [before, after] = [&self.document, &document].map(Document::text);
+        if after == before {
             return Ok(result);
         }
-        self.show(&document.text())?;
-        let before = std::mem::replace(&mut self.document, document);
+        self.show(&after)?;
+        self.document = document;
         if run.is_none() || run != self.run {
             if self.undo.len() == STEPS {
                 self.undo.remove(0);
             }
             self.undo.push(Step {
-                document: before,
+                text: before,
                 selected: self.selected,
             });
         }
@@ -134,10 +135,9 @@ impl Editing {
     pub fn end_run(&mut self) {
         let is_run = self.run.take().is_some();
         // A drag that came back to its start is no step.
-        let text = |document: &Document| document.text();
         if is_run
             && let Some(step) = self.undo.last()
-            && text(&step.document) == text(&self.document)
+            && step.text == self.document.text()
         {
             self.undo.pop();
         }
@@ -189,9 +189,10 @@ impl Editing {
 
     /// Returns the state it replaced; `None` if `step` does not load any more.
     fn restore(&mut self, step: &Step) -> Option<Step> {
-        self.show(&step.document.text()).ok()?;
+        self.show(&step.text).ok()?;
+        let document = Document::parse(&step.text, self.kinds).expect("the theme loads");
         Some(Step {
-            document: std::mem::replace(&mut self.document, step.document.clone()),
+            text: std::mem::replace(&mut self.document, document).text(),
             selected: std::mem::replace(&mut self.selected, step.selected),
         })
     }
