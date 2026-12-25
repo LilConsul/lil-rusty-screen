@@ -46,7 +46,7 @@ pub fn build(
     window: &mut Window,
     cx: &mut App,
 ) -> Built {
-    let Setting { key, change, .. } = setting;
+    let Setting { key, state, change } = setting;
     let view = cx.new(|cx| {
         let select = cx.new(|cx| {
             let is_long = choices.len() > MANY;
@@ -61,7 +61,9 @@ pub fn build(
             let SelectEvent::Confirm(Some(value)) = event else {
                 return;
             };
-            let _ = change(Value::from(value.as_str()), window, cx);
+            if let Err(problem) = change(Value::from(value.as_str()), window, cx) {
+                state.update(cx, |state, cx| state.tell(problem, cx));
+            }
         };
         let mut pick = Pick {
             key,

@@ -190,6 +190,8 @@ impl EditorWindow {
             cx,
             move |this, answer, window, cx| {
                 // The settings may have changed while the question was open.
+                this.state
+                    .update(cx, |state, cx| state.look_at_settings(cx));
                 if answer == 0 && !is_active(this.state.read(cx), &folder) {
                     this.recycle_theme(folder, window, cx);
                 }
@@ -216,12 +218,18 @@ impl EditorWindow {
             let result = recycling.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.is_asking = false;
-                this.state.update(cx, |state, cx| match result {
-                    Ok(()) if state.open_folder() == Some(&folder) => state.open_active(cx),
+                let state = this.state.clone();
+                match result {
+                    Ok(()) if state.read(cx).open_folder() == Some(&folder) => {
+                        state.update(cx, |state, cx| state.open_active(cx));
+                        this.canvas.update(cx, |canvas, cx| canvas.reset(cx));
+                    }
                     Ok(()) => {}
-                    Err(error) => state.tell(format!("{}: {error}", path.display()), cx),
-                });
-                this.canvas.update(cx, |canvas, cx| canvas.reset(cx));
+                    Err(error) => {
+                        let problem = format!("{}: {error}", path.display());
+                        state.update(cx, |state, cx| state.tell(problem, cx));
+                    }
+                }
                 if this.page == Page::Themes {
                     this.themes.update(cx, |themes, cx| themes.show(window, cx));
                 }
@@ -604,7 +612,10 @@ impl Render for EditorWindow {
         let theme = cx.theme();
         div()
             .key_context(CONTEXT)
-            .track_focus(&self.focus)
+            // On the editor page, a click beside the fields would take the keys from the canvas.
+            .when(self.page != Page::Editor, |root| {
+                root.track_focus(&self.focus)
+            })
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.step(Editing::undo, cx)))
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.step(Editing::redo, cx)))
             .on_action(cx.listener(|this, _: &Save, window, cx| {
@@ -931,6 +942,15 @@ pub(crate) mod tests {
         let [x, y] = rig.at(1, cx);
         rig.act(cx, |_, window, cx| window.press("right", cx));
         assert_eq!(rig.at(1, cx), [x + 1, y]);
+
+        // Nothing there takes the keys.
+        rig.act(cx, |_, window, cx| {
+            let place = window.find("properties").bounds().size;
+            let corner = point(place.width - px(2.0), place.height - px(2.0));
+            window.click_at("properties", corner, cx);
+        });
+        rig.act(cx, |_, window, cx| window.press("right", cx));
+        assert_eq!(rig.at(1, cx), [x + 2, y]);
 
         rig.act(cx, |_, window, cx| window.click("search", cx));
         rig.act(cx, |_, window, cx| window.click("kind-text", cx));

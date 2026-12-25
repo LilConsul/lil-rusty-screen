@@ -57,6 +57,7 @@ themes.delete: "Delete"
 themes.delete-active: "The theme in use cannot be deleted"
 themes.delete-question: "Delete the theme “%{name}”?"
 themes.delete-detail: "It goes to the recycle bin."
+themes.no-bin: "This drive has no recycle bin, so the folder stays"
 
 settings.general: "General"
 settings.monitor: "Monitor"

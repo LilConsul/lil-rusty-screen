@@ -785,4 +785,19 @@ mod tests {
         desk.click("page-settings", cx);
         assert!(!desk.sees_setting("autostart", cx));
     }
+
+    #[gpui_kit::test]
+    async fn a_choice_that_is_not_written_says_why(cx: &mut TestAppContext) {
+        let desk = Desk::open("failed-choice", cx).await;
+        desk.click("page-settings", cx);
+        let broken = "theme = \"a\"\nbright = = 1\n";
+        std::fs::write(desk.paths.config(), broken).unwrap();
+        desk.click(MODEL, cx);
+        desk.rig.act(cx, |_, window, cx| {
+            window.press("down", cx);
+            window.press("enter", cx);
+        });
+        assert!(desk.has_notice(cx));
+        assert_eq!(desk.config_text(), broken);
+    }
 }

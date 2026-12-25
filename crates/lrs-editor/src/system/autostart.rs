@@ -38,7 +38,10 @@ impl Autostart {
         let program = std::env::current_exe().unwrap_or_default();
         let mut command = format!("\"{}\"", program.with_file_name(MONITOR).display());
         if Paths::user().is_ok_and(|user| user.root() != paths.root()) {
-            command += &format!(" --data \"{}\"", paths.root().display());
+            let root = paths.root().display().to_string();
+            // Before a quote, two of them stand for one.
+            let end = root.len() - root.trim_end_matches('\\').len();
+            command += &format!(" --data \"{root}{}\"", "\\".repeat(end));
         }
         Self {
             key: r"Software\Microsoft\Windows\CurrentVersion".into(),
@@ -217,6 +220,11 @@ mod tests {
             command.ends_with(&format!("{MONITOR}\" --data \"C:\\my data\"")),
             "{command}"
         );
+        // A single one before the quote would be read as a part of the name.
+        for (folder, written) in [(r"C:\data\", r"C:\data\\"), (r"D:\", r"D:\\")] {
+            let command = Autostart::of(&Paths::at(folder)).command;
+            assert!(command.ends_with(&format!(" \"{written}\"")), "{command}");
+        }
         if let Ok(user) = Paths::user() {
             let command = Autostart::of(&user).command;
             assert!(command.ends_with(&format!("{MONITOR}\"")), "{command}");

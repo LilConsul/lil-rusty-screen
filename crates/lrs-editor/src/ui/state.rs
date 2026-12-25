@@ -211,7 +211,10 @@ impl State {
             return self.tell(problem, cx);
         }
         self.end_draft();
-        if self.news.connection == Connection::NotRunning {
+        if matches!(
+            self.news.connection,
+            Connection::NotRunning | Connection::Failed(_)
+        ) {
             self.send(Order::Start);
         }
     }
@@ -326,7 +329,7 @@ impl State {
         cx.notify();
     }
 
-    /// Whether the theme is written now. One that the display shows as a draft becomes the theme
+    /// Whether everything is written now. A theme that the display shows as a draft becomes the theme
     /// in the settings, or an older one would take its place there.
     pub fn save(&mut self, cx: &mut Context<Self>) -> bool {
         cx.notify();
@@ -346,7 +349,10 @@ impl State {
         if self.news.sent.is_some() {
             match self.make_active() {
                 Ok(()) => self.send(Order::ShowSaved),
-                Err(error) => self.tell(error, cx),
+                Err(error) => {
+                    self.tell(error, cx);
+                    return false;
+                }
             }
         }
         true
@@ -362,11 +368,18 @@ impl State {
         }
     }
 
-    /// Looks whether another program changed the theme. Returns what only the user can decide.
-    pub fn look_at_files(&mut self, is_saving: bool, cx: &mut Context<Self>) -> Option<Theirs> {
-        if self.files.as_mut()?.settings.reload() {
+    /// Looks whether another program changed the settings.
+    pub fn look_at_settings(&mut self, cx: &mut Context<Self>) {
+        if let Some(files) = &mut self.files
+            && files.settings.reload()
+        {
             self.follow_settings(cx);
         }
+    }
+
+    /// Looks whether another program changed the theme. Returns what only the user can decide.
+    pub fn look_at_files(&mut self, is_saving: bool, cx: &mut Context<Self>) -> Option<Theirs> {
+        self.look_at_settings(cx);
         let files = self.files.as_mut()?;
         let editing = match &mut self.theme {
             Ok(editing) => editing,

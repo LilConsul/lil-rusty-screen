@@ -920,7 +920,7 @@ mod tests {
         // Another program makes it the active one while the question is open.
         desk.press("delete-b", cx);
         fs::write(desk.paths.config(), "theme = \"B\"\n").unwrap();
-        desk.state(cx, |state, cx| state.look_at_files(false, cx));
+        desk.look(cx);
         cx.simulate_prompt_answer("Delete");
         cx.run_until_parked();
         assert_eq!(desk.folders(), ["a", "b"]);
@@ -1063,6 +1063,11 @@ mod tests {
                 Connection::NotRunning,
                 vec![Order::ShowSaved, Order::Start],
             ),
+            (
+                "use-a",
+                Connection::Failed("no".into()),
+                vec![Order::ShowSaved, Order::Start],
+            ),
         ] {
             let sent = sent.clone();
             desk.state(cx, |state, cx| {
@@ -1090,5 +1095,44 @@ mod tests {
         desk.rig.act(cx, |_, window, cx| window.press("ctrl-s", cx));
         assert!(cx.has_pending_prompt());
         assert_eq!(desk.on_disk(), theirs.replace("Test", "Other"));
+    }
+
+    #[gpui_kit::test]
+    async fn deleting_another_theme_leaves_the_view_alone(cx: &mut TestAppContext) {
+        let desk = Desk::open("delete-other", cx).await;
+        desk.delete_for_good(cx);
+        let view = |cx: &mut TestAppContext| {
+            cx.update(|cx| desk.rig.view.read(cx).canvas().read(cx).view().unwrap())
+        };
+        desk.press("closer", cx);
+        let closer = view(cx);
+        desk.press("page-themes", cx);
+        desk.press("delete-b", cx);
+        cx.simulate_prompt_answer("Delete");
+        cx.run_until_parked();
+        assert_eq!(desk.folders(), ["a"]);
+        desk.press("page-editor", cx);
+        assert_eq!(view(cx), closer);
+    }
+
+    #[gpui_kit::test]
+    async fn a_theme_that_does_not_become_the_active_one_says_so(cx: &mut TestAppContext) {
+        let desk = Desk::open("not-active", cx).await;
+        desk.rename("Mine", cx);
+        desk.state(cx, |state, cx| {
+            let sent = Some(Sent {
+                text: theme_text(BOX),
+                answer: Answer::Waiting,
+            });
+            let connection = Connection::Changing;
+            state.set_news(News { connection, sent }, cx);
+        });
+        desk.press("page-themes", cx);
+        fs::write(desk.paths.config(), "theme = = 1\n").unwrap();
+        desk.press("edit-b", cx);
+        cx.simulate_prompt_answer("Save");
+        cx.run_until_parked();
+        assert!(desk.on_disk().contains("Mine"));
+        assert!(desk.has_notice(cx));
     }
 }
