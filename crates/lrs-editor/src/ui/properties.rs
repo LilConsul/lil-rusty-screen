@@ -224,7 +224,7 @@ impl Properties {
                     cx.listener(|this, _, _, cx| this.edit(cx, Editing::duplicate_selected)),
                 ))
                 .child(
-                    button("delete", "icons/trash-2.svg", delete)
+                    button("delete", "icons/trash.svg", delete)
                         .ghost()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.edit(cx, Editing::remove_selected);

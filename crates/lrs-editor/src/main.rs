@@ -24,7 +24,7 @@ fn main() -> ExitCode {
     });
     if is_first {
         gpui_kit::application()
-            .with_assets(gpui_kit::assets::Assets)
+            .with_assets(ui::icons::Icons)
             .run(move |cx| ui::open(options, asked_to_show, cx));
     }
     ExitCode::SUCCESS

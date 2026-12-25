@@ -14,7 +14,7 @@ pub fn name(key: &str, english: &str) -> SharedString {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
 
     use super::*;
@@ -25,15 +25,28 @@ mod tests {
         assert_eq!(name("window.title", "x"), "lil-rusty-screen editor");
     }
 
-    /// The keys in `t!("…")` of all sources.
-    fn keys(folder: &Path, found: &mut Vec<String>) {
-        for entry in std::fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                keys(&path, found);
-                continue;
+    /// The text of every source file of this crate.
+    pub fn sources() -> Vec<String> {
+        fn read(folder: &Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    read(&path, found);
+                } else {
+                    found.push(std::fs::read_to_string(path).unwrap());
+                }
             }
-            let source = std::fs::read_to_string(path).unwrap();
+        }
+        let mut found = Vec::new();
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        read(&folder, &mut found);
+        found
+    }
+
+    /// The keys in `t!("…")` of all sources.
+    fn keys() -> Vec<String> {
+        let mut found = Vec::new();
+        for source in sources() {
             for (at, start) in source.match_indices(concat!("t", "!(")) {
                 let is_macro = !source[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_');
                 let argument = source[at + start.len()..].trim_start();
@@ -42,15 +55,12 @@ mod tests {
                 }
             }
         }
+        found
     }
 
     #[test]
     fn every_key_is_in_the_english_file() {
-        let mut found = Vec::new();
-        keys(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut found,
-        );
+        let mut found = keys();
         found.retain(|key| key != "…");
         assert!(!found.is_empty(), "{found:?}");
         for key in found {

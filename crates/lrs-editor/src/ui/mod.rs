@@ -2,6 +2,7 @@
 
 pub mod canvas;
 pub mod controls;
+pub mod icons;
 pub mod library;
 pub mod properties;
 pub mod state;

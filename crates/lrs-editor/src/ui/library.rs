@@ -6,7 +6,7 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Sizable, button::Button};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Div, Entity, EventEmitter, IntoElement, Render, SharedString, Stateful,
+    App, Context, Div, Entity, EventEmitter, IntoElement, Pixels, Render, SharedString, Stateful,
     Subscription, Window, div, px, rgb,
 };
 use lrs_theme::ElementKind;
@@ -15,6 +15,8 @@ use rust_i18n::t;
 use crate::catalog::{self, Item, KindButton, Row};
 use crate::i18n::name;
 use crate::ui::state::State;
+
+const KIND_HEIGHT: Pixels = px(40.0);
 
 pub struct Library {
     state: Entity<State>,
@@ -93,14 +95,15 @@ impl Library {
         let (raised, line) = (theme.secondary, theme.border);
         let card = |button: Stateful<Div>, name: SharedString| {
             button
+                .h(KIND_HEIGHT)
                 .px_2()
-                .py_2()
+                .flex()
+                .items_center()
+                .justify_center()
                 .border_1()
                 .border_color(line)
                 .bg(raised)
-                .text_center()
-                .text_ellipsis()
-                .child(name)
+                .child(div().min_w_0().text_ellipsis().child(name))
                 .test_support()
         };
         match button {
@@ -116,7 +119,7 @@ impl Library {
                 Button::new(SharedString::from(format!("group-{}", group.key)))
                     .label(name(&format!("group.{}", group.key), group.name))
                     .dropdown_caret(true)
-                    .h_full()
+                    .h(KIND_HEIGHT)
                     .dropdown_menu(move |menu, _, _| {
                         kinds.iter().fold(menu, |menu, &kind| {
                             let library = library.clone();
