@@ -135,12 +135,30 @@ pub fn grip(selection: &Selection, handles: &Handles, point: Point, zoom: f64) -
         return Some(Grip::Round(corner));
     }
     let quad = Quad::new(&frame);
+    if handles.resize == Resize::Box
+        && let Some(side) = side(&quad, point, zoom)
+    {
+        return Some(Grip::Side(side));
+    }
     if quad.contains(point, quad.half) {
         return Some(Grip::Body);
     }
     let away = |&corner: &usize| distance(frame[corner], point);
     let nearest = (0..4).min_by(|a, b| away(a).total_cmp(&away(b)))?;
     (handles.turns && is_near(frame[nearest], TURN)).then_some(Grip::Turn(nearest))
+}
+
+fn side(quad: &Quad, point: Point, zoom: f64) -> Option<usize> {
+    let [u, v] = quad.local(point);
+    let [across, down] = quad.half;
+    let near = |place: f64, line: f64| (place - line).abs() * zoom <= REACH;
+    let sides = [
+        near(v, -down) && u.abs() <= across,
+        near(u, across) && v.abs() <= down,
+        near(v, down) && u.abs() <= across,
+        near(u, -across) && v.abs() <= down,
+    ];
+    sides.iter().position(|&is_near| is_near)
 }
 
 /// Where `grip` points, away from the element: degrees clockwise from the right.
@@ -212,28 +230,41 @@ pub fn keep_reachable(moving: Area, screen: Size) -> [i32; 2] {
     })
 }
 
-/// The new `at` and size of a box when its `corner` is dragged to `to`; the opposite one stays.
+/// What the held keys ask of a resize.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Resizing {
+    pub keeps_ratio: bool,
+    pub from_center: bool,
+}
+
+/// The new `at` and size of a box when its corner or side `way` is dragged by `by`. The opposite one
+/// stays, or the center.
 pub fn resized(
     old: &Selection,
     degrees: f64,
-    corner: usize,
-    to: Point,
-    keep_ratio: bool,
+    way: Point,
+    by: Point,
+    keys: Resizing,
 ) -> ([i32; 2], Size) {
-    /// The way from the opposite corner, before turning.
-    const WAYS: [Point; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
-    let way = WAYS[corner];
-    let fixed = old.corners[(corner + 2) % 4];
-    let reach = turn(sub(to, fixed), -degrees);
-    let mut wanted = [0, 1].map(|i| (reach[i] * way[i]).max(1.0));
-    if keep_ratio {
-        let old = Quad::new(&old.corners).half.map(|half| half * 2.0);
-        let factor = (wanted[0] / old[0]).max(wanted[1] / old[1]);
+    let quad = Quad::new(&old.corners);
+    let old = quad.half.map(|half| half * 2.0);
+    let by = turn(by, -degrees);
+    let both = if keys.from_center { 2.0 } else { 1.0 };
+    let mut wanted = [0, 1].map(|i| (old[i] + way[i] * by[i] * both).max(1.0));
+    if keys.keeps_ratio {
+        let dragged = [0, 1].into_iter().filter(|&i| way[i] != 0.0);
+        let factors = dragged.map(|i| wanted[i] / old[i]);
+        let factor = factors.fold(0.0, f64::max);
         wanted = old.map(|side| side * factor);
     }
     let size = wanted.map(|side| side.round().clamp(1.0, LONGEST_SIDE));
-    let to_center = [0, 1].map(|i| way[i] * size[i] / 2.0);
-    let center = add(fixed, turn(to_center, degrees));
+    let center = match keys.from_center {
+        true => quad.center,
+        false => {
+            let to_center = [0, 1].map(|i| way[i] * (size[i] - old[i]) / 2.0);
+            add(quad.center, turn(to_center, degrees))
+        }
+    };
     // On its side, a box between two pixels is drawn half a pixel further.
     let is_on_side = (degrees / 90.0).rem_euclid(2.0) == 1.0;
     let at = [0, 1].map(|i| {
@@ -305,9 +336,14 @@ impl Quad {
         Self { center, axes, half }
     }
 
-    fn contains(&self, point: Point, half: [f64; 2]) -> bool {
+    /// How far `point` is along the width and the height from the center.
+    fn local(&self, point: Point) -> Point {
         let [dx, dy] = sub(point, self.center);
-        let along = self.axes.map(|[x, y]| (dx * x + dy * y).abs());
+        self.axes.map(|[x, y]| dx * x + dy * y)
+    }
+
+    fn contains(&self, point: Point, half: [f64; 2]) -> bool {
+        let along = self.local(point).map(f64::abs);
         along[0] <= half[0] && along[1] <= half[1]
     }
 
@@ -318,10 +354,13 @@ impl Quad {
             [across, down],
             [-across, down],
         ]
-        .map(|[u, v]| {
-            let [along, below] = self.axes;
-            [0, 1].map(|i| self.center[i] + along[i] * u + below[i] * v)
-        })
+        .map(|place| self.at(place))
+    }
+
+    /// The point that is so far along the width and the height from the center.
+    fn at(&self, [u, v]: Point) -> Point {
+        let [along, below] = self.axes;
+        [0, 1].map(|i| self.center[i] + along[i] * u + below[i] * v)
     }
 }
 
@@ -415,7 +454,9 @@ pub(crate) mod tests {
             };
             let dot = dot[0].unwrap();
             assert_eq!(grip(&dot, &handles, [50.5, 50.5], zoom), Some(Grip::Body));
-            let corner = frame(&dot, zoom)[2];
+            let [_, above, corner, _] = frame(&dot, zoom);
+            let side = [0, 1].map(|i| (above[i] + corner[i]) / 2.0);
+            assert_eq!(grip(&dot, &handles, side, zoom), Some(Grip::Side(1)));
             assert_eq!(grip(&dot, &handles, corner, zoom), Some(Grip::Corner(2)));
         }
         let turned = [Some(selected([50, 50], [100, 100], 45.0))];
@@ -500,13 +541,29 @@ pub(crate) mod tests {
     #[test]
     fn the_opposite_corner_stays() {
         for degrees in [0.0, 30.0, 90.0, 215.0] {
-            for corner in 0..4 {
+            for (grip, from_center) in (0..4)
+                .flat_map(|i| [Grip::Corner(i), Grip::Side(i)])
+                .flat_map(|grip| [(grip, false), (grip, true)])
+            {
                 let mut editing = rectangle([100, 200], [81, 40], degrees);
                 let old = selection(&editing);
-                let fixed = old.corners[(corner + 2) % 4];
-                for way in [[13.0, 24.0], [-300.0, 7.0], [0.0, 0.0], [90.0, -250.0]] {
-                    let to = add(old.corners[corner], way);
-                    let (at, size) = resized(&old, degrees, corner, to, false);
+                let way = way(grip).unwrap();
+                // A place on the element, from -1 to 1 along its sides.
+                let place = |corners: &[Point; 4], [x, y]: Point| {
+                    let quad = Quad::new(corners);
+                    quad.at([x * quad.half[0], y * quad.half[1]])
+                };
+                let opposite = match from_center {
+                    true => [0.0; 2],
+                    false => way.map(|v| -v),
+                };
+                let fixed = place(&old.corners, opposite);
+                for by in [[13.0, 24.0], [-300.0, 7.0], [0.0, 0.0], [90.0, -250.0]] {
+                    let keys = Resizing {
+                        from_center,
+                        ..Resizing::default()
+                    };
+                    let (at, size) = resized(&old, degrees, way, by, keys);
                     editing
                         .change(None, |document| {
                             document.set(0, "at", pair_value(at.map(i64::from)));
@@ -514,22 +571,96 @@ pub(crate) mod tests {
                         })
                         .unwrap();
                     let new = selection(&editing).corners;
-                    let moved = distance(new[(corner + 2) % 4], fixed);
-                    let most = if degrees % 90.0 == 0.0 { 1e-6 } else { 1.0 };
-                    assert!(moved <= most, "{degrees} {corner} {way:?}: {moved}");
+                    let moved = distance(place(&new, opposite), fixed);
+                    let most = match (from_center, degrees % 90.0 == 0.0) {
+                        // An odd size has its center between two pixels.
+                        (true, _) => 1.0,
+                        (false, true) => 1e-6,
+                        (false, false) => 1.0,
+                    };
+                    assert!(moved <= most, "{degrees} {grip:?} {by:?}: {moved}");
                     assert!(size.width >= 1 && size.height >= 1);
-                    if size.width > 1 && size.height > 1 {
-                        let missed = distance(new[corner], to);
-                        assert!(missed <= 1.5, "{degrees} {corner} {way:?}: {missed}");
+                    if let Grip::Corner(corner) = grip
+                        && size.width > 1
+                        && size.height > 1
+                    {
+                        let missed = distance(new[corner], add(old.corners[corner], by));
+                        assert!(missed <= 1.5, "{degrees} {corner} {by:?}: {missed}");
                     }
                 }
             }
         }
-        let old = selected([0, 0], [80, 40], 0.0);
-        let grown = resized(&old, 0.0, 2, [160.0, 41.0], true);
-        assert_eq!(grown, ([0, 0], size(160, 80)));
-        let shrunk = resized(&old, 0.0, 0, [40.0, 38.0], true);
+    }
+
+    #[test]
+    fn keys_decide_what_stays() {
+        let old = selected([100, 100], [100, 80], 0.0);
+        let resized = |way, keeps_ratio, from_center| {
+            let keys = Resizing {
+                keeps_ratio,
+                from_center,
+            };
+            resized(&old, 0.0, way, [20.0, 10.0], keys)
+        };
+        let [corner, side] = [[1.0, 1.0], [1.0, 0.0]];
+        assert_eq!(resized(corner, false, false), ([100, 100], size(120, 90)));
+        assert_eq!(resized(corner, true, false), ([100, 100], size(120, 96)));
+        assert_eq!(resized(corner, false, true), ([80, 90], size(140, 100)));
+        assert_eq!(resized(corner, true, true), ([80, 84], size(140, 112)));
+        assert_eq!(resized(side, false, false), ([100, 100], size(120, 80)));
+        assert_eq!(resized(side, true, false), ([100, 92], size(120, 96)));
+        assert_eq!(resized(side, false, true), ([80, 100], size(140, 80)));
+        assert_eq!(resized(side, true, true), ([80, 84], size(140, 112)));
+        let shrunk = super::resized(
+            &selected([0, 0], [80, 40], 0.0),
+            0.0,
+            [-1.0, -1.0],
+            [40.0, 38.0],
+            Resizing {
+                keeps_ratio: true,
+                from_center: false,
+            },
+        );
         assert_eq!(shrunk, ([40, 20], size(40, 20)));
+    }
+
+    #[test]
+    fn a_turned_side_follows_the_pointer() {
+        let old = selected([100, 100], [100, 80], 90.0);
+        // Its right side is at the bottom now.
+        let resized = |down| resized(&old, 90.0, [1.0, 0.0], [0.0, down], Resizing::default());
+        assert_eq!(resized(20.0), ([90, 110], size(120, 80)));
+        // Never less than a pixel.
+        assert_eq!(resized(-500.0).1, size(1, 80));
+    }
+
+    #[test]
+    fn sides_can_be_grabbed() {
+        let editing = rectangle([50, 50], [100, 100], 0.0);
+        let selection = selection(&editing);
+        let mut handles = Handles {
+            resize: Resize::Box,
+            round: editing.scene().elements()[0].corners(),
+            turns: true,
+        };
+        for (point, expected) in [
+            ([153.0, 100.0], Some(Grip::Side(1))),
+            ([147.0, 100.0], Some(Grip::Side(1))),
+            ([145.0, 100.0], Some(Grip::Body)),
+            ([155.0, 100.0], None),
+            ([100.0, 47.0], Some(Grip::Side(0))),
+            ([100.0, 153.0], Some(Grip::Side(2))),
+            ([47.0, 100.0], Some(Grip::Side(3))),
+            ([152.0, 48.0], Some(Grip::Corner(1))),
+            ([64.0, 136.0], Some(Grip::Round(3))),
+            ([158.0, 42.0], Some(Grip::Turn(1))),
+        ] {
+            let found = grip(&selection, &handles, point, 1.0);
+            assert_eq!(found, expected, "{point:?}");
+        }
+        handles.resize = Resize::Number;
+        let inside = grip(&selection, &handles, [147.0, 100.0], 1.0);
+        assert_eq!(inside, Some(Grip::Body));
     }
 
     #[test]

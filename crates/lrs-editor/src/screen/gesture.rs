@@ -5,8 +5,8 @@ use lrs_theme::{Area, Control, Corner, Lowest, Property, Role, Selection};
 use toml_edit::Value;
 
 use crate::screen::geometry::{
-    self, Grip, Guide, Handles, Point, Resize, add, at_radius, distance, grip, hit, keep_reachable,
-    resized, rounded, scaled, snap, sub, turned,
+    self, Grip, Guide, Handles, Point, Resize, Resizing, add, at_radius, distance, grip, hit,
+    keep_reachable, resized, rounded, scaled, snap, sub, turned,
 };
 use crate::theme::document::{Document, number, number_value, pair, pair_value};
 use crate::theme::editing::{Editing, Run};
@@ -43,7 +43,8 @@ enum Drag {
     },
     Resize {
         property: &'static Property,
-        corner: usize,
+        /// From the center to what is dragged, before turning.
+        way: Point,
         old: Selection,
         degrees: f64,
     },
@@ -178,12 +179,15 @@ impl Gesture {
             }
             Drag::Resize {
                 property,
-                corner,
+                way: dragged,
                 old,
                 degrees,
             } => {
-                let to = add(old.corners[*corner], way);
-                let (at, size) = resized(old, *degrees, *corner, to, keys.shift);
+                let resizing = Resizing {
+                    keeps_ratio: keys.shift,
+                    from_center: keys.alt,
+                };
+                let (at, size) = resized(old, *degrees, *dragged, way, resizing);
                 let size = [size.width, size.height].map(i64::from);
                 let mut changes = vec![(*property, pair_value(size))];
                 if let Some(place) = place(editing, index) {
@@ -290,18 +294,19 @@ impl Drag {
                     others: others.filter_map(|(_, other)| other.bounds()).collect(),
                 }
             }
-            Grip::Corner(corner) => {
+            Grip::Corner(_) | Grip::Side(_) => {
                 let property = with_role(editing, index, Role::Resize)?;
-                match number(&value(property)?) {
-                    Some(number) => Self::Scale {
+                match (number(&value(property)?), grip) {
+                    (Some(number), Grip::Corner(corner)) => Self::Scale {
                         property,
                         number,
                         corner: old.corners[corner],
                         pivot: old.pivot,
                     },
-                    None => Self::Resize {
+                    (Some(_), _) => return None,
+                    (None, _) => Self::Resize {
                         property,
-                        corner,
+                        way: geometry::way(grip)?,
                         old,
                         degrees: degrees.unwrap_or(0.0),
                     },
@@ -317,7 +322,6 @@ impl Drag {
                     most: [None; 2],
                 }
             }
-            Grip::Side(_) => return None,
             Grip::Turn(_) => Self::Turn {
                 property: rotation?,
                 degrees: degrees?,
@@ -610,6 +614,19 @@ mod tests {
     }
 
     #[test]
+    fn sides_and_alt_resize() {
+        let mut editing = a_box("");
+        let [from, to] = [[200.0, 140.0], [215.0, 170.0]];
+        drag(&mut editing, from, to, NONE);
+        assert_eq!(get(&editing, 0, "size"), "[115, 80]");
+        assert_eq!(get(&editing, 0, "at"), "[100, 100]");
+        editing.undo();
+        drag(&mut editing, from, to, ALT);
+        assert_eq!(get(&editing, 0, "size"), "[130, 80]");
+        assert_eq!(get(&editing, 0, "at"), "[85, 100]");
+    }
+
+    #[test]
     fn an_element_stays_within_reach() {
         let mut editing = a_box("");
         drag(&mut editing, [150.0, 140.0], [-3000.0, 5000.0], NONE);
@@ -657,9 +674,13 @@ mod tests {
         assert_eq!(outline.corners.len(), 1);
         let from = outline.corners[0];
         let to = [0, 1].map(|i| from[i] * 2.0 - [100.0, 200.0][i]);
-        drag(&mut editing, from, to, NONE);
-        assert_eq!(get(&editing, 0, "font_size"), "80");
-        assert_eq!(get(&editing, 0, "at"), "[100, 200]");
+        // The keys mean nothing here: it always grows around its point.
+        for keys in [ALT, SHIFT, NONE] {
+            drag(&mut editing, from, to, keys);
+            assert_eq!(get(&editing, 0, "font_size"), "80");
+            assert_eq!(get(&editing, 0, "at"), "[100, 200]");
+            editing.undo();
+        }
     }
 
     #[test]
@@ -744,7 +765,8 @@ mod tests {
         let mut editing = a_box("");
         for (from, way, expected) in [
             ([150.0, 140.0], [20.0, 9.0], "120, 109"),
-            ([200.0, 180.0], [20.0, 9.0], "120 × 89"),
+            // With Alt, both sides move.
+            ([200.0, 180.0], [20.0, 9.0], "140 × 98"),
             ([114.0, 114.0], [9.0, 9.0], "9"),
         ] {
             let mut gesture = Gesture::press(&mut editing, from, 1.0).unwrap();
