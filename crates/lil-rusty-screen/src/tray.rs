@@ -260,7 +260,9 @@ fn ask(window: HWND) -> windows::core::Result<Option<Item>> {
 fn run(item: Item) {
     match item {
         Item::OpenEditor => {
-            let started = editor().map(|editor| Command::new(editor).spawn());
+            // Both programs know the same arguments, such as `--data`.
+            let arguments = std::env::args_os().skip(1);
+            let started = editor().map(|editor| Command::new(editor).args(arguments).spawn());
             if let Some(Err(error)) = started {
                 log::line(&format!("warning: cannot open the editor: {error}"));
             }

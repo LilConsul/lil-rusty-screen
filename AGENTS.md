@@ -22,6 +22,9 @@ opens it too, so ask the owner before you run them.
 `just monitor` opens the port and never exits either. `--data <folder>` keeps it away from the
 owner's settings.
 
+`just editor --data target/data --fake` opens the theme editor until its window is closed. It never opens
+the port itself, but its *Show on display* starts the monitor, which does.
+
 `just channel status` (or `draft <theme folder>`, `redraw`, `stop`) talks to a monitor that is already
 running, so it changes what the display shows. Give it the same `--data`.
 
@@ -46,6 +49,13 @@ running, so it changes what the display shows. Give it the same `--data`.
   a `KindGroup`, as in `src/element/shapes/`. A kind that can be turned has the shared `ROTATION`
   property and, if it has a box, draws through `Placement`. Kinds that show a value along a length
   share `src/element/meter.rs`.
+- `crates/lrs-editor`: the theme editor, the only crate with GPUI. `document.rs`, `editing.rs`,
+  `geometry.rs`, `gesture.rs` and `view.rs` (zoom) hold the logic without a window, `src/ui/` the views, `link.rs` the
+  connection to the monitor. It never names an element kind, a sensor or a display model: they come
+  from the core with their properties, and anything unknown gets a text field. For a new `Control`, add
+  a file in `src/ui/controls/` and a branch in `build`. Texts go through `t!` with their key in
+  `locales/en.yml`; a language is one more file there, but nothing chooses
+  one yet. Icons are listed in `src/ui/icons.rs`.
 - `themes/`: one folder per theme, each with a `theme.toml`.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
   `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.

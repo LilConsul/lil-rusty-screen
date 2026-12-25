@@ -12,6 +12,10 @@ run *args:
 monitor *args:
     cargo run --bin lil-rusty-screen-monitor -- {{args}}
 
+# Open the theme editor, for example: just editor --data target/data --fake
+editor *args:
+    cargo run -p lrs-editor -- {{args}}
+
 # Send a command to the running monitor, for example: just channel redraw
 channel *args:
     cargo run --quiet -p lrs-control --example channel -- {{args}}
@@ -32,9 +36,9 @@ test:
 fmt:
     cargo fmt --all
 
-# Build the optimized program
+# Build the optimized programs
 release:
-    cargo build --release --locked
+    cargo build --workspace --release --locked
 
 # Set up git hooks and the commit template, once after cloning
 setup:

@@ -1,0 +1,809 @@
+//! The window: its bar, and the screen and the side column under it.
+
+use std::borrow::Cow;
+use std::time::Duration;
+
+use gpui_kit::TestSupportExt;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, TitleBar};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Context, Entity, Focusable, IntoElement, KeyBinding, Pixels, PromptButton, PromptLevel,
+    Render, Subscription, Window, actions, div, px,
+};
+use rust_i18n::t;
+
+use crate::editing::Editing;
+use crate::files::Theirs;
+use crate::label::Label;
+use crate::link::{Connection, Order};
+use crate::ui::SIDE_WIDTH;
+use crate::ui::canvas::Canvas;
+use crate::ui::library::{Library, Picked};
+use crate::ui::properties::Properties;
+use crate::ui::state::State;
+
+const CONTEXT: &str = "Editor";
+/// The two parts of the side column share a higher or lower window in this proportion.
+const LIBRARY_HEIGHT: Pixels = px(440.0);
+const PROPERTIES_HEIGHT: Pixels = px(386.0);
+
+actions!(editor, [Undo, Redo, Save]);
+
+/// How often to look at files that other programs may change.
+const LOOK: Duration = Duration::from_secs(1);
+
+pub fn init(cx: &mut App) {
+    let on = Some(CONTEXT);
+    // A text field takes these keys for itself.
+    cx.bind_keys([
+        KeyBinding::new("ctrl-z", Undo, on),
+        KeyBinding::new("ctrl-y", Redo, on),
+        KeyBinding::new("ctrl-shift-z", Redo, on),
+        KeyBinding::new("ctrl-s", Save, on),
+    ]);
+}
+
+pub struct EditorWindow {
+    state: Entity<State>,
+    canvas: Entity<Canvas>,
+    library: Entity<Library>,
+    properties: Entity<Properties>,
+    /// A question is open.
+    is_asking: bool,
+    _events: [Subscription; 3],
+}
+
+impl EditorWindow {
+    pub fn new(
+        theme: Result<Editing, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let state = cx.new(|_| State::new(theme));
+        let canvas = cx.new(|cx| Canvas::new(state.clone(), cx));
+        let library = cx.new(|cx| Library::new(state.clone(), window, cx));
+        let properties = cx.new(|cx| Properties::new(state.clone(), window, cx));
+        window.focus(&canvas.read(cx).focus_handle(cx), cx);
+        let view = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let may_close = view.update(cx, |this, cx| this.may_close(window, cx));
+            may_close.unwrap_or(true)
+        });
+        Self {
+            _events: [
+                cx.observe(&state, |_, _, cx| cx.notify()),
+                cx.subscribe_in(&library, window, |this, _, Picked(item), window, cx| {
+                    this.focus_canvas(window, cx);
+                    this.canvas
+                        .update(cx, |canvas, cx| canvas.add(item, None, cx));
+                }),
+                // A field is gone when another element is selected, and no keys would work.
+                cx.on_focus_lost(window, Self::focus_canvas),
+            ],
+            state,
+            canvas,
+            library,
+            properties,
+            is_asking: false,
+        }
+    }
+
+    fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.canvas.read(cx).focus_handle(cx), cx);
+    }
+
+    /// Notices changes that other programs make.
+    pub fn watch_files(&self, window: &Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LOOK).await;
+                let looked = this.update_in(cx, |this, window, cx| this.look(window, cx));
+                if looked.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A gesture goes on with the element that it began with.
+        if !self.is_asking && !self.canvas.read(cx).is_busy() {
+            let state = &self.state;
+            let theirs = state.update(cx, |state, cx| state.look_at_files(false, cx));
+            if let Some(theirs) = theirs {
+                self.ask_which(theirs, false, window, cx);
+            }
+        }
+    }
+
+    /// Whether everything is saved now. Asks first if another program changed the file.
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.is_asking || self.canvas.read(cx).is_busy() {
+            return false;
+        }
+        let state = &self.state;
+        let theirs = state.update(cx, |state, cx| state.look_at_files(true, cx));
+        if let Some(theirs) = theirs {
+            self.ask_which(theirs, true, window, cx);
+            return false;
+        }
+        self.state
+            .update(cx, |state, cx| state.is_saved() || state.save(cx))
+    }
+
+    fn ask_which(
+        &mut self,
+        theirs: Theirs,
+        is_saving: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let question = [t!("files.changed"), t!("files.changed-detail")];
+        let answers = [t!("files.load"), t!("files.keep"), t!("files.cancel")];
+        self.ask(
+            question,
+            &answers,
+            window,
+            cx,
+            move |this, answer, _, cx| {
+                this.state.update(cx, |state, cx| match answer {
+                    0 => state.reload(theirs, cx),
+                    1 => {
+                        state.keep_mine(theirs, cx);
+                        if is_saving {
+                            state.save(cx);
+                        }
+                    }
+                    _ => state.put_off(theirs),
+                });
+            },
+        );
+    }
+
+    /// Asks what to do with unsaved changes, and then closes the window itself.
+    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.is_asking {
+            return false;
+        }
+        if self.state.read(cx).is_saved() {
+            self.state.update(cx, |state, _| state.close());
+            return true;
+        }
+        let question = [t!("close.question"), t!("close.detail")];
+        let answers = [t!("close.save"), t!("close.discard"), t!("close.cancel")];
+        self.ask(
+            question,
+            &answers,
+            window,
+            cx,
+            |this, answer, window, cx| {
+                let is_done = match answer {
+                    0 => this.save(window, cx),
+                    1 => true,
+                    _ => false,
+                };
+                if is_done {
+                    this.state.update(cx, |state, _| state.close());
+                    window.remove_window();
+                }
+            },
+        );
+        false
+    }
+
+    /// Asks a question and calls `then` with the number of the answer. The last one is also that of
+    /// Escape.
+    fn ask(
+        &mut self,
+        [question, detail]: [Cow<'static, str>; 2],
+        answers: &[Cow<'static, str>],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, usize, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        self.is_asking = true;
+        let last = answers.len() - 1;
+        let button = |(index, answer): (usize, &Cow<'static, str>)| {
+            let answer = answer.clone().into_owned();
+            if index == last {
+                PromptButton::cancel(answer)
+            } else {
+                PromptButton::new(answer)
+            }
+        };
+        let buttons: Vec<_> = answers.iter().enumerate().map(button).collect();
+        let answer = window.prompt(PromptLevel::Warning, &question, Some(&detail), &buttons, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await.unwrap_or(last);
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.is_asking = false;
+                then(this, answer, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn state(&self) -> &Entity<State> {
+        &self.state
+    }
+
+    pub fn properties(&self) -> &Entity<Properties> {
+        &self.properties
+    }
+
+    pub fn canvas(&self) -> &Entity<Canvas> {
+        &self.canvas
+    }
+
+    fn step(&mut self, step: fn(&mut Editing) -> bool, cx: &mut Context<Self>) {
+        if !self.canvas.read(cx).is_busy() {
+            self.state.update(cx, |state, cx| state.edit(cx, step));
+        }
+    }
+
+    /// What the display shows, as a colored dot and a text.
+    fn status(&self, cx: &App) -> impl IntoElement + use<> {
+        let label = self.state.read(cx).label();
+        let theme = cx.theme();
+        let color = match label {
+            Label::UpToDate => theme.success,
+            Label::Older | Label::NotShown | Label::Sending | Label::Changing => theme.warning,
+            Label::Problem(_) | Label::OtherFolder | Label::OtherVersion(_) => theme.danger,
+            Label::Dark | Label::NotRunning => theme.muted_foreground,
+        };
+        div()
+            .id("status")
+            .test_support()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_sm()
+            .text_color(theme.muted_foreground)
+            .child(div().flex_none().size(px(8.0)).rounded_full().bg(color))
+            .child(div().min_w_0().text_ellipsis().child(label.text()))
+    }
+
+    fn show_on_display(&self, cx: &App) {
+        let state = self.state.read(cx);
+        state.show_on_display();
+        if matches!(state.news().connection, Connection::OtherVersion(_)) {
+            // The new one shows the draft when it runs.
+            state.send(Order::Restart);
+        }
+    }
+
+    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let status = self.status(cx);
+        let state = self.state.read(cx);
+        let is_connected = matches!(state.news().connection, Connection::Connected(_));
+        let is_saved = state.is_saved();
+        let editing = state.editing();
+        let has_theme = editing.is_some();
+        let [can_undo, can_redo] =
+            [Editing::can_undo, Editing::can_redo].map(|can| editing.is_some_and(can));
+        let button = |id: &'static str, icon: &'static str, tooltip: String| {
+            Button::new(id)
+                .small()
+                .icon(Icon::empty().path(icon))
+                .tooltip(tooltip)
+        };
+        div()
+            .flex_1()
+            .min_w_0()
+            .pr_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(t!("window.title").into_owned())
+            .child(
+                button("undo", "icons/undo-2.svg", t!("bar.undo").into_owned())
+                    .disabled(!can_undo)
+                    .on_click(cx.listener(|this, _, _, cx| this.step(Editing::undo, cx))),
+            )
+            .child(
+                button("redo", "icons/redo-2.svg", t!("bar.redo").into_owned())
+                    .disabled(!can_redo)
+                    .on_click(cx.listener(|this, _, _, cx| this.step(Editing::redo, cx))),
+            )
+            .child(div().flex_1())
+            .child(status)
+            .child(
+                Button::new("reset")
+                    .small()
+                    .label(t!("bar.reset").into_owned())
+                    .tooltip(t!("bar.reset-tooltip").into_owned())
+                    .disabled(!is_connected)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.state.read(cx).send(Order::Redraw);
+                    })),
+            )
+            .child(
+                Button::new("save")
+                    .small()
+                    .label(t!("bar.save").into_owned())
+                    .tooltip(t!("bar.save-tooltip").into_owned())
+                    .disabled(is_saved)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.save(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("show")
+                    .small()
+                    .primary()
+                    .label(t!("bar.show").into_owned())
+                    .disabled(!has_theme)
+                    .on_click(cx.listener(|this, _, _, cx| this.show_on_display(cx))),
+            )
+    }
+}
+
+impl Render for EditorWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let bar = self.bar(cx);
+        let theme = cx.theme();
+        let side = div()
+            .id("side")
+            .test_support()
+            .size_full()
+            .bg(theme.sidebar)
+            .child(
+                v_resizable("side-panels")
+                    .child(
+                        resizable_panel()
+                            .size(LIBRARY_HEIGHT)
+                            .size_range(px(160.0)..Pixels::MAX)
+                            .child(self.library.clone()),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size(PROPERTIES_HEIGHT)
+                            .size_range(px(80.0)..Pixels::MAX)
+                            .child(self.properties.clone()),
+                    ),
+            );
+        let screen = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().flex_1().min_h_0().child(self.canvas.clone()));
+        let notice = self.state.read(cx).notice().cloned().map(|notice| {
+            div()
+                .id("notice")
+                .test_support()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .border_t_1()
+                .border_color(theme.border)
+                .text_sm()
+                .text_color(theme.danger)
+                .child(div().flex_1().min_w_0().child(notice))
+                .child(
+                    Button::new("close-notice")
+                        .xsmall()
+                        .ghost()
+                        .icon(Icon::empty().path("icons/x.svg"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.update(cx, |state, cx| state.forget_notice(cx));
+                        })),
+                )
+        });
+        div()
+            .key_context(CONTEXT)
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.step(Editing::undo, cx)))
+            .on_action(cx.listener(|this, _: &Redo, _, cx| this.step(Editing::redo, cx)))
+            .on_action(cx.listener(|this, _: &Save, window, cx| {
+                this.save(window, cx);
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .child(TitleBar::new().child(bar))
+            .child(
+                div().flex_1().min_h_0().child(
+                    h_resizable("columns")
+                        .child(
+                            resizable_panel()
+                                .size_range(px(300.0)..Pixels::MAX)
+                                .child(screen.children(notice)),
+                        )
+                        .child(
+                            resizable_panel()
+                                .size(SIDE_WIDTH)
+                                .size_range(px(240.0)..px(700.0))
+                                .fixed()
+                                .child(side),
+                        ),
+                ),
+            )
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use gpui_kit::test::{TestEventExt, TestWindowExt};
+    use gpui_kit::{
+        AnyWindowHandle, Modifiers, MouseButton, Point, ScrollDelta, TestAppContext, WindowOptions,
+        point, size,
+    };
+    use lrs_theme::element_kinds;
+
+    use super::*;
+    use crate::document::pair;
+    use crate::gesture::place;
+    use crate::tests::{snapshot, theme_text};
+    use crate::ui::{self, SMALLEST};
+
+    /// The window with a theme of `elements`, without sensors.
+    pub struct Rig {
+        pub window: AnyWindowHandle,
+        pub view: Entity<EditorWindow>,
+    }
+
+    impl Rig {
+        pub async fn open(elements: &str, cx: &mut TestAppContext) -> Self {
+            let theme = Editing::open(".".into(), &theme_text(elements), element_kinds());
+            Self::with(theme.map_err(|error| error.to_string()), cx).await
+        }
+
+        pub async fn with(theme: Result<Editing, String>, cx: &mut TestAppContext) -> Self {
+            let opened = cx.update(|cx| {
+                ui::init(cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                    cx.new(|cx| EditorWindow::new(theme, window, cx))
+                })
+            });
+            let (window, view) = opened.await.unwrap();
+            cx.simulate_window_resize(window, size(px(1180.0), px(860.0)));
+            let rig = Self { window, view };
+            // Only an active window tells its fields that they lost the focus.
+            rig.act(cx, |_, window, _| window.activate_window());
+            rig.act(cx, |_, _, _| {});
+            rig
+        }
+
+        /// Runs `act` on a drawn window and draws the result.
+        pub fn act<T>(
+            &self,
+            cx: &mut TestAppContext,
+            act: impl FnOnce(&Entity<EditorWindow>, &mut Window, &mut App) -> T,
+        ) -> T {
+            let result = cx
+                .update_window(self.window, |_, window, cx| {
+                    window.render_frame(cx);
+                    let result = act(&self.view, window, cx);
+                    window.render_frame(cx);
+                    result
+                })
+                .unwrap();
+            cx.run_until_parked();
+            result
+        }
+
+        pub fn read<T>(&self, cx: &mut TestAppContext, read: impl FnOnce(&Editing) -> T) -> T {
+            cx.update(|cx| read(self.view.read(cx).state().read(cx).editing().unwrap()))
+        }
+
+        pub fn edit(&self, cx: &mut TestAppContext, edit: impl FnOnce(&mut Editing)) {
+            self.act(cx, |view, _, cx| {
+                let state = view.read(cx).state().clone();
+                state.update(cx, |state, cx| state.edit(cx, edit));
+            });
+        }
+
+        pub fn at(&self, index: usize, cx: &mut TestAppContext) -> [i64; 2] {
+            self.read(cx, |editing| {
+                let property = place(editing, index).unwrap();
+                pair(&editing.document().get(index, property).unwrap()).unwrap()
+            })
+        }
+
+        pub fn text(&self, cx: &mut TestAppContext) -> String {
+            self.read(cx, |editing| editing.document().text())
+        }
+
+        /// A place on the display, in the window.
+        pub fn on_screen(&self, at: [f64; 2], cx: &mut TestAppContext) -> Point<Pixels> {
+            let canvas = cx.update(|cx| self.view.read(cx).canvas().clone());
+            canvas.read_with(cx, |canvas, _| canvas.view().unwrap().to_window(at))
+        }
+    }
+
+    pub const BOX: &str = "[[element]]\ntype = \"rectangle\"\nat = [100, 100]\nsize = [100, 80]\ncolor = \"#ffffff\"\n";
+    const FAR: &str =
+        "[[element]]\ntype = \"rectangle\"\nat = [-500, 0]\nsize = [10, 10]\ncolor = \"#ffffff\"\n";
+    const EMPTY: &str = "[[element]]\ntype = \"text\"\ntext = \"\"\nat = [5, 5]\nfont = \"segoeui.ttf\"\nfont_size = 20\ncolor = \"#ffffff\"\n";
+
+    #[gpui_kit::test]
+    async fn the_window_shows_the_editor(cx: &mut TestAppContext) {
+        let rig = Rig::open("", cx).await;
+        cx.simulate_window_resize(rig.window, SMALLEST);
+        rig.act(cx, |_, window, _| {
+            let [stage, side] = ["stage", "side"].map(|id| window.find(id).bounds());
+            assert_eq!(side.size.width, SIDE_WIDTH);
+            assert_eq!(stage.right(), side.left());
+            assert_eq!(side.right(), SMALLEST.width);
+            assert_eq!(side.bottom(), SMALLEST.height);
+            assert!(stage.size.height > px(400.0));
+        });
+        assert_eq!(SMALLEST, size(px(900.0), px(620.0)));
+    }
+
+    #[gpui_kit::test]
+    async fn a_theme_that_does_not_open_says_why(cx: &mut TestAppContext) {
+        let rig = Rig::with(Err("theme.toml:3: no".into()), cx).await;
+        rig.act(cx, |view, window, cx| {
+            window.press("tab", cx);
+            window.press("ctrl-z", cx);
+            let state = view.read(cx).state().read(cx);
+            assert_eq!(state.problem().unwrap(), "theme.toml:3: no");
+        });
+    }
+
+    #[gpui_kit::test]
+    async fn dropping_a_sensor_adds_it_where_it_was_dropped(cx: &mut TestAppContext) {
+        let rig = Rig::open("", cx).await;
+        let to = rig.on_screen([200.0, 300.0], cx);
+        rig.act(cx, |view, _, cx| {
+            let state = view.read(cx).state().clone();
+            let values = snapshot("cpu/load/total", 12.0);
+            state.update(cx, |state, cx| state.set_values(values, Vec::new(), cx));
+        });
+        rig.act(cx, |_, window, cx| {
+            assert!(window.try_find("sensor-cpu/load/total").is_none());
+            window.click("section-cpu", cx);
+        });
+        rig.act(cx, |_, window, cx| {
+            let from = window.find("sensor-cpu/load/total").bounds().center();
+            window.drag(from, to, cx);
+        });
+        assert!(rig.text(cx).contains("text = \"{cpu/load/total}\""));
+        let bounds = rig.read(cx, |editing| {
+            assert_eq!(editing.selected(), Some(0));
+            editing.scene().elements()[0].bounds().unwrap()
+        });
+        let middle = f64::from(bounds.at[0]) + f64::from(bounds.size.width) / 2.0;
+        assert!((middle - 200.0).abs() <= 1.0, "{bounds:?}");
+        rig.act(cx, |_, window, cx| window.click("undo", cx));
+        assert_eq!(rig.text(cx), theme_text(""));
+    }
+
+    #[gpui_kit::test]
+    async fn dropping_beside_the_screen_adds_nothing(cx: &mut TestAppContext) {
+        let rig = Rig::open("", cx).await;
+        let beside = rig.on_screen([-15.0, 300.0], cx);
+        rig.act(cx, |_, window, cx| {
+            let from = window.find("kind-text").bounds().center();
+            window.drag(from, beside, cx);
+        });
+        assert_eq!(rig.text(cx), theme_text(""));
+        // A click adds it to the middle.
+        rig.act(cx, |_, window, cx| window.click("kind-text", cx));
+        assert_eq!(rig.read(cx, |editing| editing.selected()), Some(0));
+    }
+
+    #[gpui_kit::test]
+    async fn a_drag_on_the_screen_moves_an_element(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        let [from, to] = [[150.0, 140.0], [177.0, 190.0]].map(|at| rig.on_screen(at, cx));
+        rig.act(cx, |_, window, cx| {
+            window.change_modifiers(Modifiers::alt(), cx);
+            window.drag(from, to, cx);
+        });
+        assert_eq!(rig.at(0, cx), [127, 150]);
+        // Escape puts it back while the button is still down.
+        rig.act(cx, |_, window, cx| {
+            window.pointer_down(to, MouseButton::Left, cx);
+            window.pointer_move(from, Some(MouseButton::Left), cx);
+            window.press("delete", cx);
+            window.press("escape", cx);
+            window.pointer_up(from, MouseButton::Left, cx);
+        });
+        assert_eq!(rig.at(0, cx), [127, 150]);
+        rig.act(cx, |_, window, cx| window.press("ctrl-z", cx));
+        assert_eq!(rig.at(0, cx), [100, 100]);
+    }
+
+    #[gpui_kit::test]
+    async fn tab_reaches_every_element(cx: &mut TestAppContext) {
+        let rig = Rig::open(&[BOX, EMPTY, FAR].concat(), cx).await;
+        let mut seen = Vec::new();
+        for key in ["tab", "tab", "tab", "tab", "shift-tab"] {
+            rig.act(cx, |_, window, cx| window.press(key, cx));
+            seen.push(rig.read(cx, |editing| editing.selected()).unwrap());
+        }
+        assert_eq!(seen, [0, 1, 2, 0, 2]);
+        rig.act(cx, |_, window, cx| window.press("shift-right", cx));
+        assert_eq!(rig.at(2, cx), [-490, 0]);
+        for _ in 0..2 {
+            rig.act(cx, |_, window, cx| {
+                window.press("delete", cx);
+                window.press("shift-tab", cx);
+            });
+        }
+        assert_eq!(rig.read(cx, |editing| editing.document().len()), 1);
+    }
+
+    #[gpui_kit::test]
+    async fn keys_act_on_the_canvas_but_not_in_a_field(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        rig.act(cx, |_, window, cx| {
+            window.press("tab", cx);
+            window.press("right", cx);
+            window.press("shift-down", cx);
+        });
+        assert_eq!(rig.at(0, cx), [101, 110]);
+        rig.act(cx, |_, window, cx| window.press("ctrl-d", cx));
+        assert_eq!(rig.at(1, cx), [111, 120]);
+        rig.act(cx, |_, window, cx| window.press("ctrl-z", cx));
+        assert_eq!(rig.read(cx, |editing| editing.document().len()), 1);
+        rig.act(cx, |_, window, cx| window.press("ctrl-y", cx));
+        assert_eq!(rig.read(cx, |editing| editing.document().len()), 2);
+
+        let text = rig.text(cx);
+        rig.act(cx, |_, window, cx| {
+            window.click("search", cx);
+            window.input("ab", cx);
+            for key in ["left", "delete", "ctrl-d", "ctrl-z", "backspace"] {
+                window.press(key, cx);
+            }
+        });
+        assert_eq!(rig.text(cx), text);
+    }
+
+    #[gpui_kit::test]
+    async fn keys_act_on_the_canvas_after_a_click_in_the_panels(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        rig.act(cx, |_, window, cx| window.press("tab", cx));
+        rig.act(cx, |_, window, cx| window.click("at-0", cx));
+        rig.act(cx, |_, window, cx| window.click("duplicate", cx));
+        let [x, y] = rig.at(1, cx);
+        rig.act(cx, |_, window, cx| window.press("right", cx));
+        assert_eq!(rig.at(1, cx), [x + 1, y]);
+
+        rig.act(cx, |_, window, cx| window.click("search", cx));
+        rig.act(cx, |_, window, cx| window.click("kind-text", cx));
+        let count = |cx: &mut TestAppContext| rig.read(cx, |editing| editing.document().len());
+        assert_eq!(count(cx), 3);
+        rig.act(cx, |_, window, cx| window.press("ctrl-z", cx));
+        assert_eq!(count(cx), 2);
+    }
+
+    #[gpui_kit::test]
+    async fn groups_of_sensors_open_with_a_click_or_a_search(cx: &mut TestAppContext) {
+        let rig = Rig::open("", cx).await;
+        rig.act(cx, |view, _, cx| {
+            let state = view.read(cx).state().clone();
+            let values = snapshot("cpu/load/total", 12.0);
+            state.update(cx, |state, cx| state.set_values(values, Vec::new(), cx));
+        });
+        let mut is_open = |act: &dyn Fn(&mut Window, &mut App)| {
+            rig.act(cx, |_, window, cx| act(window, cx));
+            rig.act(cx, |_, window, _| {
+                window.try_find("sensor-cpu/load/total").is_some()
+            })
+        };
+        assert!(!is_open(&|_, _| {}));
+        assert!(is_open(&|window, cx| window.click("section-cpu", cx)));
+        assert!(!is_open(&|window, cx| window.click("section-cpu", cx)));
+        assert!(is_open(&|window, cx| {
+            window.click("search", cx);
+            window.input("load", cx);
+        }));
+    }
+
+    #[gpui_kit::test]
+    async fn borders_between_the_panels_can_be_dragged(cx: &mut TestAppContext) {
+        let rig = Rig::open("", cx).await;
+        let places = |cx: &mut TestAppContext| {
+            rig.act(cx, |_, window, _| {
+                ["stage", "side", "elements", "properties"].map(|id| window.find(id).bounds())
+            })
+        };
+        let [stage, side, elements, properties] = places(cx);
+        assert_eq!(stage.right(), side.left());
+        for (from, by) in [
+            (
+                point(side.left(), side.center().y),
+                point(px(-90.0), px(0.0)),
+            ),
+            (
+                point(side.center().x, elements.bottom()),
+                point(px(0.0), px(50.0)),
+            ),
+            (
+                point(side.center().x, properties.top()),
+                point(px(0.0), px(-60.0)),
+            ),
+        ] {
+            rig.act(cx, |_, window, cx| window.drag(from, from + by, cx));
+        }
+        let [new_stage, new_side, new_elements, new_properties] = places(cx);
+        let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() <= 2.0;
+        assert!(near(new_side.size.width, side.size.width + px(90.0)));
+        assert!(near(new_stage.size.width, stage.size.width - px(90.0)));
+        assert!(near(
+            new_elements.size.height,
+            elements.size.height + px(50.0)
+        ));
+        assert!(near(
+            new_properties.size.height,
+            properties.size.height + px(60.0)
+        ));
+    }
+
+    #[gpui_kit::test]
+    async fn the_wheel_makes_the_screen_larger_at_the_pointer(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        let at = rig.on_screen([120.0, 110.0], cx);
+        let view = |cx: &mut TestAppContext| {
+            cx.update(|cx| rig.view.read(cx).canvas().read(cx).view().unwrap())
+        };
+        let before = view(cx);
+        rig.act(cx, |_, window, cx| {
+            window.pointer_move(at, None, cx);
+            for _ in 0..4 {
+                window.scroll("stage", ScrollDelta::Lines(point(0.0, 3.0)), cx);
+            }
+        });
+        assert!(view(cx).percent() > before.percent());
+        // Elements are still found where they are drawn.
+        let [from, to] = [[110.0, 110.0], [130.0, 120.0]].map(|at| rig.on_screen(at, cx));
+        rig.act(cx, |_, window, cx| {
+            window.change_modifiers(Modifiers::alt(), cx);
+            window.drag(from, to, cx);
+            window.change_modifiers(Modifiers::none(), cx);
+        });
+        assert_eq!(rig.at(0, cx), [120, 110]);
+        rig.act(cx, |_, window, cx| window.click("whole", cx));
+        assert_eq!(view(cx), before);
+        rig.act(cx, |_, window, cx| window.click("closer", cx));
+        assert!(view(cx).percent() > before.percent());
+        rig.act(cx, |_, window, cx| window.press("ctrl-0", cx));
+        assert_eq!(view(cx), before);
+    }
+
+    #[gpui_kit::test]
+    async fn the_screen_follows_the_middle_button(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        let text = rig.text(cx);
+        for (button, start) in [
+            (MouseButton::Middle, [150.0, 140.0]),
+            (MouseButton::Left, [-30.0, 200.0]),
+        ] {
+            let from = rig.on_screen(start, cx);
+            let to = from + point(px(40.0), px(-25.0));
+            rig.act(cx, |_, window, cx| {
+                window.pointer_down(from, button, cx);
+                window.pointer_move(to, Some(button), cx);
+                window.pointer_up(to, button, cx);
+                // Let go.
+                window.pointer_move(from, None, cx);
+            });
+            assert_eq!(rig.on_screen(start, cx), to);
+        }
+        assert_eq!(rig.text(cx), text);
+    }
+
+    #[gpui_kit::test]
+    async fn positions_convert_both_ways(cx: &mut TestAppContext) {
+        let rig = Rig::open("", cx).await;
+        let view = cx.update(|cx| rig.view.read(cx).canvas().read(cx).view().unwrap());
+        for at in [[0.0, 0.0], [160.0, 240.0], [-7.0, 480.0]] {
+            let back = view.to_theme(view.to_window(at));
+            assert!((0..2).all(|i| (back[i] - at[i]).abs() < 1e-3), "{back:?}");
+        }
+        let place = view.to_window([1.0, 0.0]) - view.to_window([0.0, 0.0]);
+        assert!(place.x >= px(1.0) && place == point(place.x, px(0.0)));
+    }
+}

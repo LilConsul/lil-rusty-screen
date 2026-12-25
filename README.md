@@ -3,8 +3,8 @@
 A tiny, fast system monitor for Turing Smart Screen 3.5" and other USB mini displays, written in
 Rust for Windows.
 
-> Work in progress: sensors print to the console, and themes draw on the display. A theme editor is
-> planned.
+> Work in progress: sensors print to the console, themes draw on the display, and an editor changes
+> them with the mouse.
 
 ```powershell
 # Sensors in the console
@@ -54,6 +54,21 @@ monitors_off = true
 ```
 
 `lil-rusty-screen --theme` uses the same settings, except for `theme`; its flags win over them.
+
+## Theme editor
+
+![The theme editor](docs/editor.png)
+
+```powershell
+cargo build --release --workspace
+target\release\lil-rusty-screen-editor.exe
+```
+
+It opens the theme that `config.toml` names. Drag elements, sensors and pictures onto the screen, and
+change them there or in the fields on the right. The mouse wheel makes the screen larger or smaller, and
+with the wheel pressed it moves. *Show on display* sends the theme to
+`lil-rusty-screen-monitor` without saving it, and starts that if needed; *Reset* draws the whole
+display again. Saving keeps the comments in `theme.toml`.
 
 ## Display
 
