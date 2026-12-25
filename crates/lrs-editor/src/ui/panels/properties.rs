@@ -16,6 +16,7 @@ use rust_i18n::t;
 use toml_edit::Value;
 
 use crate::i18n::name;
+use crate::screen::gesture::turn_to;
 use crate::storage::images::Fit;
 use crate::theme::catalog::{is_number, other_kinds};
 use crate::theme::editing::{Editing, Run};
@@ -145,8 +146,11 @@ impl Properties {
                         Ok(())
                     }
                     Subject::Element { index, .. } => {
-                        let run = Some(Run::Property { index, key });
-                        editing.change(run, |document| document.set(index, key, value))
+                        let run = Run::Property { index, key };
+                        if property.role == Role::Rotate {
+                            return turn_to(editing, index, key, value, run);
+                        }
+                        editing.change(Some(run), |document| document.set(index, key, value))
                     }
                 });
                 match result {
@@ -336,6 +340,27 @@ mod tests {
     }
 
     const TEXT: &str = "[[element]]\ntype = \"text\"\ntext = \"Hello\"\nat = [5, 5]\nfont = \"segoeui.ttf\"\nfont_size = 20\ncolor = \"#ffffff\"\n";
+
+    #[gpui_kit::test]
+    async fn the_rotation_field_keeps_the_center(cx: &mut TestAppContext) {
+        let rig = Rig::open(&TEXT.replace("[5, 5]", "[60, 200]"), cx).await;
+        rig.edit(cx, |editing| editing.select(Some(0)));
+        let center = |cx: &mut TestAppContext| {
+            rig.read(cx, |editing| {
+                let selection = editing.scene().elements()[0].selection().unwrap();
+                [0, 1].map(|i| (selection.corners[0][i] + selection.corners[2][i]) / 2.0)
+            })
+        };
+        let before = center(cx);
+        fill(&rig, "rotation", "90", cx);
+        assert!(rig.text(cx).contains("rotation = 90"));
+        let after = center(cx);
+        // Each of the two digits rounds to a whole pixel.
+        let off = (after[0] - before[0]).hypot(after[1] - before[1]);
+        assert!(off < 1.5, "{before:?} {after:?}");
+        rig.act(cx, |_, window, cx| window.click("undo", cx));
+        assert_eq!(center(cx), before);
+    }
 
     #[gpui_kit::test]
     async fn the_parts_of_a_row_stand_on_one_line(cx: &mut TestAppContext) {

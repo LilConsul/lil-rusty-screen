@@ -1,7 +1,7 @@
 //! A drag on the canvas, from press to release. What it changes is found by the roles of the
 //! element's properties, so every kind works without its name here.
 
-use lrs_theme::{Area, Control, Corner, Lowest, Property, Role, Selection};
+use lrs_theme::{Area, Control, Corner, Lowest, Property, Role, Selection, ThemeError};
 use toml_edit::Value;
 
 use crate::screen::geometry::{
@@ -63,11 +63,7 @@ enum Drag {
         /// The largest radius that fits: of all corners, and of this one alone.
         most: [Option<f64>; 2],
     },
-    Turn {
-        property: &'static Property,
-        degrees: f64,
-        pivot: Point,
-    },
+    Turn(Turning),
 }
 
 /// What the element at `index` can do.
@@ -252,14 +248,11 @@ impl Gesture {
                 let radius = rounded(corner, to).round().min(*most);
                 set(editing, index, &[(property, value(radius))]);
             }
-            Drag::Turn {
-                property,
-                degrees,
-                pivot,
-            } => {
+            Drag::Turn(turning) => {
                 let to = add(self.start, way);
-                let new = turned(*degrees, *pivot, self.start, to, keys.shift);
-                set(editing, index, &[(property, number_value(new))]);
+                let (degrees, center) = (turning.degrees, turning.center);
+                let new = turned(degrees, center, self.start, to, keys.shift);
+                set(editing, index, &turning.to(new, number_value(new)));
             }
         }
         Vec::new()
@@ -274,14 +267,14 @@ impl Gesture {
             | Drag::Resize { property, .. }
             | Drag::Scale { property, .. }
             | Drag::Round { property, .. }
-            | Drag::Turn { property, .. } => property,
+            | Drag::Turn(Turning { property, .. }) => property,
         };
         let value = editing.document().get(self.index, property)?;
         Some(match (&self.drag, pair(&value)) {
             (Drag::Resize { .. }, Some([width, height])) => format!("{width} × {height}"),
             (_, Some([x, y])) => format!("{x}, {y}"),
             (Drag::Round { index, .. }, _) => number_value(radii(&value)?[*index]).to_string(),
-            (Drag::Turn { .. }, _) => format!("{}°", value.to_string().trim()),
+            (Drag::Turn(_), _) => format!("{}°", value.to_string().trim()),
             _ => value.to_string().trim().to_owned(),
         })
     }
@@ -345,11 +338,7 @@ impl Drag {
                     most: [None; 2],
                 }
             }
-            Grip::Turn(_) => Self::Turn {
-                property: rotation?,
-                degrees: degrees?,
-                pivot: old.pivot,
-            },
+            Grip::Turn(_) => Self::Turn(Turning::new(editing, index)?),
         })
     }
 }
@@ -380,6 +369,65 @@ fn set(editing: &mut Editing, index: usize, changes: &[(&'static Property, Value
             document.set(index, property.key, value.clone());
         }
     });
+}
+
+/// How an element turns around its center, also if its own point to turn around is elsewhere.
+struct Turning {
+    property: &'static Property,
+    degrees: f64,
+    center: Point,
+    /// What moves the element, where it is, and from its center to the point it turns around. `None`
+    /// if that is the center.
+    aside: Option<(&'static Property, [i64; 2], Point)>,
+}
+
+impl Turning {
+    fn new(editing: &Editing, index: usize) -> Option<Self> {
+        let property = with_role(editing, index, Role::Rotate)?;
+        let value = |property| editing.document().get(index, property);
+        let Selection { corners, pivot } = editing.scene().elements()[index].selection()?;
+        let center = [0, 1].map(|i| (corners[0][i] + corners[2][i]) / 2.0);
+        let way = sub(pivot, center);
+        let place = place(editing, index).filter(|_| way[0].hypot(way[1]) > 1e-6);
+        Some(Self {
+            property,
+            degrees: number(&value(property)?)?,
+            center,
+            aside: place.and_then(|place| Some((place, pair(&value(place)?)?, way))),
+        })
+    }
+
+    fn to(&self, degrees: f64, value: Value) -> Vec<(&'static Property, Value)> {
+        let mut changes = vec![(self.property, value)];
+        if let Some((place, at, [x, y])) = self.aside {
+            let (sine, cosine) = (degrees - self.degrees).to_radians().sin_cos();
+            let new = [cosine * x - sine * y, sine * x + cosine * y];
+            let at = [0, 1].map(|i| at[i] + (new[i] - [x, y][i]).round() as i64);
+            changes.push((place, pair_value(at)));
+        }
+        changes
+    }
+}
+
+/// Turns an element to what was typed.
+pub fn turn_to(
+    editing: &mut Editing,
+    index: usize,
+    key: &str,
+    value: Value,
+    run: Run,
+) -> Result<(), ThemeError> {
+    let turning = number(&value).zip(Turning::new(editing, index));
+    let changes = turning.map(|(degrees, turning)| turning.to(degrees, value.clone()));
+    editing.change(Some(run), |document| match changes {
+        Some(changes) => {
+            for (property, value) in changes {
+                document.set(index, property.key, value);
+            }
+        }
+        // Nothing of it is on the screen.
+        None => document.set(index, key, value),
+    })
 }
 
 /// Moves an element back that grew from its edge instead of its pivot.
@@ -832,6 +880,49 @@ mod tests {
         drag(&mut editing, [114.0, 114.0], [190.0, 190.0], ALT);
         assert_eq!(get(&editing, 0, "radius"), "[50, 0, 0, 30]");
         assert!(editing.undo() && !editing.can_undo());
+    }
+
+    fn center(editing: &Editing) -> Point {
+        let corners = editing.scene().elements()[0].selection().unwrap().corners;
+        [0, 1].map(|i| (corners[0][i] + corners[2][i]) / 2.0)
+    }
+
+    #[test]
+    fn text_turns_around_its_center() {
+        for align in ["left", "center", "right"] {
+            let toml = format!(
+                "text = \"Hello\"\nat = [160, 200]\nalign = \"{align}\"\nfont = \"segoeui.ttf\"\n\
+                 font_size = 40\ncolor = \"#ffffff\""
+            );
+            let mut editing = open(&element("text", &toml));
+            editing.select(Some(0));
+            let text = editing.document().text();
+            let middle = center(&editing);
+            let from = outline(&editing, 1.0).unwrap().frame[1];
+            let from = [from[0] + 8.0, from[1] - 8.0];
+            let mut gesture = Gesture::press(&mut editing, from, 1.0).unwrap();
+            for degrees in [10.0_f64, 45.0, 90.0, 170.0, -60.0, 90.0] {
+                let (sine, cosine) = degrees.to_radians().sin_cos();
+                let [x, y] = sub(from, middle);
+                let to = add(middle, [cosine * x - sine * y, sine * x + cosine * y]);
+                gesture.drag(&mut editing, to, NONE);
+                assert_eq!(get(&editing, 0, "rotation").parse(), Ok(degrees));
+                // `at` has whole pixels.
+                let off = distance(center(&editing), middle);
+                assert!(off < 0.75, "{align}, {degrees}: {off}");
+            }
+            gesture.release(&mut editing);
+            editing.undo();
+            assert_eq!(editing.document().text(), text);
+        }
+    }
+
+    #[test]
+    fn a_box_stays_where_it_is_when_it_turns() {
+        let mut editing = a_box("");
+        assert!(turn_to(&mut editing, 0, "rotation", number_value(33.0), Run::Drag).is_ok());
+        assert_eq!(get(&editing, 0, "rotation"), "33");
+        assert_eq!(get(&editing, 0, "at"), "[100, 100]");
     }
 
     #[test]
