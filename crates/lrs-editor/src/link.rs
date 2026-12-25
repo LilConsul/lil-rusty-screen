@@ -317,6 +317,12 @@ impl Worker {
     fn carry_out(&mut self, order: Order) {
         match order {
             Order::Show(draft) => {
+                self.shared.change(|news| {
+                    news.sent = Some(Sent {
+                        text: draft.text.clone(),
+                        answer: Answer::Waiting,
+                    });
+                });
                 self.draft = Some(draft);
                 if self.client.is_some() {
                     self.show();
@@ -672,6 +678,19 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_that_nobody_got_ends_too() {
+        let mut rig = Rig::new("never-sent");
+        let _mutex = crate::system::tests::hold_mutex(&rig.mutex);
+        rig.show("one");
+        rig.wait("draft", |news| has_answer(news, &Answer::Waiting));
+        rig.send(Order::ShowSaved);
+        rig.wait("end of the draft", |news| news.sent.is_none());
+        let (_server, _, calls) = rig.serve();
+        rig.wait_connected();
+        assert!(calls.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
     fn another_folder_is_told_apart() {
         let mut rig = Rig::new("elsewhere");
         let mutex = crate::system::tests::hold_mutex(&rig.mutex);
@@ -704,7 +723,7 @@ mod tests {
         let news = rig.wait("message", |news| {
             matches!(news.connection, Connection::Failed(_))
         });
-        assert_eq!(news.sent, None);
+        assert!(has_answer(&news, &Answer::Waiting));
     }
 
     /// Answers one client as a monitor with another protocol does.

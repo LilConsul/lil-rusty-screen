@@ -118,7 +118,7 @@ impl Gesture {
             return None;
         };
         let under_pointer = match grip {
-            Grip::Body => topmost(editing, point, zoom).or(Some(index)),
+            Grip::Body | Grip::Turn => topmost(editing, point, zoom).or(Some(index)),
             _ => Some(index),
         };
         editing.select(Some(index));
@@ -547,6 +547,21 @@ mod tests {
         let mut gesture = Gesture::press(&mut editing, [150.0, 140.0], 4.0).unwrap();
         gesture.drag(&mut editing, [151.0, 140.0], ALT);
         assert_ne!(editing.document().text(), start);
+    }
+
+    #[test]
+    fn a_click_beside_a_corner_selects_what_is_there() {
+        let near = "at = [205, 185]\nsize = [40, 40]\ncolor = \"#ffffff\"";
+        let mut editing = a_box(&element("rectangle", near));
+        let [corner, empty] = [[210.0, 190.0], [210.0, 90.0]];
+        drag(&mut editing, empty, empty, NONE);
+        assert_eq!(editing.selected(), Some(0));
+        drag(&mut editing, corner, corner, NONE);
+        assert_eq!(editing.selected(), Some(1));
+        editing.select(Some(0));
+        drag(&mut editing, corner, [150.0, 230.0], NONE);
+        assert_ne!(get(&editing, 0, "rotation"), "0");
+        assert_eq!(editing.selected(), Some(0));
     }
 
     #[test]

@@ -29,7 +29,7 @@ pub struct Editing {
 }
 
 struct Step {
-    /// A few KB, while a parsed document takes 2 MB.
+    /// The whole theme, a few KB.
     text: String,
     selected: Option<usize>,
 }

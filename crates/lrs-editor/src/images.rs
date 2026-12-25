@@ -127,9 +127,8 @@ impl Imported {
     }
 
     /// Removes those that the `saved` theme in `folder` does not use.
-    pub fn keep_used(&mut self, saved: Option<&Document>, folder: &Path) {
-        let used = saved.map(used).unwrap_or_default();
-        let used: Vec<_> = used.iter().map(|name| folder.join(name)).collect();
+    pub fn keep_used(&mut self, saved: &Document, folder: &Path) {
+        let used: Vec<_> = used(saved).iter().map(|name| folder.join(name)).collect();
         for file in self.0.drain(..) {
             if !used.contains(&file) {
                 let _ = fs::remove_file(file);
@@ -302,7 +301,8 @@ mod tests {
         let own = file("own.png");
         let mut imported = Imported::default();
         imported.add(file("a.png"));
-        imported.keep_used(None, folder.path());
+        let empty = Document::parse("", element_kinds()).unwrap();
+        imported.keep_used(&empty, folder.path());
         assert!(own.exists() && !folder.path().join("a.png").exists());
 
         for name in ["used.png", "back.png", "unused.png"] {
@@ -317,7 +317,7 @@ mod tests {
             .key;
         let text = theme_text(&image.replace("file", key)).replace("#000000", "back.png");
         let document = Document::parse(&text, element_kinds()).unwrap();
-        imported.keep_used(Some(&document), folder.path());
+        imported.keep_used(&document, folder.path());
         let left = |name: &str| folder.path().join(name).exists();
         assert!(own.exists() && left("used.png") && left("back.png") && !left("unused.png"));
     }

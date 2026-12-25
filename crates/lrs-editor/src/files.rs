@@ -9,6 +9,9 @@ use crate::editing::Editing;
 /// Another program may read the file at this moment.
 const TRIES: u32 = 20;
 
+/// The text of a file that another program wrote, or why it has none.
+pub type Theirs = Result<String, String>;
+
 /// What happened to the file of the open theme.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outside {
@@ -16,7 +19,7 @@ pub enum Outside {
     /// There is nothing to lose.
     Reload(String),
     /// Both the file and the open theme changed.
-    Ask(String),
+    Ask(Theirs),
     Gone,
 }
 
@@ -26,9 +29,13 @@ pub fn outside(editing: &Editing, on_disk: io::Result<String>) -> Outside {
         Ok(text) if editing.is_saved() || text == editing.document().text() => {
             Outside::Reload(text)
         }
-        Ok(text) => Outside::Ask(text),
+        Ok(text) => Outside::Ask(Ok(text)),
         Err(error) if error.kind() == io::ErrorKind::NotFound && !editing.on_disk().is_empty() => {
             Outside::Gone
+        }
+        // In another encoding.
+        Err(error) if error.kind() == io::ErrorKind::InvalidData && !editing.is_saved() => {
+            Outside::Ask(Err(error.to_string()))
         }
         // Gone before, or being written at this moment.
         Err(_) => Outside::Unchanged,
@@ -138,7 +145,7 @@ mod tests {
         assert_eq!(outside(&editing, Ok(text.clone())), Outside::Unchanged);
         assert_eq!(
             outside(&editing, Ok(other.clone())),
-            Outside::Ask(other.clone())
+            Outside::Ask(Ok(other.clone()))
         );
         // Someone wrote just what the editor has.
         editing.change(None, rename("Other")).unwrap();

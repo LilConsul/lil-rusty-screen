@@ -38,6 +38,7 @@ files.changed: "Another program changed this theme"
 files.changed-detail: "You have changes that are not saved."
 files.load: "Load the file"
 files.keep: "Keep my version"
+files.cancel: "Cancel"
 
 close.question: "Save the changes?"
 close.detail: "They are lost otherwise."

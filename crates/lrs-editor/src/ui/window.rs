@@ -15,6 +15,7 @@ use gpui_kit::{
 use rust_i18n::t;
 
 use crate::editing::Editing;
+use crate::files::Theirs;
 use crate::label::Label;
 use crate::link::{Connection, Order};
 use crate::ui::SIDE_WIDTH;
@@ -51,7 +52,7 @@ pub struct EditorWindow {
     properties: Entity<Properties>,
     /// A question is open.
     is_asking: bool,
-    _events: [Subscription; 2],
+    _events: [Subscription; 3],
 }
 
 impl EditorWindow {
@@ -63,10 +64,6 @@ impl EditorWindow {
         let state = cx.new(|_| State::new(theme));
         let canvas = cx.new(|cx| Canvas::new(state.clone(), cx));
         let library = cx.new(|cx| Library::new(state.clone(), window, cx));
-        let picked = |this: &mut Self, _, Picked(item): &Picked, cx: &mut Context<Self>| {
-            this.canvas
-                .update(cx, |canvas, cx| canvas.add(item, None, cx));
-        };
         let properties = cx.new(|cx| Properties::new(state.clone(), window, cx));
         window.focus(&canvas.read(cx).focus_handle(cx), cx);
         let view = cx.weak_entity();
@@ -77,7 +74,13 @@ impl EditorWindow {
         Self {
             _events: [
                 cx.observe(&state, |_, _, cx| cx.notify()),
-                cx.subscribe(&library, picked),
+                cx.subscribe_in(&library, window, |this, _, Picked(item), window, cx| {
+                    this.focus_canvas(window, cx);
+                    this.canvas
+                        .update(cx, |canvas, cx| canvas.add(item, None, cx));
+                }),
+                // A field is gone when another element is selected, and no keys would work.
+                cx.on_focus_lost(window, Self::focus_canvas),
             ],
             state,
             canvas,
@@ -85,6 +88,10 @@ impl EditorWindow {
             properties,
             is_asking: false,
         }
+    }
+
+    fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.canvas.read(cx).focus_handle(cx), cx);
     }
 
     /// Notices changes that other programs make.
@@ -104,7 +111,8 @@ impl EditorWindow {
     pub fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A gesture goes on with the element that it began with.
         if !self.is_asking && !self.canvas.read(cx).is_busy() {
-            let theirs = self.state.update(cx, |state, cx| state.look_at_files(cx));
+            let state = &self.state;
+            let theirs = state.update(cx, |state, cx| state.look_at_files(false, cx));
             if let Some(theirs) = theirs {
                 self.ask_which(theirs, false, window, cx);
             }
@@ -116,7 +124,8 @@ impl EditorWindow {
         if self.is_asking || self.canvas.read(cx).is_busy() {
             return false;
         }
-        let theirs = self.state.update(cx, |state, cx| state.look_at_files(cx));
+        let state = &self.state;
+        let theirs = state.update(cx, |state, cx| state.look_at_files(true, cx));
         if let Some(theirs) = theirs {
             self.ask_which(theirs, true, window, cx);
             return false;
@@ -127,28 +136,28 @@ impl EditorWindow {
 
     fn ask_which(
         &mut self,
-        theirs: String,
+        theirs: Theirs,
         is_saving: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let question = [t!("files.changed"), t!("files.changed-detail")];
-        let answers = [t!("files.load"), t!("files.keep")];
+        let answers = [t!("files.load"), t!("files.keep"), t!("files.cancel")];
         self.ask(
             question,
             &answers,
             window,
             cx,
             move |this, answer, _, cx| {
-                this.state.update(cx, |state, cx| {
-                    if answer == 0 {
-                        state.reload(theirs, cx);
-                    } else {
+                this.state.update(cx, |state, cx| match answer {
+                    0 => state.reload(theirs, cx),
+                    1 => {
                         state.keep_mine(theirs, cx);
                         if is_saving {
                             state.save(cx);
                         }
                     }
+                    _ => state.put_off(theirs),
                 });
             },
         );
@@ -650,6 +659,24 @@ pub(crate) mod tests {
             }
         });
         assert_eq!(rig.text(cx), text);
+    }
+
+    #[gpui_kit::test]
+    async fn keys_act_on_the_canvas_after_a_click_in_the_panels(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        rig.act(cx, |_, window, cx| window.press("tab", cx));
+        rig.act(cx, |_, window, cx| window.click("at-0", cx));
+        rig.act(cx, |_, window, cx| window.click("duplicate", cx));
+        let [x, y] = rig.at(1, cx);
+        rig.act(cx, |_, window, cx| window.press("right", cx));
+        assert_eq!(rig.at(1, cx), [x + 1, y]);
+
+        rig.act(cx, |_, window, cx| window.click("search", cx));
+        rig.act(cx, |_, window, cx| window.click("kind-text", cx));
+        let count = |cx: &mut TestAppContext| rig.read(cx, |editing| editing.document().len());
+        assert_eq!(count(cx), 3);
+        rig.act(cx, |_, window, cx| window.press("ctrl-z", cx));
+        assert_eq!(count(cx), 2);
     }
 
     #[gpui_kit::test]

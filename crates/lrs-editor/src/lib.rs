@@ -40,7 +40,10 @@ impl Options {
             }
         }
         let paths = match data {
-            Some(folder) => Paths::at(folder),
+            // The monitor has another working folder.
+            Some(folder) => {
+                Paths::at(std::path::absolute(folder).map_err(|error| error.to_string())?)
+            }
             None => Paths::user().map_err(|error| error.to_string())?,
         };
         Ok(Self { paths, fake })
@@ -111,7 +114,9 @@ pub(crate) mod tests {
     fn arguments() {
         let parse = |args: &[&str]| Options::parse(args.iter().map(|&arg| arg.to_owned()));
         let options = parse(&["--data", "x", "--fake"]).unwrap();
-        assert_eq!(options.paths.root(), std::path::Path::new("x"));
+        // The monitor, which has another working folder, gets this path.
+        let folder = std::env::current_dir().unwrap().join("x");
+        assert_eq!(options.paths.root(), folder);
         assert!(options.fake);
         assert_eq!(parse(&["--data"]).err().unwrap(), "--data needs a folder");
         assert_eq!(parse(&["x"]).err().unwrap(), "unknown argument: x");

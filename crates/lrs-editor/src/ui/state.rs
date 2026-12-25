@@ -13,7 +13,7 @@ use rust_i18n::t;
 
 use crate::document::Document;
 use crate::editing::Editing;
-use crate::files::{self, Outside};
+use crate::files::{self, Outside, Theirs};
 use crate::fonts::{self, Font};
 use crate::images::{self, Fit, Imported};
 use crate::label::{Label, label};
@@ -42,8 +42,9 @@ pub struct State {
 struct Files {
     paths: Paths,
     settings: Settings,
-    /// Of the theme on the disk, if it does not load. It is not tried again.
-    refused: Option<String>,
+    /// What is on the disk, if it did not load or the user did not decide. It is left alone until
+    /// it changes, or until the user saves.
+    put_off: Option<Theirs>,
 }
 
 struct Readings {
@@ -96,7 +97,7 @@ impl State {
         self.files = Some(Files {
             paths,
             settings,
-            refused: None,
+            put_off: None,
         });
     }
 
@@ -205,7 +206,7 @@ impl State {
     }
 
     /// Looks whether another program changed the theme. Returns what only the user can decide.
-    pub fn look_at_files(&mut self, cx: &mut Context<Self>) -> Option<String> {
+    pub fn look_at_files(&mut self, is_saving: bool, cx: &mut Context<Self>) -> Option<Theirs> {
         let files = self.files.as_mut()?;
         // A mistake in the settings is told when they are needed.
         let _ = files.settings.reload();
@@ -224,34 +225,50 @@ impl State {
             editing,
             std::fs::read_to_string(editing.folder().join(FILE)),
         ) {
-            Outside::Unchanged => files.refused = None,
-            Outside::Ask(text) => return Some(text),
+            Outside::Unchanged => files.put_off = None,
+            Outside::Ask(theirs) if !is_saving && files.put_off.as_ref() == Some(&theirs) => {}
+            Outside::Ask(theirs) => return Some(theirs),
             Outside::Gone => {
                 editing.set_saved(String::new());
                 self.tell(t!("files.gone"), cx);
             }
-            Outside::Reload(text) if files.refused.as_ref() == Some(&text) => {}
-            Outside::Reload(text) => self.reload(text, cx),
+            Outside::Reload(text) if files.put_off == Some(Ok(text.clone())) => {}
+            Outside::Reload(text) => self.reload(Ok(text), cx),
         }
         None
     }
 
     /// Takes the theme's file instead of the unsaved changes, which can be brought back.
-    pub fn reload(&mut self, text: String, cx: &mut Context<Self>) {
-        let result = self.edit(cx, |editing| editing.reload(text.clone()));
-        let error = result.and_then(Result::err);
-        if let Some(files) = &mut self.files {
-            files.refused = error.is_some().then_some(text);
-        }
-        match error {
-            Some(error) => self.tell(error.to_string(), cx),
-            None => self.forget_notice(cx),
+    pub fn reload(&mut self, theirs: Theirs, cx: &mut Context<Self>) {
+        let result = theirs.clone().and_then(|text| {
+            let result = self.edit(cx, |editing| editing.reload(text));
+            result.unwrap_or(Ok(())).map_err(|error| error.to_string())
+        });
+        match result {
+            Ok(()) => self.forget_notice(cx),
+            Err(problem) => {
+                self.put_off(theirs);
+                self.tell(problem, cx);
+            }
         }
     }
 
-    /// Keeps the unsaved changes; the next save replaces `text` in the file.
-    pub fn keep_mine(&mut self, text: String, cx: &mut Context<Self>) {
-        self.edit(cx, |editing| editing.set_saved(text));
+    /// Keeps the unsaved changes; the next save replaces `theirs` in the file.
+    pub fn keep_mine(&mut self, theirs: Theirs, cx: &mut Context<Self>) {
+        match theirs {
+            Ok(text) => {
+                self.edit(cx, |editing| editing.set_saved(text));
+            }
+            // Without a text to compare with, saving asks again.
+            Err(_) => self.put_off(theirs),
+        }
+    }
+
+    /// Asks about `theirs` again only when the user saves.
+    pub fn put_off(&mut self, theirs: Theirs) {
+        if let Some(files) = &mut self.files {
+            files.put_off = Some(theirs);
+        }
     }
 
     pub fn is_saved(&self) -> bool {
@@ -261,8 +278,10 @@ impl State {
     /// Call when the theme is closed, after saving it or not.
     pub fn close(&mut self) {
         if let Ok(editing) = &self.theme {
-            let saved = Document::parse(editing.on_disk(), editing.kinds()).ok();
-            self.imported.keep_used(saved.as_ref(), editing.folder());
+            // A broken file may use any of the copies.
+            if let Ok(saved) = Document::parse(editing.on_disk(), editing.kinds()) {
+                self.imported.keep_used(&saved, editing.folder());
+            }
         }
     }
 
@@ -649,6 +668,93 @@ mod tests {
         cx.simulate_prompt_answer("Keep my version");
         cx.run_until_parked();
         assert_eq!(desk.on_disk(), named("Mine"));
+    }
+
+    #[gpui_kit::test]
+    async fn a_dismissed_question_replaces_nothing(cx: &mut TestAppContext) {
+        let desk = Desk::open("dismissed", cx).await;
+        desk.rename("Mine", cx);
+        fs::write(desk.file(), named("Theirs")).unwrap();
+        for _ in 0..2 {
+            desk.click("save", cx);
+            cx.simulate_prompt_answer("Cancel");
+            cx.run_until_parked();
+            assert_eq!(desk.on_disk(), named("Theirs"));
+            assert_eq!(desk.rig.text(cx), named("Mine"));
+            // Asked again only when saving.
+            desk.look(cx);
+            assert!(!cx.has_pending_prompt());
+        }
+        fs::write(desk.file(), named("Newer")).unwrap();
+        desk.look(cx);
+        assert!(cx.has_pending_prompt());
+    }
+
+    #[gpui_kit::test]
+    async fn a_file_that_does_not_load_is_asked_about_once(cx: &mut TestAppContext) {
+        let desk = Desk::open("broken", cx).await;
+        desk.rename("Mine", cx);
+        fs::write(desk.file(), "name = ").unwrap();
+        desk.look(cx);
+        cx.simulate_prompt_answer("Load the file");
+        cx.run_until_parked();
+        assert!(desk.has_notice(cx));
+        assert_eq!(desk.rig.text(cx), named("Mine"));
+        desk.look(cx);
+        assert!(!cx.has_pending_prompt());
+    }
+
+    #[gpui_kit::test]
+    async fn a_file_in_another_encoding_is_not_replaced_unasked(cx: &mut TestAppContext) {
+        let desk = Desk::open("encoding", cx).await;
+        let theirs = b"name = \"\xcf\xf0\"\n";
+        desk.rename("Mine", cx);
+        fs::write(desk.file(), theirs).unwrap();
+        desk.click("save", cx);
+        assert_eq!(fs::read(desk.file()).unwrap(), theirs);
+        cx.simulate_prompt_answer("Load the file");
+        cx.run_until_parked();
+        assert!(desk.has_notice(cx));
+        assert_eq!(desk.rig.text(cx), named("Mine"));
+        desk.click("save", cx);
+        cx.simulate_prompt_answer("Keep my version");
+        cx.run_until_parked();
+        assert_eq!(desk.on_disk(), named("Mine"));
+    }
+
+    #[gpui_kit::test]
+    async fn copies_stay_beside_a_file_that_nobody_can_read(cx: &mut TestAppContext) {
+        let desk = Desk::open("copies", cx).await;
+        let copy = desk.paths.theme("a").join("copy.png");
+        fs::write(&copy, "").unwrap();
+        desk.state(cx, |state, _| state.imported.add(copy.clone()));
+        desk.rename("Mine", cx);
+        fs::write(desk.file(), "file = \"copy.png\" and a mistake").unwrap();
+        desk.look(cx);
+        cx.simulate_prompt_answer("Keep my version");
+        cx.run_until_parked();
+        assert!(!desk.close(cx));
+        cx.simulate_prompt_answer("Don't save");
+        cx.run_until_parked();
+        assert!(copy.exists());
+    }
+
+    #[gpui_kit::test]
+    async fn a_picture_for_a_removed_element_is_dropped(cx: &mut TestAppContext) {
+        let desk = Desk::open("removed", cx).await;
+        let photo = desk.picture(50);
+        desk.click("kind-image", cx);
+        cx.simulate_path_prompt_response(|_| Some(vec![photo.clone()]));
+        cx.run_until_parked();
+        let other = desk.folder.path().join("other.png");
+        fs::copy(&photo, &other).unwrap();
+        desk.click("path-file", cx);
+        cx.simulate_path_prompt_response(|_| Some(vec![other]));
+        // Before the picture is there.
+        desk.rig.edit(cx, |editing| {
+            editing.remove_selected();
+        });
+        assert_eq!(desk.rig.text(cx), theme_text(BOX));
     }
 
     #[gpui_kit::test]

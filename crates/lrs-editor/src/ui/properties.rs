@@ -133,6 +133,13 @@ impl Properties {
                         let run = Some(Run::Head(key));
                         editing.change(run, |document| document.set_head(key, value))
                     }
+                    // An answer may come after the element is gone, such as a large picture.
+                    Subject::Element { index, kind, count }
+                        if editing.document().len() != count
+                            || editing.document().kind(index).key != kind =>
+                    {
+                        Ok(())
+                    }
                     Subject::Element { index, .. } => {
                         let run = Some(Run::Property { index, key });
                         editing.change(run, |document| document.set(index, key, value))
