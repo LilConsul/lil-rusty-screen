@@ -1,0 +1,45 @@
+name: Cache
+
+# A pull request can read only its own caches and those of main, and Lint does not run on main.
+# This builds the libraries for Lint there. It checks nothing.
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - '**/Cargo.toml'
+      - .github/cargo.toml
+      - .github/workflows/cache.yml
+  # For new Rust releases, and because GitHub deletes caches that nobody read for a week.
+  schedule:
+    - cron: '17 4 * * 1,4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    name: Libraries for Lint
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Everything up to the cache must match lint.yml, or Lint does not find it.
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: rustup default stable
+      - run: New-Item -ItemType Directory -Force .cargo && Copy-Item .github/cargo.toml .cargo/config.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
+        with:
+          shared-key: lint
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo clippy --workspace --all-targets --locked

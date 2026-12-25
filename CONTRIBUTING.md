@@ -20,7 +20,7 @@ Run `just` to see all commands.
 just check
 ```
 
-CI runs `just lint` on every push to a branch, and `just test` on `main`
+CI runs `just lint` on pull requests, and `just test` on `main`
 and on pull requests into it. No display or particular GPU is needed: tests handle missing hardware,
 and `cargo run -- --fake` shows simulated sensors.
 
