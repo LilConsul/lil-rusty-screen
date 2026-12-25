@@ -24,6 +24,7 @@ use toml_edit::Value;
 use crate::screen::geometry::{Grip, Guide};
 use crate::screen::gesture::{Gesture, Keys, Outline, outline, target};
 use crate::screen::picture;
+use crate::screen::pointer::Pointer;
 use crate::screen::view::{Look, View};
 use crate::storage::images::Fit;
 use crate::theme::catalog::{self, Item, for_sensor};
@@ -290,7 +291,7 @@ impl Canvas {
             });
             let grip = target.map(|(_, grip)| grip);
             // The icon for turning follows the pointer.
-            if grip != self.hovered || grip == Some(Grip::Turn) {
+            if grip != self.hovered || matches!(grip, Some(Grip::Turn(_))) {
                 self.hovered = grip;
                 cx.notify();
             }
@@ -389,14 +390,12 @@ impl Canvas {
         if self.held.is_some() {
             return CursorStyle::ClosedHand;
         }
-        match self.hovered {
-            Some(Grip::Corner(corner)) => outline.map_or(CursorStyle::Arrow, |outline| {
-                let [a, b] = [corner, (corner + 2) % 4].map(|corner| outline.frame[corner]);
-                resize_cursor(a[0] - b[0], a[1] - b[1])
-            }),
-            Some(Grip::Round(_)) => CursorStyle::PointingHand,
-            Some(Grip::Turn) => CursorStyle::Crosshair,
-            Some(Grip::Body) | None => CursorStyle::Arrow,
+        match (self.hovered, outline) {
+            (Some(Grip::Round(_)), _) => CursorStyle::PointingHand,
+            (Some(grip), Some(outline)) => {
+                Pointer::of(grip, &outline.frame).map_or(CursorStyle::Arrow, Pointer::closest)
+            }
+            _ => CursorStyle::Arrow,
         }
     }
 
@@ -524,7 +523,7 @@ impl Canvas {
             return Some(label.into_any_element());
         }
         let icon = Icon::empty().path("icons/rotate-cw.svg");
-        (self.hovered == Some(Grip::Turn)).then(|| place.child(icon).into_any_element())
+        matches!(self.hovered, Some(Grip::Turn(_))).then(|| place.child(icon).into_any_element())
     }
 }
 
@@ -541,16 +540,6 @@ fn add(
             state.tell(error.to_string(), cx);
         }
     });
-}
-
-fn resize_cursor(x: f64, y: f64) -> CursorStyle {
-    // Eighths of a turn; opposite directions share a pointer.
-    match (y.atan2(x).to_degrees() / 45.0).round() as i32 & 3 {
-        0 => CursorStyle::ResizeLeftRight,
-        1 => CursorStyle::ResizeUpLeftDownRight,
-        2 => CursorStyle::ResizeUpDown,
-        _ => CursorStyle::ResizeUpRightDownLeft,
-    }
 }
 
 fn paint(scenery: &Scenery, window: &mut Window) {

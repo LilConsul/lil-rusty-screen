@@ -4,4 +4,5 @@
 pub mod geometry;
 pub mod gesture;
 pub mod picture;
+pub mod pointer;
 pub mod view;

@@ -118,7 +118,7 @@ impl Gesture {
             return None;
         };
         let under_pointer = match grip {
-            Grip::Body | Grip::Turn => topmost(editing, point, zoom).or(Some(index)),
+            Grip::Body | Grip::Turn(_) => topmost(editing, point, zoom).or(Some(index)),
             _ => Some(index),
         };
         editing.select(Some(index));
@@ -317,7 +317,8 @@ impl Drag {
                     most: [None; 2],
                 }
             }
-            Grip::Turn => Self::Turn {
+            Grip::Side(_) => return None,
+            Grip::Turn(_) => Self::Turn {
                 property: rotation?,
                 degrees: degrees?,
                 pivot: old.pivot,

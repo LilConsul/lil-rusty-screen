@@ -27,7 +27,10 @@ pub enum Grip {
     Corner(usize),
     /// In the order of `Element::corners`.
     Round(usize),
-    Turn,
+    /// Top, right, bottom, left, before turning.
+    Side(usize),
+    /// Beside this corner.
+    Turn(usize),
 }
 
 /// A line that a moved element snapped to.
@@ -135,8 +138,28 @@ pub fn grip(selection: &Selection, handles: &Handles, point: Point, zoom: f64) -
     if quad.contains(point, quad.half) {
         return Some(Grip::Body);
     }
-    let turns = handles.turns && frame.iter().any(|&corner| is_near(corner, TURN));
-    turns.then_some(Grip::Turn)
+    let away = |&corner: &usize| distance(frame[corner], point);
+    let nearest = (0..4).min_by(|a, b| away(a).total_cmp(&away(b)))?;
+    (handles.turns && is_near(frame[nearest], TURN)).then_some(Grip::Turn(nearest))
+}
+
+/// Where `grip` points, away from the element: degrees clockwise from the right.
+pub fn direction(frame: &[Point; 4], grip: Grip) -> Option<f64> {
+    let [across, down] = Quad::new(frame).axes;
+    let [x, y] = way(grip)?;
+    let [x, y] = [0, 1].map(|i| across[i] * x + down[i] * y);
+    Some(y.atan2(x).to_degrees())
+}
+
+/// From the center to `grip`, before turning.
+pub fn way(grip: Grip) -> Option<Point> {
+    match grip {
+        Grip::Corner(corner) | Grip::Turn(corner) => {
+            Some([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]][corner])
+        }
+        Grip::Side(side) => Some([[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]][side]),
+        Grip::Body | Grip::Round(_) => None,
+    }
 }
 
 /// How far to move `moving` so that it is in line with the screen or another element.
@@ -322,7 +345,7 @@ fn turn([x, y]: Point, degrees: f64) -> Point {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use lrs_theme::element_kinds;
 
     use super::*;
@@ -357,7 +380,7 @@ mod tests {
         editing.scene().elements()[0].selection().unwrap()
     }
 
-    fn selected(at: [i64; 2], size: [i64; 2], degrees: f64) -> Selection {
+    pub fn selected(at: [i64; 2], size: [i64; 2], degrees: f64) -> Selection {
         selection(&rectangle(at, size, degrees))
     }
 
@@ -411,7 +434,7 @@ mod tests {
         };
         let grip = |handles: &Handles, point| grip(&selection, handles, point, 1.0);
         assert_eq!(grip(&handles, [152.0, 48.0]), Some(Grip::Corner(1)));
-        assert_eq!(grip(&handles, [162.0, 40.0]), Some(Grip::Turn));
+        assert_eq!(grip(&handles, [162.0, 40.0]), Some(Grip::Turn(1)));
         assert_eq!(grip(&handles, [64.0, 136.0]), Some(Grip::Round(3)));
         assert_eq!(grip(&handles, [100.0, 100.0]), Some(Grip::Body));
         assert_eq!(grip(&handles, [100.0, 160.0]), None);
