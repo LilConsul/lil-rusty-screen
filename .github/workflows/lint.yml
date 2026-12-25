@@ -1,16 +1,14 @@
 name: Lint
 
-# Every push to a working branch. Pushes to a fork do not run here, so its pull requests do.
+# Only on pull requests. cache.yml prepares its cache on main.
 on:
-  push:
-    branches-ignore: [main]
   pull_request:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -19,7 +17,6 @@ env:
 jobs:
   lint:
     name: Format and clippy
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork
     # The sensors use the Windows API.
     runs-on: windows-latest
     # The editor's libraries take long without a cache.
@@ -31,6 +28,10 @@ jobs:
       # `rust-version` follows the newest stable, which the runner image may not have yet.
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: rustup default stable
+      # Before the cache, whose key includes this file.
+      - run: New-Item -ItemType Directory -Force .cargo && Copy-Item .github/cargo.toml .cargo/config.toml
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: lint
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       - run: just lint

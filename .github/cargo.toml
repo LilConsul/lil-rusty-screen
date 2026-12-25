@@ -1,0 +1,7 @@
+# CI copies this file to `.cargo/config.toml`, where it overrides the profile in `Cargo.toml`.
+# Tests do not need fast libraries, and without a cache these build about three times faster.
+[profile.dev]
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 0
