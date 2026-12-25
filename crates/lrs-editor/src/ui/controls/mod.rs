@@ -22,7 +22,7 @@ use lrs_lcd::Size;
 use lrs_theme::{Control, Property};
 use toml_edit::Value;
 
-use crate::images::Fit;
+use crate::storage::images::Fit;
 use crate::ui::state::State;
 
 /// Changes the theme, or says why it cannot.

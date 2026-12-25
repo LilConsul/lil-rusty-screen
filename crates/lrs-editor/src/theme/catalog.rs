@@ -4,8 +4,8 @@ use lrs_sensors::{Kind, Offer, Snapshot};
 use lrs_theme::{Control, ElementKind, KindGroup, Property, format};
 use toml_edit::Value;
 
-use crate::document::for_sensor as property_for;
 use crate::i18n::name;
+use crate::theme::document::for_sensor as property_for;
 
 /// What is dragged.
 #[derive(Debug, Clone)]

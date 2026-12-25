@@ -4,7 +4,7 @@ use gpui_kit::SharedString;
 use lrs_control::{DisplayStatus, Source};
 use rust_i18n::t;
 
-use crate::link::{Answer, Connection, News};
+use crate::monitor::link::{Answer, Connection, News};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Label {
@@ -86,7 +86,7 @@ mod tests {
     use lrs_control::{DarkReason, Status};
 
     use super::*;
-    use crate::link::Sent;
+    use crate::monitor::link::Sent;
 
     fn connected() -> DisplayStatus {
         DisplayStatus::Connected {

@@ -6,7 +6,7 @@ use std::time::Instant;
 use lrs_sensors::Snapshot;
 use lrs_theme::{ANIMATION, Assets, ElementKind, Scene, Theme, ThemeError, system_fonts};
 
-use crate::document::Document;
+use crate::theme::document::Document;
 
 /// Steps that can be undone.
 const STEPS: usize = 200;
@@ -271,8 +271,8 @@ mod tests {
     use lrs_theme::element_kinds;
 
     use super::*;
-    use crate::document::{number_value, pair_value};
     use crate::tests::{kind, theme_text};
+    use crate::theme::document::{number_value, pair_value};
 
     const BOX: &str =
         "[[element]]\ntype = \"rectangle\"\nat = [10, 10]\nsize = [20, 20]\ncolor = \"#ffffff\"\n";

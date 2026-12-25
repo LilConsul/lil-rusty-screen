@@ -49,14 +49,23 @@ running, so it changes what the display shows. Give it the same `--data`.
   a `KindGroup`, as in `src/element/shapes/`. A kind that can be turned has the shared `ROTATION`
   property and, if it has a box, draws through `Placement`. Kinds that show a value along a length
   share `src/element/meter.rs`.
-- `crates/lrs-editor`: the theme editor, the only crate with GPUI. `document.rs`, `editing.rs`,
-  `geometry.rs`, `gesture.rs` and `view.rs` (zoom) hold the logic without a window, `src/ui/` the views, `link.rs` the
-  connection to the monitor. It never names an element kind, a sensor or a display model: they come
-  from the core with their properties, and anything unknown gets a text field. For a new `Control`, add
-  a file in `src/ui/controls/` and a branch in `build`. Texts go through `t!` with their key in
-  `locales/en.yml`; a language is one more file there, but nothing chooses
-  one yet. Icons are listed in `src/ui/icons.rs`. Distances and corners come only from
-  `src/ui/style.rs` (`space::S`, `round::S`); a test finds others.
+- `crates/lrs-editor`: the theme editor, the only crate with GPUI. In `src/`:
+  - `theme/`: the open theme. `document.rs` is its text, `editing.rs` the selection and undo, `edits.rs`
+    what keys and buttons do, `catalog.rs` what can be added.
+  - `screen/`: work with the pointer on the display's screen: zoom (`view.rs`), handles
+    (`geometry.rs`), drags (`gesture.rs`) and the picture (`picture.rs`).
+  - `storage/`: themes, pictures and `config.toml` on the disk.
+  - `monitor/`: the connection to the monitor (`link.rs`) and what the user reads about it (`label.rs`).
+  - `system/`: what comes from Windows, such as fonts.
+  - `ui/`: the views: `window.rs`, its parts in `panels/`, the property fields in `controls/`, and
+    `state.rs`, which they share. The other folders hold the logic and work without a window.
+
+  It never names an element kind, a sensor or a display model: they come from the core with their
+  properties, and anything unknown gets a text field. For a new `Control`, add a file in
+  `src/ui/controls/` and a branch in `build`. Texts go through `t!` with their key in
+  `locales/en.yml`; a language is one more file there, but nothing chooses one yet. Icons are listed in
+  `src/ui/icons.rs`. Distances and corners come only from `src/ui/style.rs` (`space::S`, `round::S`); a
+  test finds others.
 - `themes/`: one folder per theme, each with a `theme.toml`.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
   `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.

@@ -8,7 +8,7 @@ use lrs_lcd::Size;
 use rust_i18n::t;
 
 use super::*;
-use crate::images::Fit;
+use crate::storage::images::Fit;
 use crate::ui::state;
 
 struct Image {

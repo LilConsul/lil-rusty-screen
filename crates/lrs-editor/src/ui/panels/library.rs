@@ -15,8 +15,8 @@ use gpui_kit::{
 use lrs_theme::ElementKind;
 use rust_i18n::t;
 
-use crate::catalog::{self, Item, KindButton, Row, Section};
 use crate::i18n::name;
+use crate::theme::catalog::{self, Item, KindButton, Row, Section};
 use crate::ui::state::State;
 use crate::ui::style::{ROW, round, space};
 

@@ -3,9 +3,9 @@
 use lrs_theme::{ElementKind, ThemeError};
 use toml_edit::Value;
 
-use crate::document::{pair, pair_value};
-use crate::editing::{Editing, Run};
-use crate::gesture::place;
+use crate::screen::gesture::place;
+use crate::theme::document::{pair, pair_value};
+use crate::theme::editing::{Editing, Run};
 
 impl Editing {
     /// The next element, or the one before; also one that is covered or off the screen.

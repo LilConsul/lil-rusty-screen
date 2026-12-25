@@ -10,8 +10,8 @@ use toml_edit::Array;
 use super::field::NUMBER;
 use super::pair::parts;
 use super::*;
-use crate::document::number_value;
-use crate::gesture::{radii, radii_value};
+use crate::screen::gesture::{radii, radii_value};
+use crate::theme::document::number_value;
 use crate::ui::style::space;
 
 struct Corners {

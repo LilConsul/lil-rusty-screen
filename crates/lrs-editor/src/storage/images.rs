@@ -11,7 +11,7 @@ use lrs_lcd::Size;
 use lrs_theme::Control;
 use rust_i18n::t;
 
-use crate::document::Document;
+use crate::theme::document::Document;
 
 /// Decoding more would take a GB of memory.
 const MOST_PIXELS: u64 = 100_000_000;

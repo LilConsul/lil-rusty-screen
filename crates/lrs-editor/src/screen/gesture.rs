@@ -4,12 +4,12 @@
 use lrs_theme::{Area, Control, Corner, Lowest, Property, Role, Selection};
 use toml_edit::Value;
 
-use crate::document::{Document, number, number_value, pair, pair_value};
-use crate::editing::{Editing, Run};
-use crate::geometry::{
+use crate::screen::geometry::{
     self, Grip, Guide, Handles, Point, Resize, add, at_radius, distance, grip, hit, keep_reachable,
     resized, rounded, scaled, snap, sub, turned,
 };
+use crate::theme::document::{Document, number, number_value, pair, pair_value};
+use crate::theme::editing::{Editing, Run};
 
 /// In pixels of the PC's screen. Less is a click.
 const CLICK: f64 = 3.0;

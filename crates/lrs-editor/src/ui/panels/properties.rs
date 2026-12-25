@@ -15,12 +15,12 @@ use lrs_theme::{Control, ElementKind, Property, Role};
 use rust_i18n::t;
 use toml_edit::Value;
 
-use crate::catalog::{is_number, other_kinds};
-use crate::editing::{Editing, Run};
 use crate::i18n::name;
-use crate::images::Fit;
+use crate::storage::images::Fit;
+use crate::theme::catalog::{is_number, other_kinds};
+use crate::theme::editing::{Editing, Run};
 use crate::ui::controls::{self, Built, OnChange, Setting};
-use crate::ui::library::kind_name;
+use crate::ui::panels::library::kind_name;
 use crate::ui::state::State;
 use crate::ui::style::{ROW, space};
 
@@ -316,8 +316,8 @@ mod tests {
     use lrs_theme::element_kinds;
 
     use super::*;
-    use crate::document::number_value;
     use crate::tests::{kind, theme_text};
+    use crate::theme::document::number_value;
     use crate::ui::window::tests::{BOX, Rig};
 
     /// Writes over what is in the field `id`.
@@ -473,7 +473,7 @@ mod tests {
             }
             let rig = Rig::open("", cx).await;
             rig.edit(cx, |editing| {
-                let sensor = crate::document::for_sensor(kind, "cpu/load/total");
+                let sensor = crate::theme::document::for_sensor(kind, "cpu/load/total");
                 let given = sensor.into_iter().collect();
                 editing.add_at(kind, given, [160.0, 240.0]).unwrap();
             });

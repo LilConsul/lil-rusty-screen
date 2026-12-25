@@ -1,22 +1,16 @@
 //! The theme editor. This is the only crate that knows GPUI.
+//!
+//! [`ui`] is all that the user sees. It shows and changes the open [`theme`], turns the pointer into
+//! changes with [`screen`], reads and writes the disk through [`storage`], and talks to the
+//! [`monitor`], which draws on the display.
 
-pub mod catalog;
-pub mod document;
-pub mod editing;
-pub mod edits;
-pub mod files;
-pub mod fonts;
-pub mod geometry;
-pub mod gesture;
 pub mod i18n;
-pub mod images;
-pub mod label;
-pub mod link;
-pub mod picture;
-pub mod settings;
+pub mod monitor;
+pub mod screen;
+pub mod storage;
 pub mod system;
+pub mod theme;
 pub mod ui;
-pub mod view;
 
 use lrs_control::Paths;
 

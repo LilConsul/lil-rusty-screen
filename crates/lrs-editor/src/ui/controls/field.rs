@@ -14,7 +14,7 @@ use rust_i18n::t;
 use toml_edit::Value;
 
 use super::{Built, OnChange, Setting};
-use crate::document::{is_same, number, number_value};
+use crate::theme::document::{is_same, number, number_value};
 use crate::ui::style::space;
 
 /// How a value looks in a field, and back.
