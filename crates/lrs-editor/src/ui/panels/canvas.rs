@@ -340,8 +340,9 @@ impl Canvas {
     }
 
     fn hinted(&self, at: Point<Pixels>, cx: &App) -> Option<usize> {
-        let is_idle = self.gesture.is_none() && self.held.is_none() && !self.has_space;
-        let view = self.view.get().filter(|_| is_idle && self.is_over)?;
+        let is_busy = self.is_busy() || self.held.is_some() || cx.has_active_drag();
+        let is_idle = self.is_over && !is_busy && !self.has_space;
+        let view = self.view.get().filter(|_| is_idle)?;
         let editing = self.state.read(cx).editing()?;
         hinted(editing, view.to_theme(at), view.pixel())
     }
@@ -393,7 +394,11 @@ impl Canvas {
         let view = View::new(frame.size(), room, window.scale_factor(), self.look);
         self.view.set(Some(view));
         // In every frame, because elements come and go under a pointer that rests.
-        self.hint = self.hinted(window.mouse_position(), cx);
+        let at = window.mouse_position();
+        self.hint = self.hinted(at, cx);
+        if self.gesture.is_none() {
+            self.hovered = self.is_over.then(|| self.grip(at, cx)).flatten();
+        }
         let editing = self.state.read(cx).editing()?;
         let hint = self.hint.and_then(|index| {
             let selection = editing.scene().elements()[index].selection()?;
@@ -533,10 +538,7 @@ impl Canvas {
                     canvas.moved_to = Some((event.position, keys(event.modifiers)));
                     canvas.release(cx);
                     canvas.is_over = area.is_hovered(window);
-                    canvas.hovered = canvas
-                        .is_over
-                        .then(|| canvas.grip(event.position, cx))
-                        .flatten();
+                    cx.notify();
                 }
             });
         });
@@ -744,7 +746,11 @@ impl Render for Canvas {
             }))
             .on_action(cx.listener(|canvas, _: &Cancel, _, cx| canvas.cancel(cx)))
             .on_key_down(cx.listener(|canvas, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "space" && canvas.gesture.is_none() && !event.is_held {
+                if event.keystroke.key == "space"
+                    && !event.keystroke.modifiers.modified()
+                    && canvas.gesture.is_none()
+                    && !event.is_held
+                {
                     canvas.set_space(true, cx);
                 }
             }))

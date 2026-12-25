@@ -11,7 +11,9 @@ pub mod window;
 use async_channel::Receiver;
 use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Hsla, Pixels, Size, WindowBounds, WindowOptions, px, rgb, size};
+use gpui_kit::{
+    App, Bounds, CursorHideMode, Hsla, Pixels, Size, WindowBounds, WindowOptions, px, rgb, size,
+};
 use rust_i18n::t;
 
 use crate::Options;
@@ -29,6 +31,8 @@ pub const SELECTION: u32 = 0x57a6ff;
 /// Call once before the first window opens.
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    // After hiding the pointer, GPUI shows its own one instead of ours.
+    cx.set_cursor_hide_mode(CursorHideMode::Never);
     panels::canvas::init(cx);
     window::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);

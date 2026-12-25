@@ -128,7 +128,9 @@ impl Gesture {
             return None;
         };
         let under_pointer = match grip {
-            Grip::Body | Grip::Turn(_) => topmost(editing, point, zoom).or(Some(index)),
+            Grip::Body | Grip::Turn(_) | Grip::Side(_) => {
+                topmost(editing, point, zoom).or(Some(index))
+            }
             _ => Some(index),
         };
         editing.select(Some(index));
@@ -594,6 +596,26 @@ mod tests {
         editing.select(Some(0));
         drag(&mut editing, corner, [150.0, 230.0], NONE);
         assert_ne!(get(&editing, 0, "rotation"), "0");
+        assert_eq!(editing.selected(), Some(0));
+    }
+
+    #[test]
+    fn the_neighbor_of_a_thin_element_can_be_selected() {
+        let bar = |x: u32| {
+            let more = format!("at = [{x}, 100]\nsize = [10, 80]\ncolor = \"#ffffff\"");
+            element("rectangle", &more)
+        };
+        let mut editing = open(&(bar(100) + &bar(114)));
+        editing.select(Some(0));
+        // The frame of the first bar is wider than the bar, so its side is over the second one.
+        let place = [118.0, 140.0];
+        let (index, grip) = target(&editing, place, 1.0).unwrap();
+        assert!(index == 0 && matches!(grip, Grip::Side(_)), "{grip:?}");
+        drag(&mut editing, place, place, NONE);
+        assert_eq!(editing.selected(), Some(1));
+        // A click on its own side keeps it.
+        editing.select(Some(0));
+        drag(&mut editing, [93.0, 140.0], [93.0, 140.0], NONE);
         assert_eq!(editing.selected(), Some(0));
     }
 

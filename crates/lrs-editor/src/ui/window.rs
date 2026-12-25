@@ -436,8 +436,8 @@ impl Render for EditorWindow {
 pub(crate) mod tests {
     use gpui_kit::test::{TestEventExt, TestWindowExt};
     use gpui_kit::{
-        AnyWindowHandle, Modifiers, MouseButton, Point, ScrollDelta, TestAppContext,
-        VisualTestContext, WindowOptions, point, size,
+        AnyWindowHandle, CursorHideMode, Modifiers, MouseButton, Point, ScrollDelta,
+        TestAppContext, VisualTestContext, WindowOptions, point, size,
     };
     use lrs_theme::element_kinds;
 
@@ -861,6 +861,8 @@ pub(crate) mod tests {
     #[gpui_kit::test]
     async fn hands_show_what_can_be_dragged(cx: &mut TestAppContext) {
         let rig = Rig::open(BOX, cx).await;
+        // GPUI would bring its own pointer back after hiding ours.
+        assert!(cx.update(|cx| cx.cursor_hide_mode() == CursorHideMode::Never));
         let from = rig.on_screen([150.0, 140.0], cx);
         let to = from + point(px(10.0), px(10.0));
         rig.act(cx, |_, window, cx| {
@@ -883,10 +885,41 @@ pub(crate) mod tests {
             window.pointer_move(from, Some(MouseButton::Left), cx);
         });
         assert_eq!(shown(cx), Some(Pointer::ClosedHand));
+        // The first move only starts it.
+        rig.act(cx, |_, window, cx| {
+            window.pointer_move(to, Some(MouseButton::Left), cx);
+        });
+        assert_eq!(hint(&rig, cx), None);
         rig.act(cx, |_, window, cx| {
             window.pointer_up(from, MouseButton::Left, cx);
         });
         assert_ne!(shown(cx), Some(Pointer::ClosedHand));
+    }
+
+    #[gpui_kit::test]
+    async fn the_pointer_follows_changes_without_moving(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        rig.edit(cx, |editing| editing.select(Some(0)));
+        let side = rig.on_screen([200.0, 140.0], cx);
+        let to = rig.on_screen([260.0, 140.0], cx);
+        rig.act(cx, |_, window, cx| {
+            window.pointer_move(side, None, cx);
+            window.pointer_down(side, MouseButton::Left, cx);
+            window.pointer_move(to, Some(MouseButton::Left), cx);
+        });
+        rig.next_frame(cx);
+        assert_eq!(shown(cx), Some(Pointer::Resize(0)));
+        // The side goes back, away from the pointer.
+        rig.act(cx, |_, window, cx| window.press("escape", cx));
+        assert_eq!(rig.text(cx), theme_text(BOX));
+        assert_eq!(shown(cx), None);
+        rig.act(cx, |_, window, cx| {
+            window.pointer_up(to, MouseButton::Left, cx);
+            window.pointer_move(side, None, cx);
+        });
+        assert_eq!(shown(cx), Some(Pointer::Resize(0)));
+        rig.edit(cx, |editing| editing.select(None));
+        assert_eq!(shown(cx), None);
     }
 
     fn size_of(rig: &Rig, cx: &mut TestAppContext) -> [u16; 2] {
@@ -994,6 +1027,12 @@ pub(crate) mod tests {
         space(&rig, true, cx);
         VisualTestContext::from_window(rig.window, cx).deactivate_window();
         rig.act(cx, |_, window, _| window.activate_window());
+        moves_the_element(cx);
+
+        // This opens the menu of the window, which gets the release.
+        rig.act(cx, |_, window, cx| {
+            window.key_down("alt-space", false, cx);
+        });
         moves_the_element(cx);
 
         // In a field it is a character.
