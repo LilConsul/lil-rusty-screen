@@ -8,7 +8,10 @@ use lrs_lcd::{Rect, Size};
 use lrs_sensors::Snapshot;
 
 use self::cells::{Cells, Shape};
-use super::meter::{COLOR, DIRECTION, Direction, METERS, Meter, RANGE, SENSOR, TRACK};
+use super::meter::{
+    COLOR, DIRECTION, Direction, METERS, Meter, RANGE, SENSOR, TRACK, TRAIL, TRAIL_DELAY,
+    TRAIL_FALL_COLOR, TRAIL_RISE_COLOR, TRAIL_THRESHOLD,
+};
 use super::property::ROTATION;
 use super::{
     Area, Control, Corner, Element, ElementKind, Lowest, Property, Role, Selection, Values,
@@ -17,7 +20,7 @@ use super::{
 use crate::assets::Assets;
 use crate::frame::Frame;
 use crate::placement::Placement;
-use crate::smooth::{Edges, Paint};
+use crate::smooth::Paint;
 use crate::theme::ThemeError;
 
 pub(super) const KIND: ElementKind = ElementKind {
@@ -92,6 +95,11 @@ pub(super) const KIND: ElementKind = ElementKind {
         TRACK,
         DIRECTION,
         ROTATION,
+        TRAIL,
+        TRAIL_RISE_COLOR,
+        TRAIL_FALL_COLOR,
+        TRAIL_THRESHOLD,
+        TRAIL_DELAY,
     ],
     build,
     check: Some(check),
@@ -146,7 +154,7 @@ fn build(
         count
     };
     Ok(Box::new(Segments {
-        meter: Meter::new(values, steps),
+        meter: Meter::new(values, steps).with_trail(values),
         cells,
         is_partial,
         paint: Paint {
@@ -196,11 +204,11 @@ impl Segments {
         }
     }
 
-    fn color(&self, point: [f64; 2], filled: f64) -> [u8; 4] {
+    fn color(&self, point: [f64; 2]) -> [u8; 4] {
         let at = |cell| {
-            self.paint.at(Edges {
-                outer: self.cells.to_edge(cell, point),
-                inner: self.cells.to_filled(cell, point, filled),
+            let outer = self.cells.to_edge(cell, point);
+            self.meter.color(&self.paint, outer, |steps| {
+                self.cells.to_filled(cell, point, self.filled(steps))
             })
         };
         let (cell, neighbor) = self.cells.near(point);
@@ -212,7 +220,7 @@ impl Segments {
 }
 
 /// The color of a pixel that two cells cover side by side, not one above the other.
-fn join(one: [u8; 4], other: [u8; 4]) -> [u8; 4] {
+pub(super) fn join(one: [u8; 4], other: [u8; 4]) -> [u8; 4] {
     let [a, b] = [one, other].map(|color| u32::from(color[3]));
     let channel = |i: usize| {
         let sum = u32::from(one[i]) * a + u32::from(other[i]) * b;
@@ -245,10 +253,8 @@ impl Element for Segments {
     }
 
     fn draw(&self, target: &mut Frame, area: Rect) {
-        let filled = self.filled(self.meter.filled());
-        self.placement.draw(target, area, |point| {
-            self.color(self.to_cells(point), filled)
-        });
+        self.placement
+            .draw(target, area, |point| self.color(self.to_cells(point)));
     }
 
     fn corners(&self) -> Vec<Corner> {
@@ -272,10 +278,12 @@ impl Element for Segments {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::time::Duration;
 
     use super::*;
     use crate::element::tests::{
-        SCREEN, assert_leaves_no_marks, assert_parts_equal_the_whole, build, draw, show,
+        SCREEN, assert_leaves_no_marks, assert_no_marks_after, assert_parts_equal_the_whole,
+        assert_trails_are_clean, build, draw, show,
     };
     use crate::scene::tests::fonts;
     use crate::theme::Theme;
@@ -529,6 +537,56 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn trails_are_clean() {
+        let around = Rect {
+            x: 25,
+            y: 45,
+            width: 70,
+            height: 66,
+        };
+        for (look, direction) in LOOKS.into_iter().zip(DIRECTIONS.into_iter().cycle()) {
+            for last in ["whole", "partial"] {
+                let toml = format!(
+                    "type = \"segments\"\nsensor = \"a/x\"\nat = [40, 60]\nsize = [40, 36]\n\
+                     color = \"#ff0000\"\ntrack = \"#0000ff\"\ncount = 5\nlast = \"{last}\"\n\
+                     direction = \"{direction}\"\n{look}"
+                );
+                assert_trails_are_clean(&toml, around);
+            }
+        }
+    }
+
+    #[test]
+    fn a_trail_has_whole_cells() {
+        const WHITE: [u8; 3] = [255; 3];
+        for (delay, trail) in [("0.6", 5), ("0", 0)] {
+            let more =
+                format!("trail = \"both\"\ntrail_fall_color = \"#ffffff\"\ntrail_delay = {delay}");
+            // 10 cells of 6 by 8 pixels.
+            let mut cells = segments([10, 20], [96, 8], 80.0, &more);
+            show(&mut *cells, 34.0);
+            let frame = draw(&*cells, SCREEN);
+            let lit = [RED, WHITE, BLUE].map(|color| count(&frame, color));
+            assert_eq!(lit, [3 * 48, trail * 48, (7 - trail) * 48], "{delay}");
+        }
+    }
+
+    #[test]
+    fn trails_leave_no_marks() {
+        for look in LOOKS {
+            let elements = format!(
+                "[[element]]\ntype = \"rectangle\"\nat = [5, 5]\nsize = [110, 140]\n\
+                 radius = 20\ncolor = \"#336699\"\n\
+                 [[element]]\ntype = \"segments\"\nsensor = \"a/x\"\nat = [20, 60]\n\
+                 size = [80, 14]\ncolor = \"#ff000080\"\ntrack = \"#222734\"\ncount = 6\n\
+                 last = \"partial\"\ntrail = \"both\"\ntrail_rise_color = \"#ffff0080\"\n{look}"
+            );
+            let values = [0.0, 90.0, 10.0, 100.0, 0.0, 40.0];
+            assert_no_marks_after(&elements, &values, Duration::from_secs(1));
         }
     }
 }

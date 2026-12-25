@@ -6,6 +6,7 @@ use serde::de::DeserializeOwned;
 
 use crate::frame::MAX_PICTURE_SIDE;
 use crate::template::{Template, check_id};
+use crate::theme::{ElementSpec, Loader, Problem};
 
 /// One setting of an element kind, as a theme file writes it and an editor shows it.
 #[derive(Debug)]
@@ -27,6 +28,13 @@ pub enum Control {
     Sensor,
     /// Two limits, each a number or a sensor.
     Range,
+    /// A number or a sensor.
+    Limit,
+    /// A list, each item with a `sensor` and a `color`.
+    Parts {
+        at_least: usize,
+        at_most: usize,
+    },
     Number {
         lowest: Lowest,
         at_most: f64,
@@ -48,6 +56,10 @@ pub enum Control {
     Size,
     /// A size, or `"auto"` for the picture's own.
     ImageSize,
+    /// At least one page, each a table whose `element` lists what is on it.
+    Pages {
+        at_most: usize,
+    },
 }
 
 /// The lower limit of a number.
@@ -94,6 +106,21 @@ pub enum Limit {
     Sensor(String),
 }
 
+/// One of several sensors that an element shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub sensor: String,
+    /// RGBA.
+    pub color: [u8; 4],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPart {
+    sensor: String,
+    color: String,
+}
+
 #[derive(Deserialize)]
 #[serde(untagged, expecting = "a number or four numbers")]
 enum Radii {
@@ -119,6 +146,8 @@ enum Setting {
     Template(Template),
     Sensor(String),
     Range([Limit; 2]),
+    Limit(Limit),
+    Parts(Vec<Part>),
     Number(f64),
     Count(u32),
     Corners([f64; 4]),
@@ -128,6 +157,7 @@ enum Setting {
     Position([i32; 2]),
     Size(Size),
     ImageSize(Option<Size>),
+    Pages(Vec<Vec<ElementSpec>>),
 }
 
 /// The checked properties of one element, in the order of its description.
@@ -143,24 +173,33 @@ pub(crate) struct Folders<'a> {
     pub fonts: &'a Path,
 }
 
+impl Limit {
+    fn sensor(&self) -> Option<&str> {
+        match self {
+            Self::Number(_) => None,
+            Self::Sensor(id) => Some(id),
+        }
+    }
+}
+
 impl Values {
-    pub(crate) fn read(
+    pub(crate) fn read_with(
         properties: &'static [Property],
         mut table: toml::Table,
-        folders: Folders<'_>,
-    ) -> Result<Self, String> {
+        loader: Loader<'_>,
+    ) -> Result<Self, Problem> {
         let is_known = |key: &str| properties.iter().any(|property| property.key == key);
         if let Some(key) = table.keys().find(|key| !is_known(key)) {
             let known = expected(properties.iter().map(|property| property.key));
-            return Err(format!("unknown field `{key}`, {known}"));
+            return Err(format!("unknown field `{key}`, {known}").into());
         }
         let read = |property: &'static Property| {
             let value = match (table.remove(property.key), property.default) {
                 (Some(value), _) => value,
                 (None, Some(default)) => default.parse().expect("a default is valid TOML"),
-                (None, None) => return Err(format!("missing field `{}`", property.key)),
+                (None, None) => return Err(format!("missing field `{}`", property.key).into()),
             };
-            Ok((property.key, property.read(value, folders)?))
+            Ok((property.key, property.read(value, loader)?))
         };
         properties
             .iter()
@@ -169,17 +208,27 @@ impl Values {
             .map(Self)
     }
 
-    /// Every sensor id in templates, sensors and ranges, in order, repeats included.
+    #[cfg(test)]
+    pub(crate) fn read(
+        properties: &'static [Property],
+        table: toml::Table,
+        folders: Folders<'_>,
+    ) -> Result<Self, String> {
+        let loader = Loader::new(crate::element_kinds(), folders);
+        Self::read_with(properties, table, loader).map_err(|problem| problem.message)
+    }
+
+    /// Every sensor id in the settings, pages included, in order and with repeats.
     pub fn sensors(&self) -> impl Iterator<Item = &str> {
         self.0.iter().flat_map(|(_, setting)| match setting {
             Setting::Template(template) => template.sensors().collect(),
             Setting::Sensor(id) => vec![id.as_str()],
-            Setting::Range(limits) => {
-                let id = |limit| match limit {
-                    &Limit::Number(_) => None,
-                    Limit::Sensor(id) => Some(id.as_str()),
-                };
-                limits.iter().filter_map(id).collect()
+            Setting::Range(limits) => limits.iter().filter_map(Limit::sensor).collect(),
+            Setting::Limit(limit) => limit.sensor().into_iter().collect(),
+            Setting::Parts(parts) => parts.iter().map(|part| part.sensor.as_str()).collect(),
+            Setting::Pages(pages) => {
+                let elements = pages.iter().flatten();
+                elements.flat_map(|e| e.values.sensors()).collect()
             }
             _ => Vec::new(),
         })
@@ -202,6 +251,20 @@ impl Values {
     pub fn range(&self, key: &str) -> &[Limit; 2] {
         self.get(key, |setting| match setting {
             Setting::Range(limits) => Some(limits),
+            _ => None,
+        })
+    }
+
+    pub fn limit(&self, key: &str) -> &Limit {
+        self.get(key, |setting| match setting {
+            Setting::Limit(limit) => Some(limit),
+            _ => None,
+        })
+    }
+
+    pub fn parts(&self, key: &str) -> &[Part] {
+        self.get(key, |setting| match setting {
+            Setting::Parts(parts) => Some(parts.as_slice()),
             _ => None,
         })
     }
@@ -273,6 +336,13 @@ impl Values {
         })
     }
 
+    pub fn pages(&self, key: &str) -> &[Vec<ElementSpec>] {
+        self.get(key, |setting| match setting {
+            Setting::Pages(pages) => Some(pages.as_slice()),
+            _ => None,
+        })
+    }
+
     fn get<'a, T>(&'a self, key: &str, pick: impl Fn(&'a Setting) -> Option<T>) -> T {
         self.0
             .iter()
@@ -283,8 +353,9 @@ impl Values {
 }
 
 impl Property {
-    fn read(&self, value: toml::Value, folders: Folders<'_>) -> Result<Setting, String> {
+    fn read(&'static self, value: toml::Value, loader: Loader<'_>) -> Result<Setting, Problem> {
         let key = self.key;
+        let folders = loader.folders;
         Ok(match self.control {
             Control::Template => {
                 Setting::Template(Template::parse(&self.convert::<String>(value)?)?)
@@ -299,13 +370,43 @@ impl Property {
                 for limit in &limits {
                     match limit {
                         Limit::Number(n) if !n.is_finite() => {
-                            return Err(format!("`{key}` limits must be finite"));
+                            return Err(format!("`{key}` limits must be finite").into());
                         }
                         Limit::Number(_) => {}
                         Limit::Sensor(id) => check_id(id)?,
                     }
                 }
                 Setting::Range(limits)
+            }
+            Control::Limit => {
+                let limit = self.convert(value)?;
+                match &limit {
+                    Limit::Number(n) if !n.is_finite() => {
+                        return Err(format!("`{key}` must be finite").into());
+                    }
+                    Limit::Number(_) => {}
+                    Limit::Sensor(id) => check_id(id)?,
+                }
+                Setting::Limit(limit)
+            }
+            Control::Parts { at_least, at_most } => {
+                let parts: Vec<RawPart> = self.convert(value)?;
+                if !(at_least..=at_most).contains(&parts.len()) {
+                    return Err(format!(
+                        "`{key}` must have at least {at_least} and at most {at_most} parts"
+                    )
+                    .into());
+                }
+                let part = |RawPart {
+                                sensor,
+                                color: text,
+                            }| {
+                    check_id(&sensor)?;
+                    let color = color(&text)?;
+                    Ok(Part { sensor, color })
+                };
+                let parts: Result<_, String> = parts.into_iter().map(part).collect();
+                Setting::Parts(parts.map_err(|err| format!("{err} in `{key}`"))?)
             }
             Control::Number { lowest, at_most } => {
                 let number = f64::from(self.convert::<f32>(value)?);
@@ -314,7 +415,7 @@ impl Property {
             Control::Count { at_most } => {
                 let count: u32 = self.convert(value)?;
                 if count > at_most {
-                    return Err(format!("`{key}` must be at most {at_most}"));
+                    return Err(format!("`{key}` must be at most {at_most}").into());
                 }
                 Setting::Count(count)
             }
@@ -337,7 +438,7 @@ impl Property {
                     Some(choice) => Setting::Choice(choice),
                     None => {
                         let known = expected(&mut keys);
-                        return Err(format!("unknown variant `{text}`, {known} in `{key}`"));
+                        return Err(format!("unknown variant `{text}`, {known} in `{key}`").into());
                     }
                 }
             }
@@ -358,11 +459,21 @@ impl Property {
                         // Scaling costs memory, unlike the size of a shape.
                         if sides.iter().any(|&side| side > MAX_PICTURE_SIDE) {
                             let most = MAX_PICTURE_SIDE;
-                            return Err(format!("`{key}` must be at most {most}x{most}"));
+                            return Err(format!("`{key}` must be at most {most}x{most}").into());
                         }
                         Some(non_zero(key, sides.map(|side| side as u16))?)
                     }
                 })
+            }
+            Control::Pages { at_most } => {
+                let pages: Vec<toml::Value> = self.convert(value)?;
+                let count = pages.len();
+                if count == 0 || count > at_most {
+                    let message =
+                        format!("`{key}` must be given 1 to {at_most} times, not {count}");
+                    return Err(message.into());
+                }
+                Setting::Pages(loader.pages(key, pages)?)
             }
         })
     }
@@ -585,6 +696,83 @@ mod tests {
         );
         let values = values.unwrap();
         assert!(values.sensors().eq(["a/x", "a/y", "a/x", "a/z"]));
+    }
+
+    #[test]
+    fn parts_are_sensors_with_colors() {
+        const PARTS: Control = Control::Parts {
+            at_least: 2,
+            at_most: 3,
+        };
+        let read = |value: &str| {
+            let properties = const { &[property("parts", PARTS, None)] };
+            read(properties, &format!("parts = {value}"))
+        };
+        const X: &str = "{ sensor = \"a/x\", color = \"#010203\" }";
+        const Y: &str = "{ sensor = \"a/y\", color = \"#01020304\" }";
+        let values = read(&format!("[{X}, {Y}]")).unwrap();
+        let part = |sensor: &str, color| Part {
+            sensor: sensor.into(),
+            color,
+        };
+        let expected = [part("a/x", [1, 2, 3, 255]), part("a/y", [1, 2, 3, 4])];
+        assert_eq!(values.parts("parts"), expected);
+        assert!(values.sensors().eq(["a/x", "a/y"]));
+        assert!(read(&format!("[{X}, {Y}, {X}]")).is_ok());
+
+        let number = "`parts` must have at least 2 and at most 3 parts";
+        for (bad, message) in [
+            ("[]".into(), number),
+            (format!("[{X}]"), number),
+            (format!("[{X}, {X}, {X}, {X}]"), number),
+            (
+                format!("[{X}, {}]", Y.replace("a/y", "y")),
+                "\"y\" is not a sensor id of the form <group>/<sensor> in `parts`",
+            ),
+            (
+                format!("[{X}, {}]", Y.replace("#01", "#0")),
+                "bad color \"#0020304\": expected #rrggbb or #rrggbbaa in `parts`",
+            ),
+            (
+                format!("[{X}, {}]", Y.replace("color", "colour")),
+                "unknown field `colour`, expected `sensor` or `color` in `parts`",
+            ),
+            (
+                format!("[{X}, {{ sensor = \"a/y\" }}]"),
+                "missing field `color` in `parts`",
+            ),
+            (
+                "5".into(),
+                "invalid type: integer `5`, expected a sequence in `parts`",
+            ),
+        ] {
+            assert_eq!(read(&bad).unwrap_err(), message, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_limit_is_a_number_or_a_sensor() {
+        let read = |value: &str| {
+            let properties = const { &[property("total", Control::Limit, Some("100"))] };
+            read(properties, &format!("total = {value}"))
+        };
+        let fixed = read("7.5").unwrap();
+        assert_eq!(fixed.limit("total"), &Limit::Number(7.5));
+        assert_eq!(fixed.sensors().count(), 0);
+        let sensor = read("\"a/z\"").unwrap();
+        assert_eq!(sensor.limit("total"), &Limit::Sensor("a/z".into()));
+        assert!(sensor.sensors().eq(["a/z"]));
+        for (bad, message) in [
+            ("inf", "`total` must be finite"),
+            ("nan", "`total` must be finite"),
+            ("true", "a number or a sensor id in `total`"),
+            (
+                "\"z\"",
+                "\"z\" is not a sensor id of the form <group>/<sensor>",
+            ),
+        ] {
+            assert_eq!(read(bad).unwrap_err(), message, "{bad}");
+        }
     }
 
     #[test]

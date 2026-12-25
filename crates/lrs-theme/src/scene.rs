@@ -81,14 +81,15 @@ impl Scene {
         let mut sensors: Vec<String> = Vec::new();
         let mut layers = Vec::new();
         for ElementSpec { kind, values } in &theme.elements {
-            let mut is_static = true;
+            let mut has_sensors = false;
             for id in values.sensors() {
-                is_static = false;
+                has_sensors = true;
                 if !sensors.iter().any(|known| known == id) {
                     sensors.push(id.to_owned());
                 }
             }
             let layer = (kind.build)(values, assets, size)?;
+            let is_static = !has_sensors && !layer.is_timed();
             if is_static && layers.is_empty() && !is_for_editing {
                 layer.draw(&mut base, whole(size));
             } else {
@@ -159,11 +160,14 @@ impl Scene {
         }
     }
 
-    /// When to render again, or `None` when nothing moves.
+    /// When to render again, or `None` when nothing changes without new values.
     pub fn next_frame(&self) -> Option<Instant> {
         let started = self.layers.iter().filter_map(|layer| layer.moving_since());
-        let first = started.min()?;
-        Some(self.last_render.map_or(first, |last| last + FRAME_INTERVAL))
+        let moving = started
+            .min()
+            .map(|first| self.last_render.map_or(first, |last| last + FRAME_INTERVAL));
+        let changes = self.layers.iter().filter_map(|layer| layer.next_change());
+        changes.chain(moving).min()
     }
 
     /// The pixels to send, in order. They count as shown from now on.
@@ -207,8 +211,19 @@ impl Scene {
             rgb: self.shown.copy_shifted(rect, self.shift),
         };
         match self.update {
-            Update::Rects { max_pixels, .. } => changed
+            Update::Rects {
+                max_pixels,
+                needs_neighbors,
+                ..
+            } => changed
                 .into_iter()
+                .map(|rect| {
+                    if needs_neighbors {
+                        self.with_neighbors(rect)
+                    } else {
+                        rect
+                    }
+                })
                 .flat_map(|rect| strips(rect, max_pixels))
                 .map(patch)
                 .collect(),
@@ -261,6 +276,35 @@ impl Scene {
             let [old, new] = colors(x, y).map(|color| self.format.quantize(color));
             old != new
         })
+    }
+
+    /// Widens a changed rectangle by the pixels that lost or got a neighbor of their color, and further until
+    /// it cuts no pixel off from its only such neighbor.
+    fn with_neighbors(&self, rect: Rect) -> Rect {
+        let pixel = |x, y| {
+            let color = self.shown.shifted_pixel(x, y, self.shift);
+            self.format.quantize(color)
+        };
+        let is_cut_off = |end: u16, inside: u16, outside: u16| {
+            (rect.y..rect.y + rect.height).any(|y| {
+                let color = pixel(end, y);
+                color == pixel(outside, y) && color != pixel(inside, y)
+            })
+        };
+        let last_column = self.shown.size().width - 1;
+        let mut left = rect.x.saturating_sub(1);
+        let mut right = (rect.x + rect.width).min(last_column);
+        while left > 0 && is_cut_off(left, left + 1, left - 1) {
+            left -= 1;
+        }
+        while right < last_column && is_cut_off(right, right - 1, right + 1) {
+            right += 1;
+        }
+        Rect {
+            x: left,
+            width: right - left + 1,
+            ..rect
+        }
     }
 }
 
@@ -341,9 +385,14 @@ pub(crate) mod tests {
     }
 
     fn rects() -> Info {
+        rects_with(false)
+    }
+
+    fn rects_with(needs_neighbors: bool) -> Info {
         info(Update::Rects {
             command_cost: 11,
             max_pixels: MAX_PIXELS,
+            needs_neighbors,
         })
     }
 
@@ -356,7 +405,7 @@ pub(crate) mod tests {
         Theme::parse(&(head + &elements.concat()), dir, &fonts()).unwrap()
     }
 
-    fn scene(elements: Vec<String>) -> Scene {
+    pub(crate) fn scene(elements: Vec<String>) -> Scene {
         Scene::new(theme(elements), rects()).unwrap()
     }
 
@@ -382,7 +431,7 @@ pub(crate) mod tests {
         bar("a/x", [10, 20], [100, 10], RED, "")
     }
 
-    fn values(values: &[(&'static str, Option<f64>)]) -> Snapshot {
+    pub(crate) fn values(values: &[(&'static str, Option<f64>)]) -> Snapshot {
         let mut group = Group::new("a", GroupKind::Cpu, "A");
         for &(id, value) in values {
             group.number(id, id, Kind::Load, value);
@@ -393,11 +442,11 @@ pub(crate) mod tests {
         }
     }
 
-    fn x(value: f64) -> Snapshot {
+    pub(crate) fn x(value: f64) -> Snapshot {
         values(&[("x", Some(value))])
     }
 
-    fn ms(millis: u64) -> Duration {
+    pub(crate) fn ms(millis: u64) -> Duration {
         Duration::from_millis(millis)
     }
 
@@ -425,17 +474,17 @@ pub(crate) mod tests {
             .collect()
     }
 
-    struct Screen(Vec<Option<[u8; 3]>>);
+    pub(crate) struct Screen(Vec<Option<[u8; 3]>>);
 
     impl Screen {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self(vec![
                 None;
                 usize::from(SCREEN.width) * usize::from(SCREEN.height)
             ])
         }
 
-        fn apply(&mut self, patches: &[Patch]) {
+        pub(crate) fn apply(&mut self, patches: &[Patch]) {
             for Patch { rect, rgb } in patches {
                 let pixels = usize::from(rect.width) * usize::from(rect.height);
                 assert!(pixels > 0 && pixels <= MAX_PIXELS as usize);
@@ -449,11 +498,11 @@ pub(crate) mod tests {
             }
         }
 
-        fn shows(&self, frame: &Frame) -> bool {
+        pub(crate) fn shows(&self, frame: &Frame) -> bool {
             quantized(frame).into_iter().map(Some).eq(self.0.clone())
         }
 
-        fn shows_shifted(&self, frame: &Frame, step: u64) -> bool {
+        pub(crate) fn shows_shifted(&self, frame: &Frame, step: u64) -> bool {
             let [dx, dy] = offset(step);
             let mut moved = Frame::new(SCREEN, [0; 3]);
             for y in 0..SCREEN.height {
@@ -468,7 +517,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn random(seed: u32) -> impl FnMut(u64) -> u64 {
+    pub(crate) fn random(seed: u32) -> impl FnMut(u64) -> u64 {
         let mut state = seed;
         move |limit| {
             state ^= state << 13;
@@ -520,6 +569,67 @@ pub(crate) mod tests {
                 let fresh = at_rest(overlapping(), &snapshot);
                 assert!(screen.shows(fresh.frame()), "step {step}");
                 redrawn.render(now);
+            }
+        }
+    }
+
+    /// Marks in `spoiled` what a display shows wrong that needs a pixel of the same color beside each one.
+    fn spoil(spoiled: &mut [bool], patches: &[Patch]) {
+        for Patch { rect, rgb } in patches {
+            let width = usize::from(rect.width);
+            let rows = rgb.as_chunks::<3>().0.chunks(width);
+            for (y, row) in (usize::from(rect.y)..).zip(rows) {
+                let start = y * usize::from(SCREEN.width) + usize::from(rect.x);
+                spoiled[start..][..width].copy_from_slice(&alone(row));
+            }
+        }
+    }
+
+    /// For each pixel of a row, whether both neighbors have another color.
+    fn alone(row: &[[u8; 3]]) -> Vec<bool> {
+        let row: Vec<_> = row
+            .iter()
+            .map(|&color| PixelFormat::Rgb565.quantize(color))
+            .collect();
+        let is_same =
+            |x: usize, other: Option<usize>| other.and_then(|i| row.get(i)) == Some(&row[x]);
+        (0..row.len())
+            .map(|x| !is_same(x, x.checked_sub(1)) && !is_same(x, Some(x + 1)))
+            .collect()
+    }
+
+    #[test]
+    fn no_pixel_loses_the_neighbors_it_needs() {
+        let ring = "[[element]]\ntype = \"ring\"\nsensor = \"a/y\"\nat = [30, 70]\ndiameter = 60\nthickness = 12\n\
+                    color = \"#ffa046\"\ntrack = \"#222734\"\n";
+        let mut random = random(0x9E37_79B9);
+        let elements = [overlapping(), vec![ring.to_owned()]].concat();
+        let mut scene = Scene::new(theme(elements), rects_with(true)).unwrap();
+        let mut spoiled = vec![false; usize::from(SCREEN.width) * usize::from(SCREEN.height)];
+        let mut now = Instant::now();
+        for step in 0..300 {
+            if step % 20 == 19 {
+                scene.shift(step);
+            }
+            let mut value = || Some(random(1200) as f64 / 10.0);
+            scene.set_values(
+                &values(&[("x", value()), ("y", value()), ("z", value())]),
+                now,
+            );
+            for _ in 0..4 {
+                spoil(&mut spoiled, &scene.render(now));
+                for y in 0..SCREEN.height {
+                    let pixel = |x| scene.shown.shifted_pixel(x, y, scene.shift);
+                    let row: Vec<_> = (0..SCREEN.width).map(pixel).collect();
+                    let start = usize::from(y) * row.len();
+                    let is_spoiled = &spoiled[start..][..row.len()];
+                    for (x, (&is_spoiled, is_alone)) in
+                        is_spoiled.iter().zip(alone(&row)).enumerate()
+                    {
+                        assert!(is_alone || !is_spoiled, "step {step}: ({x}, {y})");
+                    }
+                }
+                now += ms(60);
             }
         }
     }

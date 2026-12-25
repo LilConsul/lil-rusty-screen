@@ -52,6 +52,9 @@ pub enum Update {
         /// In pixels of transfer time.
         command_cost: u32,
         max_pixels: u32,
+        /// Whether a pixel gets a wrong color if its rectangle has no pixel of the same color next to it in
+        /// the row.
+        needs_neighbors: bool,
     },
     FullFrame,
 }

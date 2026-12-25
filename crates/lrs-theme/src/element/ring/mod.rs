@@ -10,14 +10,17 @@ use lrs_sensors::Snapshot;
 
 use self::arc::{Arc, box_around};
 use self::ticks::{LONG_EVERY, TICK_COLOR, TICK_GAP, TICK_LENGTH, TICK_WIDTH, TICKS, Ticks};
-use super::meter::{COLOR, METERS, Meter, RANGE, SENSOR, TRACK};
+use super::meter::{
+    COLOR, METERS, Meter, RANGE, SENSOR, TRACK, TRAIL, TRAIL_DELAY, TRAIL_FALL_COLOR,
+    TRAIL_RISE_COLOR, TRAIL_THRESHOLD,
+};
 use super::{
     Area, Control, Corner, Element, ElementKind, Lowest, Property, Role, Selection, Values,
     blend_each, on_screen,
 };
 use crate::assets::Assets;
 use crate::frame::Frame;
-use crate::smooth::{Edges, Paint};
+use crate::smooth::Paint;
 use crate::theme::ThemeError;
 
 const fn angle(
@@ -97,6 +100,11 @@ pub(super) const KIND: ElementKind = ElementKind {
         TICK_WIDTH,
         TICK_GAP,
         TICK_COLOR,
+        TRAIL,
+        TRAIL_RISE_COLOR,
+        TRAIL_FALL_COLOR,
+        TRAIL_THRESHOLD,
+        TRAIL_DELAY,
     ],
     build,
     check: Some(check),
@@ -149,7 +157,7 @@ fn build(
         box_around(corners.flat_map(|[left, top, right, bottom]| [[left, top], [right, bottom]]));
     let length = outer * arc.sweep().to_radians();
     Ok(Box::new(Ring {
-        meter: Meter::new(values, length.round().max(1.0) as u16),
+        meter: Meter::new(values, length.round().max(1.0) as u16).with_trail(values),
         arc,
         at,
         diameter,
@@ -219,21 +227,11 @@ impl Element for Ring {
     }
 
     fn draw(&self, target: &mut Frame, area: Rect) {
-        let steps = self.meter.filled();
-        let filled = self.degrees(steps);
         blend_each(target, area, self.bounds, |point| {
-            // The end of an empty or a full ring would be smoothed along the end of the track.
-            let inner = if steps == 0 {
-                f32::NEG_INFINITY
-            } else if steps == self.meter.steps() {
-                f32::INFINITY
-            } else {
-                -self.arc.to_filled(point, filled)
-            };
-            self.paint.at(Edges {
-                outer: self.arc.to_edge(point),
-                inner,
-            })
+            self.meter
+                .color(&self.paint, self.arc.to_edge(point), |steps| {
+                    -self.arc.to_filled(point, self.degrees(steps))
+                })
         });
         if let Some(ticks) = &self.ticks {
             let [red, green, blue, alpha] = self.tick_color;
@@ -260,12 +258,13 @@ impl Element for Ring {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use lrs_lcd::{Rect, Size};
 
     use crate::element::tests::{
-        SCREEN, assert_leaves_no_marks, assert_parts_equal_the_whole, build, draw, show,
+        SCREEN, assert_leaves_no_marks, assert_no_marks_after, assert_parts_equal_the_whole,
+        assert_trails_are_clean, build, draw, show,
     };
     use crate::element::{Area, Element};
     use crate::frame::Frame;
@@ -517,6 +516,46 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn trails_are_clean() {
+        let around = Rect {
+            x: 9,
+            y: 9,
+            width: 42,
+            height: 42,
+        };
+        for ([start, end], thickness, radius) in [
+            (ARC, 10, 0),
+            ([135, -135], 10, 1000),
+            (CIRCLE, 10, 0),
+            (CIRCLE, 10, 1000),
+            ([20, 340], 20, 4),
+        ] {
+            let toml = format!(
+                "type = \"ring\"\nsensor = \"a/x\"\nat = [10, 10]\ndiameter = 40\n\
+                 thickness = {thickness}\nstart = {start}\nend = {end}\nradius = {radius}\n\
+                 color = \"#ff0000\"\ntrack = \"#0000ff\""
+            );
+            assert_trails_are_clean(&toml, around);
+        }
+    }
+
+    #[test]
+    fn trails_leave_no_marks() {
+        for [start, end] in [ARC, CIRCLE] {
+            let elements = format!(
+                "[[element]]\ntype = \"rectangle\"\nat = [5, 5]\nsize = [110, 140]\n\
+                 radius = 20\ncolor = \"#336699\"\n\
+                 [[element]]\ntype = \"ring\"\nsensor = \"a/x\"\nat = [10, 20]\n\
+                 diameter = 100\nthickness = 14\nstart = {start}\nend = {end}\nradius = 7\n\
+                 color = \"#ff000080\"\ntrack = \"#222734\"\ntrail = \"both\"\n\
+                 trail_fall_color = \"#ffffff80\""
+            );
+            let values = [0.0, 90.0, 10.0, 100.0, 0.0, 40.0];
+            assert_no_marks_after(&elements, &values, Duration::from_secs(1));
         }
     }
 }

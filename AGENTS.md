@@ -80,6 +80,8 @@ Add a crate only when there is real code for it.
 - A 6-byte command and its pixels are separate writes: joined writes hang the display.
 - Never send the reset command (101).
 - Every pixel sent costs time, so only changed rectangles are sent.
+- A pixel gets a wrong color if its rectangle has no pixel of the same color next to it in the row, so
+  changes are sent with their neighbors (`needs_neighbors`).
 
 ## Code
 
