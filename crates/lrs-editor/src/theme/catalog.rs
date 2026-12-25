@@ -5,7 +5,7 @@ use lrs_theme::{Control, ElementKind, KindGroup, Property, format};
 use toml_edit::Value;
 
 use crate::i18n::name;
-use crate::theme::document::for_sensor as property_for;
+use crate::theme::document::{Document, for_sensor as property_for};
 
 /// What is dragged.
 #[derive(Debug, Clone)]
@@ -142,6 +142,20 @@ pub fn other_kinds(
         .collect()
 }
 
+/// What tells an element apart from others of its kind: its text, sensor or picture. Empty without one.
+pub fn detail(document: &Document, index: usize) -> String {
+    let mut properties = document.kind(index).properties.iter();
+    let property = properties.find(|property| {
+        matches!(
+            property.control,
+            Control::Template | Control::Sensor | Control::Image
+        )
+    });
+    let value = property.and_then(|property| document.get(index, property));
+    let text = value.as_ref().and_then(Value::as_str).unwrap_or_default();
+    text.replace(['\r', '\n'], " ")
+}
+
 /// The property with a picture that a new element cannot do without.
 pub fn picture(kind: &'static ElementKind) -> Option<&'static Property> {
     let is_needed = |property: &&Property| {
@@ -157,7 +171,7 @@ mod tests {
     use lrs_theme::element_kinds;
 
     use super::*;
-    use crate::tests::kind;
+    use crate::tests::{kind, theme_text};
 
     fn snapshot() -> Snapshot {
         let mut snapshot = crate::tests::snapshot("cpu/load/total", 12.0);
@@ -274,6 +288,47 @@ mod tests {
         assert!(!is_number("cpu/load/total"));
         assert!(is_number("gpu0/temp/core") && is_number("gpu0/power/draw"));
         assert!(!is_number("gone/sensor"));
+    }
+
+    #[test]
+    fn rows_tell_elements_apart() {
+        let source = Property {
+            key: "source",
+            name: "Source",
+            control: Control::Sensor,
+            role: lrs_theme::Role::Plain,
+            default: None,
+            initial: None,
+        };
+        let known = element_kinds().iter().map(|kind| ElementKind {
+            properties: kind.properties,
+            ..*kind
+        });
+        let invented = ElementKind {
+            key: "invented",
+            properties: Vec::leak(vec![source]),
+            ..*kind(element_kinds(), "rectangle")
+        };
+        let kinds = Vec::leak(known.chain([invented]).collect());
+        let elements = [
+            (
+                "type = \"text\"\ntext = \"{cpu/load/total|0}%\"",
+                "{cpu/load/total|0}%",
+            ),
+            ("type = \"text\"\ntext = \"a\\nb\"", "a b"),
+            (
+                "type = \"bar\"\nsensor = \"cpu/load/total\"",
+                "cpu/load/total",
+            ),
+            ("type = \"image\"\npath = \"card.png\"", "card.png"),
+            ("type = \"rectangle\"", ""),
+            ("type = \"invented\"\nsource = \"a/b\"", "a/b"),
+        ];
+        let toml = elements.map(|(toml, _)| format!("[[element]]\n{toml}\n"));
+        let document = Document::parse(&theme_text(&toml.concat()), kinds).unwrap();
+        for (index, (_, expected)) in elements.into_iter().enumerate() {
+            assert_eq!(detail(&document, index), expected);
+        }
     }
 
     #[test]

@@ -66,7 +66,8 @@ target\release\lil-rusty-screen-editor.exe
 
 It opens the theme that `config.toml` names. Drag elements, sensors and pictures onto the screen, and
 change them there or in the fields on the right. The mouse wheel makes the screen larger or smaller, and
-with the wheel pressed it moves. *Show on display* sends the theme to
+with the wheel pressed it moves. The tab *Layers* lists the elements from front to back; drag them there,
+or press `Ctrl+]` and `Ctrl+[`, and `]` and `[` for all the way. *Show on display* sends the theme to
 `lil-rusty-screen-monitor` without saving it, and starts that if needed; *Reset* draws the whole
 display again. Saving keeps the comments in `theme.toml`.
 

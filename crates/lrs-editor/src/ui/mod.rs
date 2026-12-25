@@ -51,6 +51,8 @@ pub fn init(cx: &mut App) {
         colors.ring = color(SELECTION);
         colors.title_bar = panel;
         colors.title_bar_border = line;
+        colors.tab_foreground = dim;
+        colors.tab_active_foreground = text;
         colors.sidebar = panel;
         colors.sidebar_border = line;
         colors.popover = panel;

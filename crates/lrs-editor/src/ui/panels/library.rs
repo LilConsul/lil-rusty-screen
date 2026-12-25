@@ -6,11 +6,12 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{resizable_panel, v_resizable};
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, button::Button};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Div, Entity, EventEmitter, IntoElement, Pixels, Render, SharedString, Stateful,
-    Subscription, Window, div, px, rgb,
+    App, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement, Pixels, Render,
+    SharedString, Stateful, Subscription, Window, div, px, rgb,
 };
 use lrs_theme::ElementKind;
 use rust_i18n::t;
@@ -18,6 +19,7 @@ use rust_i18n::t;
 use crate::i18n::name;
 use crate::screen::pointer::Pointer;
 use crate::theme::catalog::{self, Item, KindButton, Row, Section};
+use crate::ui::panels::layers::Layers;
 use crate::ui::pointers;
 use crate::ui::state::State;
 use crate::ui::style::{ROW, round, space};
@@ -26,8 +28,17 @@ const KIND_HEIGHT: Pixels = px(40.0);
 /// Enough for two rows of buttons.
 const ELEMENTS_HEIGHT: Pixels = px(144.0);
 
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Sensors,
+    Layers,
+}
+
 pub struct Library {
     state: Entity<State>,
+    canvas: FocusHandle,
+    page: Page,
+    layers: Entity<Layers>,
     search: Entity<InputState>,
     /// The ids of the groups of sensors that the user opened.
     open: HashSet<String>,
@@ -40,7 +51,7 @@ pub struct Picked(pub Item);
 impl EventEmitter<Picked> for Library {}
 
 /// What the pointer carries.
-struct Ghost(SharedString);
+pub(super) struct Ghost(pub SharedString);
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -61,7 +72,13 @@ pub fn kind_name(kind: &ElementKind) -> SharedString {
 }
 
 impl Library {
-    pub fn new(state: Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `canvas` gets the focus back after a click on a tab.
+    pub fn new(
+        state: Entity<State>,
+        canvas: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let search = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(t!("library.search"))
@@ -78,10 +95,27 @@ impl Library {
                 cx.observe(&state, |_, _, cx| cx.notify()),
                 cx.subscribe(&search, typed),
             ],
+            layers: cx.new(|cx| Layers::new(state.clone(), canvas.clone(), cx)),
             state,
+            canvas,
+            page: Page::Sensors,
             search,
             open: HashSet::new(),
         }
+    }
+
+    fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        TabBar::new("library-tabs")
+            .underline()
+            .small()
+            .selected_index(self.page as usize)
+            .child(Tab::new().label(t!("library.sensors").into_owned()))
+            .child(Tab::new().label(t!("library.layers").into_owned()))
+            .on_click(cx.listener(|library, &index, window, cx| {
+                library.page = [Page::Sensors, Page::Layers][index];
+                window.focus(&library.canvas, cx);
+                cx.notify();
+            }))
     }
 
     /// Something that can be dragged, or added with a click.
@@ -93,6 +127,7 @@ impl Library {
     ) -> Stateful<Div> {
         let picked = item.clone();
         let hover = cx.theme().secondary_hover;
+        let library = cx.entity();
         div()
             .id(id.into())
             .relative()
@@ -100,7 +135,12 @@ impl Library {
             .cursor_grab()
             .child(pointers::over(Pointer::OpenHand))
             .hover(move |style| style.bg(hover))
-            .on_drag(item, move |_, _, _, cx| cx.new(|_| Ghost(name.clone())))
+            .on_drag(item, move |_, _, window, cx| {
+                // For Escape.
+                let canvas = library.read(cx).canvas.clone();
+                window.focus(&canvas, cx);
+                cx.new(|_| Ghost(name.clone()))
+            })
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Picked(picked.clone()))))
     }
 
@@ -278,20 +318,30 @@ impl Render for Library {
             .when(is_empty, |list| {
                 list.child(heading(t!("library.nothing-found"), cx))
             });
-        let sensors = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(
+        let head = div()
+            .flex_none()
+            .px(space::M)
+            .pt(space::M)
+            .pb(space::XS)
+            .child(self.tabs(cx));
+        let page = div().size_full().flex().flex_col();
+        let page = match self.page {
+            Page::Sensors => page
+                .child(
+                    head.flex()
+                        .flex_col()
+                        .gap(space::S)
+                        .child(Input::new(&self.search).id("search").small()),
+                )
+                .child(list),
+            Page::Layers => page.child(head).child(
                 div()
-                    .flex_none()
-                    .px(space::M)
-                    .pt(space::M)
-                    .pb(space::XS)
-                    .child(heading(t!("library.sensors"), cx))
-                    .child(Input::new(&self.search).id("search").small()),
-            )
-            .child(list);
+                    .flex_1()
+                    .min_h_0()
+                    .pb(space::S)
+                    .child(self.layers.clone()),
+            ),
+        };
         div().size_full().text_sm().child(
             v_resizable("library")
                 .child(
@@ -304,7 +354,7 @@ impl Render for Library {
                 .child(
                     resizable_panel()
                         .size_range(px(90.0)..Pixels::MAX)
-                        .child(sensors),
+                        .child(page),
                 ),
         )
     }

@@ -20,6 +20,7 @@ use crate::screen::gesture::turn_to;
 use crate::storage::images::Fit;
 use crate::theme::catalog::{is_number, other_kinds};
 use crate::theme::editing::{Editing, Run};
+use crate::theme::edits::Restack;
 use crate::ui::controls::{self, Built, OnChange, Setting};
 use crate::ui::panels::library::kind_name;
 use crate::ui::state::State;
@@ -225,13 +226,15 @@ impl Properties {
                 .pt(space::XS)
                 .child(
                     button("forward", "icons/bring-to-front.svg", forward).on_click(cx.listener(
-                        |this, _, _, cx| this.edit(cx, |editing| editing.restack_selected(true)),
+                        |this, _, _, cx| {
+                            this.edit(cx, |editing| editing.restack_selected(Restack::Forward))
+                        },
                     )),
                 )
                 .child(
                     button("back", "icons/send-to-back.svg", back).on_click(cx.listener(
                         |this, _, _, cx| {
-                            this.edit(cx, |editing| editing.restack_selected(false));
+                            this.edit(cx, |editing| editing.restack_selected(Restack::Back));
                         },
                     )),
                 )
@@ -557,6 +560,14 @@ mod tests {
         let expected = theme_text(BOX)
             .replace("\"Test\"", "\"{Mine\"")
             .replace("#000000", "#010203");
+        assert_eq!(rig.text(cx), expected);
+    }
+
+    #[gpui_kit::test]
+    async fn brackets_can_be_typed(cx: &mut TestAppContext) {
+        let rig = Rig::open(&[BOX, TEXT].concat(), cx).await;
+        fill(&rig, "name", "a]х", cx);
+        let expected = theme_text(&[BOX, TEXT].concat()).replace("\"Test\"", "\"a]х\"");
         assert_eq!(rig.text(cx), expected);
     }
 
