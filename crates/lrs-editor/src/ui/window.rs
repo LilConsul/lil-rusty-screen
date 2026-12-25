@@ -23,6 +23,7 @@ use crate::ui::canvas::Canvas;
 use crate::ui::library::{Library, Picked};
 use crate::ui::properties::Properties;
 use crate::ui::state::State;
+use crate::ui::style::space;
 
 const CONTEXT: &str = "Editor";
 /// The two parts of the side column share a higher or lower window in this proportion.
@@ -260,10 +261,10 @@ impl EditorWindow {
             .min_w_0()
             .flex()
             .items_center()
-            .gap_2()
+            .gap(space::S)
             .text_sm()
             .text_color(theme.muted_foreground)
-            .child(div().flex_none().size(px(8.0)).rounded_full().bg(color))
+            .child(div().flex_none().size(space::S).rounded_full().bg(color))
             .child(div().min_w_0().text_ellipsis().child(label.text()))
     }
 
@@ -294,10 +295,10 @@ impl EditorWindow {
         div()
             .flex_1()
             .min_w_0()
-            .pr_2()
+            .pr(space::S)
             .flex()
             .items_center()
-            .gap_2()
+            .gap(space::S)
             .child(t!("window.title").into_owned())
             .child(
                 button("undo", "icons/undo-2.svg", t!("bar.undo").into_owned())
@@ -378,9 +379,9 @@ impl Render for EditorWindow {
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap_2()
-                .px_3()
-                .py_2()
+                .gap(space::S)
+                .px(space::M)
+                .py(space::S)
                 .border_t_1()
                 .border_color(theme.border)
                 .text_sm()

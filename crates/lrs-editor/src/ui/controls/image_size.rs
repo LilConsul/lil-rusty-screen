@@ -8,6 +8,7 @@ use rust_i18n::t;
 
 use super::*;
 use crate::document::pair_value;
+use crate::ui::style::{ROW, space};
 
 struct ImageSize {
     sides: Option<Built>,
@@ -75,8 +76,8 @@ impl Render for ImageSize {
         div()
             .flex()
             .flex_col()
-            .gap_1()
-            .child(own)
+            .gap(space::XS)
+            .child(div().h(ROW).flex().items_center().child(own))
             .children(self.sides.as_ref().map(|sides| sides.view.clone()))
     }
 }

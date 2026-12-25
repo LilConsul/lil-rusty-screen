@@ -18,10 +18,11 @@ use rust_i18n::t;
 use crate::catalog::{self, Item, KindButton, Row, Section};
 use crate::i18n::name;
 use crate::ui::state::State;
+use crate::ui::style::{ROW, round, space};
 
 const KIND_HEIGHT: Pixels = px(40.0);
 /// Enough for two rows of buttons.
-const ELEMENTS_HEIGHT: Pixels = px(142.0);
+const ELEMENTS_HEIGHT: Pixels = px(144.0);
 
 pub struct Library {
     state: Entity<State>,
@@ -42,9 +43,9 @@ struct Ghost(SharedString);
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .px_2()
-            .py_1()
-            .rounded_md()
+            .px(space::S)
+            .py(space::XS)
+            .rounded(round::S)
             .bg(cx.theme().primary)
             .text_color(cx.theme().primary_foreground)
             .text_sm()
@@ -91,7 +92,7 @@ impl Library {
         let hover = cx.theme().secondary_hover;
         div()
             .id(id.into())
-            .rounded_md()
+            .rounded(round::S)
             .cursor_grab()
             .hover(move |style| style.bg(hover))
             .on_drag(item, move |_, _, _, cx| cx.new(|_| Ghost(name.clone())))
@@ -104,10 +105,9 @@ impl Library {
         let card = |button: Stateful<Div>, name: SharedString| {
             button
                 .h(KIND_HEIGHT)
-                .px_2()
+                .px(space::S)
                 .flex()
                 .items_center()
-                .justify_center()
                 .border_1()
                 .border_color(line)
                 .bg(raised)
@@ -128,6 +128,7 @@ impl Library {
                     .label(name(&format!("group.{}", group.key), group.name))
                     .dropdown_caret(true)
                     .h(KIND_HEIGHT)
+                    .px(space::S)
                     .dropdown_menu(move |menu, _, _| {
                         kinds.iter().fold(menu, |menu, &kind| {
                             let library = library.clone();
@@ -150,23 +151,27 @@ impl Library {
         let id = format!("sensor-{}", row.id);
         let cost = row.megabytes.map(|megabytes| {
             div()
-                .px_1()
+                .px(space::XS)
                 .border_1()
                 .border_color(rgb(0x6b5626))
                 .text_color(rgb(0xffc24c))
-                .rounded_sm()
+                .rounded(round::S)
                 .text_xs()
                 .child(t!("library.cost", megabytes = megabytes).into_owned())
         });
         Self::draggable(id, name.clone(), item, cx)
             .flex()
-            .gap_2()
+            .gap(space::S)
             .items_center()
-            .px_2()
-            .py_1()
+            .h(ROW)
+            // Under the name of the group, after its arrow.
+            .pl(space::XL)
+            .pr(space::S)
             .child(div().flex_1().min_w_0().text_ellipsis().child(name))
             .children(cost)
-            .child(div().text_color(dim).child(SharedString::from(&row.value)))
+            .when(!row.value.is_empty(), |line| {
+                line.child(div().text_color(dim).child(SharedString::from(&row.value)))
+            })
             .test_support()
     }
 
@@ -188,10 +193,11 @@ impl Library {
             .id(SharedString::from(format!("section-{id}")))
             .flex()
             .items_center()
-            .gap_1()
-            .mt_1()
-            .py_1()
-            .rounded_md()
+            .gap(space::XS)
+            .h(ROW)
+            .mt(space::XS)
+            .px(space::S)
+            .rounded(round::S)
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .text_color(theme.muted_foreground)
@@ -209,14 +215,14 @@ impl Library {
                     .text_ellipsis()
                     .child(SharedString::from(&section.name)),
             )
-            .child(div().pr_2().child(section.rows.len().to_string()))
+            .child(div().child(section.rows.len().to_string()))
             .test_support()
     }
 }
 
 fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
-        .mb_1()
+        .mb(space::S)
         .text_sm()
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
@@ -252,17 +258,17 @@ impl Render for Library {
             .test_support()
             .size_full()
             .overflow_y_scroll()
-            .p_3()
+            .p(space::M)
             .child(heading(t!("library.elements"), cx))
-            .child(div().grid().grid_cols(3).gap(px(6.0)).children(buttons));
+            .child(div().grid().grid_cols(3).gap(space::S).children(buttons));
         let list = div()
             .id("sensors")
             .test_support()
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px_3()
-            .pb_3()
+            .px(space::M)
+            .pb(space::M)
             .children(list)
             .when(is_empty, |list| {
                 list.child(heading(t!("library.nothing-found"), cx))
@@ -274,9 +280,9 @@ impl Render for Library {
             .child(
                 div()
                     .flex_none()
-                    .px_3()
-                    .pt_3()
-                    .pb_1()
+                    .px(space::M)
+                    .pt(space::M)
+                    .pb(space::XS)
                     .child(heading(t!("library.sensors"), cx))
                     .child(Input::new(&self.search).id("search").small()),
             )

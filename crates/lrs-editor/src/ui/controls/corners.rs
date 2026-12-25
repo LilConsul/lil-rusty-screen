@@ -12,6 +12,7 @@ use super::pair::parts;
 use super::*;
 use crate::document::number_value;
 use crate::gesture::{radii, radii_value};
+use crate::ui::style::space;
 
 struct Corners {
     one: Built,
@@ -73,7 +74,8 @@ impl Render for Corners {
             }));
         div()
             .flex()
-            .gap_1()
+            .items_start()
+            .gap(space::XS)
             .child(div().flex_1().min_w_0().child(shown.view.clone()))
             .child(button)
     }

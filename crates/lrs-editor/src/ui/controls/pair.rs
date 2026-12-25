@@ -6,6 +6,7 @@ use toml_edit::Array;
 
 use super::field::{Field, NUMBER, Syntax};
 use super::*;
+use crate::ui::style::space;
 
 pub fn build(
     labels: [&'static str; 2],
@@ -23,9 +24,7 @@ struct Parts {
 
 impl Render for Parts {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let is_wide = self.fields.len() > 2;
-        let grid = div().grid().gap_1();
-        let grid = grid.grid_cols(2).when(is_wide, |grid| grid.gap_1());
+        let grid = div().grid().grid_cols(2).gap(space::XS);
         grid.children(self.fields.iter().cloned())
     }
 }

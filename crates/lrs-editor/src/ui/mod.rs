@@ -6,6 +6,7 @@ pub mod icons;
 pub mod library;
 pub mod properties;
 pub mod state;
+pub mod style;
 pub mod window;
 
 use async_channel::Receiver;
@@ -16,6 +17,7 @@ use rust_i18n::t;
 
 use crate::Options;
 use crate::link::Target;
+use style::round;
 use window::EditorWindow;
 
 pub const SMALLEST: Size<Pixels> = size(px(900.0), px(620.0));
@@ -35,6 +37,8 @@ pub fn init(cx: &mut App) {
         let color = |hex: u32| Hsla::from(rgb(hex));
         let [background, panel, raised, line] = [0x15171c, 0x1c1f26, 0x262a33, 0x30353f].map(color);
         let [text, dim, accent, on_accent] = [0xe8eaf0, 0x969db0, 0xff8a4c, 0x20120a].map(color);
+        theme.radius = round::S;
+        theme.radius_lg = round::L;
         let colors = &mut theme.colors;
         colors.background = background;
         colors.foreground = text;
@@ -51,6 +55,10 @@ pub fn init(cx: &mut App) {
         colors.muted = raised;
         colors.accent = raised;
         colors.accent_foreground = text;
+        colors.button = raised;
+        colors.button_hover = line;
+        colors.button_active = line;
+        colors.button_foreground = text;
         colors.secondary = raised;
         colors.secondary_hover = line;
         colors.secondary_active = line;
