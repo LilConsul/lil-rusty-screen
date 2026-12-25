@@ -5,7 +5,10 @@ use std::time::Instant;
 use lrs_lcd::{Rect, Size};
 use lrs_sensors::Snapshot;
 
-use super::meter::{COLOR, METERS, Meter, RANGE, SENSOR, TRACK};
+use super::meter::{
+    COLOR, METERS, Meter, RANGE, SENSOR, TRACK, TRAIL, TRAIL_DELAY, TRAIL_FALL_COLOR,
+    TRAIL_RISE_COLOR, TRAIL_THRESHOLD,
+};
 use super::property::ROTATION;
 use super::segments::join;
 use super::{
@@ -16,7 +19,7 @@ use crate::assets::Assets;
 use crate::diff::union;
 use crate::frame::Frame;
 use crate::placement::Placement;
-use crate::smooth::{Edges, Paint};
+use crate::smooth::Paint;
 use crate::theme::ThemeError;
 
 pub(super) const KIND: ElementKind = ElementKind {
@@ -116,6 +119,11 @@ pub(super) const KIND: ElementKind = ElementKind {
             initial: None,
         },
         ROTATION,
+        TRAIL,
+        TRAIL_RISE_COLOR,
+        TRAIL_FALL_COLOR,
+        TRAIL_THRESHOLD,
+        TRAIL_DELAY,
     ],
     build,
     check: None,
@@ -210,7 +218,8 @@ fn build(
         _ => "end_range",
     };
     let half = |sensor, range, color| Half {
-        meter: Meter::with_keys(values, sensor, range, shape.length.ceil() as u16),
+        meter: Meter::with_keys(values, sensor, range, shape.length.ceil() as u16)
+            .with_trail(values),
         paint: Paint {
             color: values.color(TRACK.key),
             border: values.color(color),
@@ -291,18 +300,8 @@ impl TwoWayBar {
     fn color(&self, half: usize, point: [f64; 2]) -> [u8; 4] {
         let point = self.to_half(half, point);
         let Half { meter, paint } = &self.halves[half];
-        let filled = meter.filled();
-        // The end of an empty or a full half would be smoothed along the outline.
-        let inner = if filled == 0 {
-            f64::NEG_INFINITY
-        } else if filled == meter.steps() {
-            f64::INFINITY
-        } else {
-            -self.shape.to_filled(point, filled.into())
-        };
-        paint.at(Edges {
-            outer: self.shape.to_edge(point) as f32,
-            inner: inner as f32,
+        meter.color(paint, self.shape.to_edge(point) as f32, |filled| {
+            -self.shape.to_filled(point, filled.into()) as f32
         })
     }
 }
@@ -373,7 +372,8 @@ mod tests {
 
     use super::*;
     use crate::element::tests::{
-        SCREEN, assert_leaves_no_marks, assert_parts_equal_the_whole, build, draw,
+        SCREEN, assert_leaves_no_marks, assert_no_marks_after, assert_parts_equal_the_whole,
+        assert_trails_are_clean, build, draw,
     };
     use crate::scene::tests::fonts;
     use crate::theme::Theme;
@@ -771,6 +771,69 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn trails_are_clean() {
+        let around = Rect {
+            x: 35,
+            y: 53,
+            width: 50,
+            height: 54,
+        };
+        for look in LOOKS {
+            for direction in ["horizontal", "vertical"] {
+                let more = format!("{look}\ndirection = \"{direction}\"");
+                let toml = describe([40, 63], [40, 34], &more).replace("a/y", "a/x");
+                assert_trails_are_clean(&toml, around);
+            }
+        }
+    }
+
+    #[test]
+    fn each_half_has_its_own_trail() {
+        const RISE: [u8; 3] = [255, 255, 0];
+        const FALL: [u8; 3] = [255, 255, 255];
+        let more = "trail = \"both\"\ntrail_rise_color = \"#ffff00\"\n\
+                    trail_fall_color = \"#ffffff\"";
+        let mut bar = bar([10, 20], [80, 8], [75.0, 25.0], more);
+        let change = Instant::now();
+        bar.set_values(&reading([Some(25.0), Some(25.0)]), change);
+        bar.advance(change + ANIMATION);
+        let later = change + ANIMATION;
+        bar.set_values(&reading([Some(25.0), Some(75.0)]), later);
+        bar.advance(later + Duration::from_millis(100));
+        let row = |bar: &dyn Element| {
+            let frame = draw(bar, SCREEN);
+            let row: Vec<_> = (10..90).map(|x| frame.pixel(x, 24)).collect();
+            row.chunk_by(|a, b| a == b)
+                .map(|run| (run[0], run.len()))
+                .collect::<Vec<_>>()
+        };
+        let start = [(BLUE, 10), (FALL, 20), (RED, 10)];
+        assert_eq!(row(&*bar)[..3], start);
+        // The first trail is over, the second still waits.
+        bar.advance(later + Duration::from_millis(600));
+        let expected = [(BLUE, 30), (RED, 10), (GREEN, 10), (RISE, 20), (BLUE, 10)];
+        assert_eq!(row(&*bar), expected);
+        bar.advance(later + Duration::from_millis(1001));
+        assert_eq!(bar.moving_since(), None);
+    }
+
+    #[test]
+    fn trails_leave_no_marks() {
+        for look in LOOKS {
+            let elements = format!(
+                "[[element]]\ntype = \"rectangle\"\nat = [5, 5]\nsize = [110, 140]\n\
+                 radius = 20\ncolor = \"#336699\"\n\
+                 [[element]]\ntype = \"two_way_bar\"\nstart_sensor = \"a/x\"\n\
+                 end_sensor = \"a/x\"\nend_range = [20, 60]\nat = [20, 60]\nsize = [80, 14]\n\
+                 start_color = \"#ff000080\"\nend_color = \"#00ff0080\"\n\
+                 track = \"#22273480\"\ntrail = \"both\"\ntrail_rise_color = \"#ffff0080\"\n{look}"
+            );
+            let values = [0.0, 90.0, 10.0, 100.0, 0.0, 40.0];
+            assert_no_marks_after(&elements, &values, Duration::from_secs(1));
         }
     }
 }
