@@ -7,7 +7,7 @@ use gpui_kit::{Context, IntoElement, Render, div};
 use rust_i18n::t;
 
 use super::*;
-use crate::document::pair_value;
+use crate::theme::document::pair_value;
 use crate::ui::style::{ROW, space};
 
 struct ImageSize {

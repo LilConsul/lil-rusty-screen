@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 use std::{fs, io, thread};
 
-use crate::editing::Editing;
+use crate::theme::editing::Editing;
 
 /// Another program may read the file at this moment.
 const TRIES: u32 = 20;
@@ -76,8 +76,8 @@ mod tests {
     use lrs_theme::element_kinds;
 
     use super::*;
-    use crate::document::Document;
     use crate::tests::{Folder, theme_text};
+    use crate::theme::document::Document;
 
     #[test]
     fn a_reader_never_sees_half_a_file() {

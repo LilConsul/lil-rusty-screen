@@ -1,4 +1,6 @@
-//! Calls to Windows.
+//! What comes from Windows: its fonts, and which programs run.
+
+pub mod fonts;
 
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,

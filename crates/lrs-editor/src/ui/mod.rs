@@ -1,10 +1,8 @@
 //! The views. They draw the state and pass events to it.
 
-pub mod canvas;
 pub mod controls;
 pub mod icons;
-pub mod library;
-pub mod properties;
+pub mod panels;
 pub mod state;
 pub mod style;
 pub mod window;
@@ -16,7 +14,7 @@ use gpui_kit::{App, Bounds, Hsla, Pixels, Size, WindowBounds, WindowOptions, px,
 use rust_i18n::t;
 
 use crate::Options;
-use crate::link::Target;
+use crate::monitor::link::Target;
 use style::round;
 use window::EditorWindow;
 
@@ -30,7 +28,7 @@ pub const SELECTION: u32 = 0x57a6ff;
 /// Call once before the first window opens.
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
-    canvas::init(cx);
+    panels::canvas::init(cx);
     window::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {

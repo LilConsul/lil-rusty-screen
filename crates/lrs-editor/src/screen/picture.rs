@@ -34,7 +34,7 @@ mod tests {
     use lrs_theme::{ANIMATION, Scene, Theme, element_kinds, system_fonts};
 
     use super::*;
-    use crate::editing::Editing;
+    use crate::theme::editing::Editing;
 
     #[test]
     fn enlarging_repeats_pixels() {
@@ -68,7 +68,7 @@ mod tests {
 
     #[test]
     fn the_picture_is_that_of_the_console_tool() {
-        let text = include_str!("../../../themes/default/theme.toml");
+        let text = include_str!("../../../../themes/default/theme.toml");
         let snapshot = crate::tests::snapshot("cpu/load/total", 42.0);
         let now = Instant::now();
         let mut editing = Editing::open(".".into(), text, element_kinds()).unwrap();

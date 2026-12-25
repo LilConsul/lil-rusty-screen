@@ -326,9 +326,9 @@ mod tests {
     use lrs_theme::element_kinds;
 
     use super::*;
-    use crate::document::{number_value, pair_value};
-    use crate::editing::Editing;
     use crate::tests::theme_text;
+    use crate::theme::document::{number_value, pair_value};
+    use crate::theme::editing::Editing;
 
     const SCREEN: Size = size(320, 480);
     const ZOOMS: [f64; 4] = [1.0, 2.0, 3.0, 4.0];

@@ -6,8 +6,8 @@ use std::{fs, io};
 use lrs_control::{Config, Paths};
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
-use crate::document::Form;
-use crate::files;
+use crate::storage::files;
+use crate::theme::document::Form;
 
 pub struct Settings {
     file: PathBuf,

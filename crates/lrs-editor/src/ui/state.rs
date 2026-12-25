@@ -11,14 +11,14 @@ use lrs_sensors::{Collector, Offer, Sensors, Snapshot, default_collectors, needs
 use lrs_theme::{ElementKind, element_kinds, system_fonts};
 use rust_i18n::t;
 
-use crate::document::Document;
-use crate::editing::Editing;
-use crate::files::{self, Outside, Theirs};
-use crate::fonts::{self, Font};
-use crate::images::{self, Fit, Imported};
-use crate::label::{Label, label};
-use crate::link::{Draft, Link, News, Order, Target};
-use crate::settings::Settings;
+use crate::monitor::label::{Label, label};
+use crate::monitor::link::{Draft, Link, News, Order, Target};
+use crate::storage::files::{self, Outside, Theirs};
+use crate::storage::images::{self, Fit, Imported};
+use crate::storage::settings::Settings;
+use crate::system::fonts::{self, Font};
+use crate::theme::document::Document;
+use crate::theme::editing::Editing;
 
 /// How long the thread that waits for values may outlive the window.
 const LOOK: Duration = Duration::from_secs(1);
@@ -470,7 +470,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::link::{Answer, Sent};
+    use crate::monitor::link::{Answer, Sent};
     use crate::tests::{Folder, theme_text};
     use crate::ui::window::tests::{BOX, Rig};
 

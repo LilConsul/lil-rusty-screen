@@ -8,7 +8,7 @@ use rust_i18n::t;
 
 use super::field::{Field, TEXT};
 use super::*;
-use crate::catalog;
+use crate::theme::catalog;
 
 pub fn build(value: &Value, setting: Setting, window: &mut Window, cx: &mut App) -> Built {
     let Setting { key, state, change } = setting;

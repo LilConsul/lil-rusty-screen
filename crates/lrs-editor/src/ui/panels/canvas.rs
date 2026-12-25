@@ -21,16 +21,16 @@ use lrs_theme::{ElementKind, Frame};
 use rust_i18n::t;
 use toml_edit::Value;
 
-use crate::catalog::{self, Item, for_sensor};
-use crate::editing::Editing;
-use crate::geometry::{Grip, Guide};
-use crate::gesture::{Gesture, Keys, Outline, outline, target};
-use crate::images::Fit;
-use crate::picture;
+use crate::screen::geometry::{Grip, Guide};
+use crate::screen::gesture::{Gesture, Keys, Outline, outline, target};
+use crate::screen::picture;
+use crate::screen::view::{Look, View};
+use crate::storage::images::Fit;
+use crate::theme::catalog::{self, Item, for_sensor};
+use crate::theme::editing::Editing;
 use crate::ui::SELECTION;
 use crate::ui::state::{State, ask_for_picture};
 use crate::ui::style::{round, space};
-use crate::view::{Look, View};
 
 const CONTEXT: &str = "Canvas";
 const BEZEL: Pixels = space::S;

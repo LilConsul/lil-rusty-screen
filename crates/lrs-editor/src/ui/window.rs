@@ -14,14 +14,14 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
-use crate::editing::Editing;
-use crate::files::Theirs;
-use crate::label::Label;
-use crate::link::{Connection, Order};
+use crate::monitor::label::Label;
+use crate::monitor::link::{Connection, Order};
+use crate::storage::files::Theirs;
+use crate::theme::editing::Editing;
 use crate::ui::SIDE_WIDTH;
-use crate::ui::canvas::Canvas;
-use crate::ui::library::{Library, Picked};
-use crate::ui::properties::Properties;
+use crate::ui::panels::canvas::Canvas;
+use crate::ui::panels::library::{Library, Picked};
+use crate::ui::panels::properties::Properties;
 use crate::ui::state::State;
 use crate::ui::style::space;
 
@@ -440,9 +440,9 @@ pub(crate) mod tests {
     use lrs_theme::element_kinds;
 
     use super::*;
-    use crate::document::pair;
-    use crate::gesture::place;
+    use crate::screen::gesture::place;
     use crate::tests::{snapshot, theme_text};
+    use crate::theme::document::pair;
     use crate::ui::{self, SMALLEST};
 
     /// The window with a theme of `elements`, without sensors.
