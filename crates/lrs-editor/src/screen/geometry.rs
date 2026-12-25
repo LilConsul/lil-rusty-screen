@@ -40,6 +40,12 @@ pub enum Guide {
     Y(i32),
 }
 
+impl Guide {
+    fn on(axis: usize, place: i32) -> Self {
+        [Self::X, Self::Y][axis](place)
+    }
+}
+
 /// What the selected element can do with a pointer.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Handles {
@@ -180,32 +186,65 @@ pub fn way(grip: Grip) -> Option<Point> {
     }
 }
 
+/// What something can be in line with: the edges and centers of the screen and of other elements.
+#[derive(Clone, Copy)]
+pub struct Lines<'a> {
+    pub others: &'a [Area],
+    pub screen: Size,
+    pub zoom: f64,
+}
+
 /// How far to move `moving` so that it is in line with the screen or another element.
 pub fn snap(moving: Area, others: &[Area], screen: Size, zoom: f64) -> ([i32; 2], Vec<Guide>) {
+    let to = Lines {
+        others,
+        screen,
+        zoom,
+    };
     let mut offset = [0; 2];
     let mut guides = Vec::new();
-    let screen_area = Area {
-        at: [0; 2],
-        size: screen,
-    };
     for axis in [0, 1] {
-        let end = lines(screen_area, axis)[2];
-        let targets = std::iter::once(&screen_area).chain(others);
-        let targets = targets
-            .flat_map(|&area| lines(area, axis))
-            .filter(|line| (0..=end).contains(line));
-        let own = lines(moving, axis);
-        let nearest = targets
-            .flat_map(|target| own.map(|line| (target - line, target)))
-            .min_by_key(|(way, _)| way.abs())
-            .filter(|(way, _)| way.abs() as f64 / 2.0 * zoom <= SNAP);
-        if let Some((way, target)) = nearest {
+        if let Some((way, target)) = nearest(&lines(moving, axis), to, axis) {
             offset[axis] = (way / 2) as i32;
-            let place = (target / 2) as i32;
-            guides.push([Guide::X, Guide::Y][axis](place));
+            guides.push(Guide::on(axis, (target / 2) as i32));
         }
     }
     (offset, guides)
+}
+
+/// The same for single edges, across and down: how far each has to move, and the line there.
+pub fn snap_edges(edges: [Option<i32>; 2], lines: Lines) -> [Option<(i32, Guide)>; 2] {
+    [0, 1].map(|axis| {
+        let edge = edges[axis]?;
+        let (way, _) = nearest(&[i64::from(edge) * 2], lines, axis)?;
+        let offset = (way / 2) as i32;
+        Some((offset, Guide::on(axis, edge + offset)))
+    })
+}
+
+/// The shortest way from one of `own` to a line of the screen or of another element, and that line.
+/// All times two, as from [`lines`].
+fn nearest(
+    own: &[i64],
+    Lines {
+        others,
+        screen,
+        zoom,
+    }: Lines,
+    axis: usize,
+) -> Option<(i64, i64)> {
+    let screen = Area {
+        at: [0; 2],
+        size: screen,
+    };
+    let end = lines(screen, axis)[2];
+    std::iter::once(&screen)
+        .chain(others)
+        .flat_map(|&area| lines(area, axis))
+        .filter(|line| (0..=end).contains(line))
+        .flat_map(|target| own.iter().map(move |line| (target - line, target)))
+        .min_by_key(|(way, _)| way.abs())
+        .filter(|(way, _)| way.abs() as f64 / 2.0 * zoom <= SNAP)
 }
 
 /// The two edges and the center between them, times two to stay whole.
@@ -266,7 +305,7 @@ pub fn resized(
         }
     };
     // On its side, a box between two pixels is drawn half a pixel further.
-    let is_on_side = (degrees / 90.0).rem_euclid(2.0) == 1.0;
+    let is_on_side = is_on_side(degrees);
     let at = [0, 1].map(|i| {
         let edge = center[i] - size[i] / 2.0;
         match is_on_side {
@@ -279,6 +318,83 @@ pub fn resized(
         height: size[1] as u16,
     };
     (at, size)
+}
+
+/// Like [`resized`] without keeping the center, but what moves snaps to lines that are near. Only
+/// for boxes with upright sides; the others have no edges that a line could meet.
+pub fn resized_to_lines(
+    old: &Selection,
+    degrees: f64,
+    way: Point,
+    by: Point,
+    keeps_ratio: bool,
+    lines: Lines,
+) -> ([i32; 2], Size, Vec<Guide>) {
+    let keys = Resizing {
+        keeps_ratio,
+        from_center: false,
+    };
+    let (at, size) = resized(old, degrees, way, by, keys);
+    if degrees % 90.0 != 0.0 {
+        return (at, size, Vec::new());
+    }
+    // From here on everything is as on the screen, across and down.
+    let ways = turn(way, degrees).map(f64::round);
+    let quad = Quad::new(&old.corners);
+    let half = upright(quad.half, degrees);
+    let edges = |at, size| moving_edges(at, size, degrees, ways);
+    let now = edges(at, size);
+    let mut snapped = snap_edges(now, lines);
+    if keeps_ratio && let [Some((x, _)), Some((y, _))] = snapped {
+        // Both cannot be reached, so the nearer one decides.
+        snapped[usize::from(x.abs() <= y.abs())] = None;
+    }
+    let mut by = by;
+    for axis in [0, 1] {
+        let (Some((offset, _)), Some(edge)) = (snapped[axis], now[axis]) else {
+            continue;
+        };
+        by[axis] = f64::from(edge + offset) - (quad.center[axis] + ways[axis] * half[axis]);
+        if keeps_ratio {
+            let other = 1 - axis;
+            let growth = ways[axis] * by[axis] / half[axis];
+            by[other] = ways[other] * growth * half[other];
+        }
+    }
+    let (at, size) = resized(old, degrees, way, by, keys);
+    let reached = edges(at, size);
+    let guides = snapped.into_iter().flatten().map(|(_, guide)| guide);
+    let guides = guides.filter(|guide| match *guide {
+        Guide::X(x) => reached[0] == Some(x),
+        Guide::Y(y) => reached[1] == Some(y),
+    });
+    (at, size, guides.collect())
+}
+
+fn is_on_side(degrees: f64) -> bool {
+    (degrees / 90.0).rem_euclid(2.0) == 1.0
+}
+
+/// Width and height as they are on the screen, for an element turned by quarters.
+fn upright([width, height]: [f64; 2], degrees: f64) -> [f64; 2] {
+    match is_on_side(degrees) {
+        true => [height, width],
+        false => [width, height],
+    }
+}
+
+/// Where the edges are on the screen that a drag in the direction `way` moves.
+fn moving_edges(at: [i32; 2], size: Size, degrees: f64, way: Point) -> [Option<i32>; 2] {
+    let own = sides(size).map(f64::from);
+    let drawn = upright(own, degrees);
+    [0, 1].map(|i| {
+        let start = (f64::from(at[i]) + (own[i] - drawn[i]) / 2.0).ceil();
+        match way[i] {
+            0.0 => None,
+            way if way > 0.0 => Some((start + drawn[i]) as i32),
+            _ => Some(start as i32),
+        }
+    })
 }
 
 /// `number` times how much farther `to` is from the pivot than `from`.

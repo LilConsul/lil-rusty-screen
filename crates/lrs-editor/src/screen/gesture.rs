@@ -5,8 +5,8 @@ use lrs_theme::{Area, Control, Corner, Lowest, Property, Role, Selection};
 use toml_edit::Value;
 
 use crate::screen::geometry::{
-    self, Grip, Guide, Handles, Point, Resize, Resizing, add, at_radius, distance, grip, hit,
-    keep_reachable, resized, rounded, scaled, snap, sub, turned,
+    self, Grip, Guide, Handles, Lines, Point, Resize, Resizing, add, at_radius, distance, grip,
+    hit, keep_reachable, resized, resized_to_lines, rounded, scaled, snap, sub, turned,
 };
 use crate::theme::document::{Document, number, number_value, pair, pair_value};
 use crate::theme::editing::{Editing, Run};
@@ -47,6 +47,7 @@ enum Drag {
         way: Point,
         old: Selection,
         degrees: f64,
+        others: Vec<Area>,
     },
     Scale {
         property: &'static Property,
@@ -182,18 +183,31 @@ impl Gesture {
                 way: dragged,
                 old,
                 degrees,
+                others,
             } => {
-                let resizing = Resizing {
-                    keeps_ratio: keys.shift,
-                    from_center: keys.alt,
+                let (old, degrees, dragged) = (&*old, *degrees, *dragged);
+                let (at, size, guides) = if keys.alt {
+                    let resizing = Resizing {
+                        keeps_ratio: keys.shift,
+                        from_center: true,
+                    };
+                    let (at, size) = resized(old, degrees, dragged, way, resizing);
+                    (at, size, Vec::new())
+                } else {
+                    let lines = Lines {
+                        others,
+                        screen: editing.scene().frame().size(),
+                        zoom: self.zoom,
+                    };
+                    resized_to_lines(old, degrees, dragged, way, keys.shift, lines)
                 };
-                let (at, size) = resized(old, *degrees, *dragged, way, resizing);
                 let size = [size.width, size.height].map(i64::from);
                 let mut changes = vec![(*property, pair_value(size))];
                 if let Some(place) = place(editing, index) {
                     changes.push((place, pair_value(at.map(i64::from))));
                 }
                 set(editing, index, &changes);
+                return guides;
             }
             Drag::Scale {
                 property,
@@ -284,14 +298,12 @@ impl Drag {
         let degrees = rotation.and_then(|property| number(&value(property)?));
         Some(match grip {
             Grip::Body => {
-                let elements = editing.scene().elements().iter().enumerate();
-                let others = elements.filter(|(other, _)| *other != index);
                 let property = place(editing, index)?;
                 Self::Move {
                     property,
                     at: pair(&value(property)?)?.map(|v| v as i32),
                     bounds: element.bounds()?,
-                    others: others.filter_map(|(_, other)| other.bounds()).collect(),
+                    others: others(editing, index),
                 }
             }
             Grip::Corner(_) | Grip::Side(_) => {
@@ -309,6 +321,7 @@ impl Drag {
                         way: geometry::way(grip)?,
                         old,
                         degrees: degrees.unwrap_or(0.0),
+                        others: others(editing, index),
                     },
                 }
             }
@@ -329,6 +342,13 @@ impl Drag {
             },
         })
     }
+}
+
+/// Where the other elements are.
+fn others(editing: &Editing, index: usize) -> Vec<Area> {
+    let elements = editing.scene().elements().iter().enumerate();
+    let others = elements.filter(|(other, _)| *other != index);
+    others.filter_map(|(_, other)| other.bounds()).collect()
 }
 
 /// The first property of the element with this role.
@@ -624,6 +644,89 @@ mod tests {
         drag(&mut editing, from, to, ALT);
         assert_eq!(get(&editing, 0, "size"), "[130, 80]");
         assert_eq!(get(&editing, 0, "at"), "[85, 100]");
+    }
+
+    #[test]
+    fn edges_snap_while_resizing() {
+        type Case = (
+            i32,
+            [i32; 2],
+            [Point; 2],
+            Keys,
+            [&'static str; 2],
+            &'static [Guide],
+        );
+        let cases: [Case; 5] = [
+            (
+                0,
+                [230, 300],
+                [[200.0, 140.0], [227.0, 140.0]],
+                NONE,
+                ["[100, 100]", "[130, 80]"],
+                &[Guide::X(230)],
+            ),
+            (
+                0,
+                [230, 300],
+                [[200.0, 140.0], [227.0, 140.0]],
+                SHIFT,
+                ["[100, 88]", "[130, 104]"],
+                &[Guide::X(230)],
+            ),
+            (
+                0,
+                [230, 300],
+                [[200.0, 140.0], [227.0, 140.0]],
+                ALT,
+                ["[73, 100]", "[154, 80]"],
+                &[],
+            ),
+            // Only the line across is near, and the proportions follow it.
+            (
+                0,
+                [230, 300],
+                [[200.0, 180.0], [227.0, 180.0]],
+                SHIFT,
+                ["[100, 100]", "[130, 104]"],
+                &[Guide::X(230)],
+            ),
+            // On its side, the box covers 110..190 across and 90..190 down.
+            (
+                90,
+                [230, 200],
+                [[150.0, 190.0], [150.0, 197.0]],
+                NONE,
+                ["[95, 105]", "[110, 80]"],
+                &[Guide::Y(200)],
+            ),
+        ];
+        for (degrees, other, [from, to], keys, [at, size], expected) in cases {
+            let other = format!("at = {other:?}\nsize = [40, 40]\ncolor = \"#ffffff\"");
+            let more = format!("rotation = {degrees}\n{}", element("rectangle", &other));
+            let mut editing = a_box(&more);
+            let guides = drag(&mut editing, from, to, keys);
+            let found = [get(&editing, 0, "at"), get(&editing, 0, "size")];
+            assert_eq!(found, [at, size], "{degrees} {keys:?}");
+            assert_eq!(guides, expected, "{degrees} {keys:?}");
+        }
+    }
+
+    #[test]
+    fn the_edges_of_slanted_elements_do_not_snap() {
+        let mut editing = a_box("rotation = 30");
+        let outline = outline(&editing, 1.0).unwrap();
+        for i in 0..4 {
+            let [a, b] = [i, (i + 1) % 4].map(|corner| outline.frame[corner]);
+            let middle = [0, 1].map(|i| (a[i] + b[i]) / 2.0);
+            for from in [a, middle] {
+                for step in (0..60).step_by(4) {
+                    let to = add(from, [f64::from(step), f64::from(step)]);
+                    let mut gesture = Gesture::press(&mut editing, from, 1.0).unwrap();
+                    assert_eq!(gesture.drag(&mut editing, to, NONE), []);
+                    gesture.cancel(&mut editing);
+                }
+            }
+        }
     }
 
     #[test]
