@@ -49,7 +49,7 @@ pub struct Picked(pub Item);
 impl EventEmitter<Picked> for Library {}
 
 /// What the pointer carries.
-struct Ghost(SharedString);
+pub(super) struct Ghost(pub SharedString);
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

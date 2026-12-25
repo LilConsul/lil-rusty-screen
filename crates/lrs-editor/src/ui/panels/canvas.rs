@@ -342,7 +342,10 @@ impl Canvas {
         }
     }
 
-    fn cancel(&mut self, cx: &mut Context<Self>) {
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.stop_active_drag(window) {
+            return;
+        }
         self.moved_to = None;
         self.guides.clear();
         match self.gesture.take() {
@@ -691,7 +694,7 @@ impl Render for Canvas {
             .on_action(cx.listener(|canvas, &Nudge(by): &Nudge, _, cx| {
                 canvas.key(cx, |editing| editing.nudge(by));
             }))
-            .on_action(cx.listener(|canvas, _: &Cancel, _, cx| canvas.cancel(cx)))
+            .on_action(cx.listener(|canvas, _: &Cancel, window, cx| canvas.cancel(window, cx)))
             .on_action(cx.listener(|canvas, _: &Closer, _, cx| canvas.zoom(1.0, None, cx)))
             .on_action(cx.listener(|canvas, _: &Farther, _, cx| canvas.zoom(-1.0, None, cx)))
             .on_action(cx.listener(|canvas, _: &Whole, _, cx| canvas.set_look(None, cx)))
