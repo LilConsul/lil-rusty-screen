@@ -154,32 +154,43 @@ impl Meter {
     }
 
     fn fraction(&self, snapshot: &Snapshot) -> Option<f64> {
-        let number = |id: &str| match find(snapshot, id)?.value {
-            Some(Value::Number(number)) => Some(number),
-            _ => None,
-        };
-        let limit = |limit: &Limit| match limit {
-            Limit::Number(limit) => Some(*limit),
-            Limit::Sensor(id) => number(id),
-        };
-        let value = number(&self.sensor)?;
+        let value = number(snapshot, &self.sensor)?;
         let [min, max] = &self.range;
-        let (min, max) = (limit(min)?, limit(max)?);
+        let (min, max) = (limit(snapshot, min)?, limit(snapshot, max)?);
         let fraction = (value - min) / (max - min);
         (min < max && !fraction.is_nan()).then(|| fraction.clamp(0.0, 1.0))
     }
 
     fn position(&self, now: Instant) -> f64 {
-        let Some(started) = self.started else {
-            return self.target;
-        };
-        let elapsed = now.saturating_duration_since(started);
-        let left = 1.0 - elapsed.div_duration_f64(ANIMATION).min(1.0);
-        self.target + (self.from - self.target) * left.powi(3)
+        self.target + (self.from - self.target) * way_left(self.started, now)
     }
 
     fn to_steps(&self, fraction: f64) -> u16 {
         (fraction * f64::from(self.steps)).round() as u16
+    }
+}
+
+/// The part of the way from the old value to the new one that is still ahead: 1 at the start, 0 at rest.
+pub(super) fn way_left(started: Option<Instant>, now: Instant) -> f64 {
+    let Some(started) = started else {
+        return 0.0;
+    };
+    let elapsed = now.saturating_duration_since(started);
+    let left = 1.0 - elapsed.div_duration_f64(ANIMATION).min(1.0);
+    left.powi(3)
+}
+
+pub(super) fn number(snapshot: &Snapshot, id: &str) -> Option<f64> {
+    match find(snapshot, id)?.value {
+        Some(Value::Number(number)) => Some(number),
+        _ => None,
+    }
+}
+
+pub(super) fn limit(snapshot: &Snapshot, limit: &Limit) -> Option<f64> {
+    match limit {
+        Limit::Number(limit) => Some(*limit),
+        Limit::Sensor(id) => number(snapshot, id),
     }
 }
 

@@ -7,6 +7,7 @@ pub(crate) mod property;
 mod ring;
 mod segments;
 mod shapes;
+mod stacked_bar;
 mod text;
 mod two_way_bar;
 
@@ -15,7 +16,7 @@ use std::time::Instant;
 use lrs_lcd::{Rect, Size};
 use lrs_sensors::Snapshot;
 
-pub use property::{Control, Limit, Lowest, Property, Role, Values};
+pub use property::{Control, Limit, Lowest, Part, Property, Role, Values};
 
 use crate::assets::Assets;
 use crate::frame::{Frame, clip};
@@ -65,6 +66,7 @@ pub fn element_kinds() -> &'static [ElementKind] {
         ring::KIND,
         segments::KIND,
         two_way_bar::KIND,
+        stacked_bar::KIND,
         image::KIND,
         shapes::rectangle::KIND,
         shapes::ellipse::KIND,
