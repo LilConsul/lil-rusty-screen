@@ -39,6 +39,8 @@ pub struct State {
     files: Option<Files>,
     link: Option<Link>,
     news: News,
+    #[cfg(test)]
+    pub orders: std::cell::RefCell<Vec<Order>>,
 }
 
 struct Files {
@@ -90,12 +92,15 @@ impl State {
             files: None,
             link: None,
             news: News::default(),
+            #[cfg(test)]
+            orders: Default::default(),
         }
     }
 
     /// Where the settings are, and the theme that opens once it can be read.
     pub fn use_files(&mut self, paths: Paths) {
-        let (settings, _) = Settings::load(&paths);
+        let settings = Settings::load(&paths);
+        rust_i18n::set_locale(&settings.language());
         self.files = Some(Files {
             paths,
             settings,
@@ -118,11 +123,29 @@ impl State {
         value: Option<Value>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        cx.notify();
-        match &mut self.files {
-            Some(files) => files.settings.set(key, value),
-            None => Ok(()),
+        let Some(files) = &mut self.files else {
+            return Ok(());
+        };
+        let result = files.settings.set(key, value);
+        self.follow_settings(cx);
+        result
+    }
+
+    pub fn settings(&self) -> Option<&Settings> {
+        self.files.as_ref().map(|files| &files.settings)
+    }
+
+    /// Applies what concerns the editor itself.
+    fn follow_settings(&mut self, cx: &mut Context<Self>) {
+        self.follow_options();
+        let language = self.settings().map(Settings::language);
+        if let Some(language) = language
+            && *rust_i18n::locale() != *language
+        {
+            rust_i18n::set_locale(&language);
+            cx.refresh_windows();
         }
+        cx.notify();
     }
 
     /// The folder's name of the open theme.
@@ -170,7 +193,7 @@ impl State {
         if let Ok(editing) = &mut self.theme {
             editing.set_values(self.snapshot.clone(), Instant::now());
         }
-        self.follow_watts();
+        self.follow_options();
         self.read_fonts(cx);
         cx.notify();
     }
@@ -251,6 +274,8 @@ impl State {
     }
 
     pub fn send(&self, order: Order) {
+        #[cfg(test)]
+        self.orders.borrow_mut().push(order.clone());
         if let Some(link) = &self.link {
             link.send(order);
         }
@@ -329,9 +354,10 @@ impl State {
 
     /// Looks whether another program changed the theme. Returns what only the user can decide.
     pub fn look_at_files(&mut self, is_saving: bool, cx: &mut Context<Self>) -> Option<Theirs> {
+        if self.files.as_mut()?.settings.reload() {
+            self.follow_settings(cx);
+        }
         let files = self.files.as_mut()?;
-        // A mistake in the settings is told when they are needed.
-        let _ = files.settings.reload();
         let editing = match &mut self.theme {
             Ok(editing) => editing,
             Err(problem) => {
@@ -450,10 +476,9 @@ impl State {
     }
 
     /// Reads the sensors from now on.
-    pub fn read_sensors(&mut self, ping: Option<String>, is_fake: bool, cx: &mut Context<Self>) {
+    pub fn read_sensors(&mut self, is_fake: bool, cx: &mut Context<Self>) {
         let mut options = lrs_sensors::Options::default();
-        options.ping_target = ping;
-        options.gpu_power_watts = self.needs_watts();
+        self.choose_options(&mut options);
         let sensors = Arc::new(Sensors::start(collectors(&options, is_fake)));
         let (sender, changed) = async_channel::bounded(1);
         let waiting = Arc::clone(&sensors);
@@ -534,21 +559,33 @@ impl State {
         edit: impl FnOnce(&mut Editing) -> T,
     ) -> Option<T> {
         let result = edit(self.theme.as_mut().ok()?);
-        self.follow_watts();
+        self.follow_options();
         cx.notify();
         Some(result)
     }
 
-    /// Reads the costly sensors only while the theme shows them.
-    fn follow_watts(&mut self) {
-        let needs_watts = self.needs_watts();
-        if let Some(readings) = &mut self.readings
-            && readings.options.gpu_power_watts != needs_watts
-        {
-            readings.options.gpu_power_watts = needs_watts;
-            let collectors = collectors(&readings.options, readings.is_fake);
+    /// Reads the sensors that the settings and the open theme need now.
+    fn follow_options(&mut self) {
+        let Some(mut readings) = self.readings.take() else {
+            return;
+        };
+        let old = (
+            readings.options.gpu_power_watts,
+            readings.options.ping_target.clone(),
+        );
+        self.choose_options(&mut readings.options);
+        let options = &readings.options;
+        if (options.gpu_power_watts, &options.ping_target) != (old.0, &old.1) {
+            let collectors = collectors(options, readings.is_fake);
             readings.sensors.update(collectors);
         }
+        self.readings = Some(readings);
+    }
+
+    /// The costly sensors only while the theme shows them.
+    fn choose_options(&self, options: &mut lrs_sensors::Options) {
+        options.gpu_power_watts = self.needs_watts();
+        options.ping_target = self.config().and_then(|config| config.ping.clone());
     }
 
     /// Draws the animation. The views that call this draw the result themselves.

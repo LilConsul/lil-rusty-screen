@@ -1,5 +1,7 @@
-//! What comes from Windows: its fonts, its pointers, which programs run, and the recycle bin.
+//! What comes from Windows: its fonts, its pointers, which programs run and start with it, and the
+//! recycle bin.
 
+pub mod autostart;
 pub mod fonts;
 pub mod pointers;
 

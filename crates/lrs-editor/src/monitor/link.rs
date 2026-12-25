@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use lrs_control::{Client, Command, Event, MONITOR_MUTEX, Paths, Problem, RequestError, Status};
 use rust_i18n::t;
 
-const MONITOR: &str = "lil-rusty-screen-monitor.exe";
+pub const MONITOR: &str = "lil-rusty-screen-monitor.exe";
 /// How often to look for a monitor that something else started.
 const LOOK: Duration = Duration::from_secs(1);
 

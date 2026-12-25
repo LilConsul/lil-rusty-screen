@@ -123,6 +123,8 @@ pub struct Field {
     problem: Option<SharedString>,
     label: Option<SharedString>,
     suffix: Option<Suffix>,
+    /// Half a text would do harm.
+    is_used_at_end: bool,
     scale: Option<Scale>,
     drag: Option<Drag>,
     _events: Subscription,
@@ -151,7 +153,14 @@ impl Field {
             suffix: None,
             scale: None,
             drag: None,
+            is_used_at_end: false,
         }
+    }
+
+    /// Uses the text when the user presses Enter or goes elsewhere, and then explains a bad one.
+    pub fn used_at_end(mut self) -> Self {
+        self.is_used_at_end = true;
+        self
     }
 
     /// While the value is a number, arrows, keys and dragging change it.
@@ -200,13 +209,16 @@ impl Field {
         cx: &mut Context<Self>,
     ) {
         match event {
-            InputEvent::Change => {
-                let text = input.read(cx).value();
-                match (self.syntax.read)(&text) {
-                    Ok(value) => self.set(value, window, cx),
-                    Err(problem) => self.problem = Some(problem.into()),
-                }
+            InputEvent::Change if self.is_used_at_end => {
+                self.problem = None;
                 cx.notify();
+            }
+            InputEvent::Change => self.take_text(window, cx),
+            InputEvent::PressEnter { .. } if self.is_used_at_end => self.take_text(window, cx),
+            InputEvent::Blur if self.is_used_at_end => {
+                if !input.focus_handle(cx).is_focused(window) {
+                    self.take_text(window, cx);
+                }
             }
             // Back to a value that the theme has. While another program is in front, the field keeps
             // the focus and what was typed.
@@ -220,6 +232,15 @@ impl Field {
             }
             _ => {}
         }
+    }
+
+    fn take_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value();
+        match (self.syntax.read)(&text) {
+            Ok(value) => self.set(value, window, cx),
+            Err(problem) => self.problem = Some(problem.into()),
+        }
+        cx.notify();
     }
 
     fn set(&mut self, value: Value, window: &mut Window, cx: &mut Context<Self>) {

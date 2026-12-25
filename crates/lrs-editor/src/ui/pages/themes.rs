@@ -715,7 +715,7 @@ mod tests {
     use lrs_control::{DisplayStatus, Source, Status};
 
     use super::*;
-    use crate::monitor::link::{Connection, News};
+    use crate::monitor::link::{Answer, Connection, News, Order, Sent};
     use crate::tests::theme_text;
     use crate::ui::state::tests::Desk;
     use crate::ui::window::tests::BOX;
@@ -1043,5 +1043,34 @@ mod tests {
         desk.press("page-editor", cx);
         desk.rig.act(cx, |_, window, cx| window.press("ctrl-z", cx));
         assert!(!desk.rig.text(cx).contains("Mine"));
+    }
+
+    #[gpui_kit::test]
+    async fn the_display_leaves_the_draft_of_a_closed_theme(cx: &mut TestAppContext) {
+        let desk = Desk::open("closed-draft", cx).await;
+        desk.press("page-themes", cx);
+        let orders = |cx: &mut TestAppContext| desk.state(cx, |state, _| state.orders.take());
+        desk.press("edit-b", cx);
+        assert_eq!(orders(cx), []);
+        let sent = Some(Sent {
+            text: theme_text(BOX),
+            answer: Answer::Waiting,
+        });
+        for (id, connection, expected) in [
+            ("edit-a", Connection::Changing, vec![Order::ShowSaved]),
+            (
+                "use-b",
+                Connection::NotRunning,
+                vec![Order::ShowSaved, Order::Start],
+            ),
+        ] {
+            let sent = sent.clone();
+            desk.state(cx, |state, cx| {
+                state.set_news(News { connection, sent }, cx);
+            });
+            desk.press("page-themes", cx);
+            desk.press(id, cx);
+            assert_eq!(orders(cx), expected, "{id}");
+        }
     }
 }

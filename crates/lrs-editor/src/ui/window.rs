@@ -23,6 +23,7 @@ use crate::system;
 use crate::theme::editing::Editing;
 use crate::ui::SIDE_WIDTH;
 use crate::ui::pages::Page;
+use crate::ui::pages::settings::SettingsPage;
 use crate::ui::pages::themes::{ThemesPage, Wish, is_active};
 use crate::ui::panels::canvas::Canvas;
 use crate::ui::panels::library::{Library, Picked};
@@ -58,6 +59,7 @@ pub struct EditorWindow {
     library: Entity<Library>,
     properties: Entity<Properties>,
     themes: Entity<ThemesPage>,
+    settings: Entity<SettingsPage>,
     page: Page,
     /// Keeps the keys of the window working on a page without a focus of its own.
     focus: FocusHandle,
@@ -79,6 +81,7 @@ impl EditorWindow {
         let library = cx.new(|cx| Library::new(state.clone(), focus.clone(), window, cx));
         let properties = cx.new(|cx| Properties::new(state.clone(), window, cx));
         let themes = cx.new(|cx| ThemesPage::new(state.clone(), cx));
+        let settings = cx.new(|cx| SettingsPage::new(state.clone(), window, cx));
         window.focus(&focus, cx);
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -107,6 +110,7 @@ impl EditorWindow {
             library,
             properties,
             themes,
+            settings,
             page: Page::Editor,
             focus: cx.focus_handle(),
             is_asking: false,
@@ -117,7 +121,7 @@ impl EditorWindow {
     fn focus_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match self.page {
             Page::Editor => self.canvas.read(cx).focus_handle(cx),
-            Page::Themes => self.focus.clone(),
+            Page::Themes | Page::Settings => self.focus.clone(),
         };
         window.focus(&focus, cx);
     }
@@ -130,7 +134,11 @@ impl EditorWindow {
         self.page = page;
         self.themes.update(cx, |themes, cx| match page {
             Page::Themes => themes.show(window, cx),
-            Page::Editor => themes.hide(window, cx),
+            _ => themes.hide(window, cx),
+        });
+        self.settings.update(cx, |settings, cx| match page {
+            Page::Settings => settings.show(window, cx),
+            _ => settings.hide(),
         });
         self.focus_page(window, cx);
         cx.notify();
@@ -373,6 +381,10 @@ impl EditorWindow {
         &self.properties
     }
 
+    pub fn settings(&self) -> &Entity<SettingsPage> {
+        &self.settings
+    }
+
     #[cfg(test)]
     pub fn themes(&self) -> &Entity<ThemesPage> {
         &self.themes
@@ -429,6 +441,7 @@ impl EditorWindow {
         let pages = [
             ("page-editor", Page::Editor, t!("bar.editor")),
             ("page-themes", Page::Themes, t!("bar.themes")),
+            ("page-settings", Page::Settings, t!("bar.settings")),
         ];
         let tab = |(id, page, label): (&'static str, Page, Cow<'static, str>)| {
             Button::new(id)
@@ -584,6 +597,7 @@ impl Render for EditorWindow {
         let page: AnyElement = match self.page {
             Page::Editor => self.editor(cx).into_any_element(),
             Page::Themes => self.themes.clone().into_any_element(),
+            Page::Settings => self.settings.clone().into_any_element(),
         };
         let notice = self.notice(cx);
         let theme = cx.theme();

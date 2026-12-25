@@ -15,10 +15,9 @@ mod range;
 mod sensor;
 mod template;
 
-pub use pick::Choice;
-
 use std::rc::Rc;
 
+use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Entity, SharedString, Window};
 use lrs_lcd::Size;
 use lrs_theme::{Control, Lowest, Property};
@@ -26,6 +25,7 @@ use toml_edit::Value;
 
 pub use self::field::Field;
 use self::field::Limits;
+pub use self::pick::Choice;
 use crate::storage::images::Fit;
 use crate::ui::state::State;
 
@@ -66,6 +66,23 @@ pub fn picture(value: &Value, fit: fn(Size) -> Fit, setting: Setting, cx: &mut A
 /// A text without sensors.
 pub fn text(value: &Value, setting: Setting, window: &mut Window, cx: &mut App) -> Built {
     field::build(field::TEXT, value, setting, window, cx)
+}
+
+/// A text that is used when the user presses Enter or goes elsewhere.
+pub fn line(
+    value: &Value,
+    read: fn(&str) -> Result<Value, String>,
+    setting: Setting,
+    window: &mut Window,
+    cx: &mut App,
+) -> Built {
+    let Setting { key, change, .. } = setting;
+    let syntax = field::Syntax {
+        read,
+        ..field::TEXT
+    };
+    let field = cx.new(|cx| Field::new(key, syntax, value, change, window, cx).used_at_end());
+    Built::field(field)
 }
 
 /// One of the choices, whose values are texts.
