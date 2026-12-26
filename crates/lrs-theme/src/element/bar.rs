@@ -165,6 +165,10 @@ impl Element for Bar {
         self.meter.moving_since()
     }
 
+    fn next_change(&self) -> Option<Instant> {
+        self.meter.next_change()
+    }
+
     fn bounds(&self) -> Option<Area> {
         Some(self.placement.bounds())
     }
@@ -433,7 +437,7 @@ mod tests {
             let mut trailing = build(&toml("trail = \"both\""));
             show(&mut *trailing, 90.0);
             show(&mut *trailing, 30.0);
-            assert!(trailing.moving_since().is_some());
+            assert!(trailing.next_change().is_some());
             // 10 pixels from the start, and 40, which is in the trail.
             let (sine, cosine) = f64::from(degrees).to_radians().sin_cos();
             let [filled, trail] = [-30.0, 0.0].map(|along| {

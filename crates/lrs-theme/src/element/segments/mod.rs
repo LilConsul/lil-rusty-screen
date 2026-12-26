@@ -248,6 +248,10 @@ impl Element for Segments {
         self.meter.moving_since()
     }
 
+    fn next_change(&self) -> Option<Instant> {
+        self.meter.next_change()
+    }
+
     fn bounds(&self) -> Option<Area> {
         Some(self.placement.bounds())
     }

@@ -326,6 +326,11 @@ impl Element for TwoWayBar {
         started.min()
     }
 
+    fn next_change(&self) -> Option<Instant> {
+        let changes = self.halves.iter().filter_map(|h| h.meter.next_change());
+        changes.min()
+    }
+
     fn bounds(&self) -> Option<Area> {
         Some(self.placement.bounds())
     }
@@ -804,6 +809,8 @@ mod tests {
         let later = change + ANIMATION;
         bar.set_values(&reading([Some(25.0), Some(75.0)]), later);
         bar.advance(later + Duration::from_millis(100));
+        let first_waits = bar.next_change().unwrap() - change;
+        assert_eq!(first_waits.as_millis(), 600);
         let row = |bar: &dyn Element| {
             let frame = draw(bar, SCREEN);
             let row: Vec<_> = (10..90).map(|x| frame.pixel(x, 24)).collect();
