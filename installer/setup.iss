@@ -17,7 +17,10 @@ AppSupportURL=https://github.com/LilConsul/lil-rusty-screen/issues
 VersionInfoVersion={#Version}
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\{#Name}
-DisableDirPage=yes
+; An update goes to the folder that the user chose at first.
+DisableDirPage=auto
+AlwaysShowDirOnReadyPage=yes
+DisableWelcomePage=no
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -31,7 +34,15 @@ OutputDir={#Output}
 OutputBaseFilename={#Name}-{#Version}-setup
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dynamic
+WizardSmallImageFile=..\assets\icon\icon.png
+WizardSmallImageFileDynamicDark=..\assets\icon\icon.png
+; The crab again, in the shape of the first page.
+WizardImageFile=welcome.png
+WizardImageFileDynamicDark=welcome.png
+
+[Messages]
+WelcomeLabel2=This installs [name/ver]: the theme editor, and the monitor that draws on your display.%n%nIt needs no administrator rights. Your themes and settings are kept in another folder, so they stay when you update or remove the program.
 
 [Tasks]
 Name: desktop; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
