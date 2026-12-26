@@ -16,7 +16,7 @@ I think it is for owners of these displays who are not developers.
 
 - `lil-rusty-screen-0.1.0-setup.exe` and `lil-rusty-screen-0.1.0.zip` on the GitHub page *Releases*.
 - Both programs start on a clean Windows 11, without the Visual C++ runtime.
-- A new user finds every theme of the repository in the editor.
+- Every theme of the repository can be added in the editor, and a new one needs no release.
 - The editor finds a new version and installs it.
 - Both programs, the installer and the shortcut have the icon that the owner chose: the crab.
 - A short README with all themes, which `just docs` keeps up to date.
@@ -26,8 +26,8 @@ I think it is for owners of these displays who are not developers.
 - The console tool is not in the release. It stays for developers.
 - A code signature, winget, ARM, and a program for all users of a PC.
 - Updates without a click.
-- New themes for people who already have a `themes` folder. An update leaves that folder alone, so a theme added in 0.2.0
-  reaches only new users. This needs a design of its own.
+- Updates of themes that the user has added. A second copy can be added beside the first.
+- Adding a theme from a file or from another repository.
 
 ## Anti-goals
 
@@ -47,11 +47,11 @@ I think it is for owners of these displays who are not developers.
 1. **The editor downloads and starts the installer.** One click for the user. The owner approved this one.
 2. The editor opens the page of the release. Less code, but the user does the work. The zip version does this.
 
-**Themes in the programs:**
+**Themes.** The owner wants themes to come from GitHub, without a release and without all of them in the programs:
 
-1. **(call)** All of `themes/` is built into the programs, as the default theme is today. A program works wherever it is.
-   This adds about 100 KB for each theme with pictures.
-2. A `themes` folder beside the programs. It can get lost, and needs a second place to look.
+1. **A gallery in the editor: the user adds what they like.** The owner picked this one.
+2. The editor downloads all themes by itself. Folders appear that nobody asked for, and deleted ones come back.
+3. Importing a file. It needs no network, but the user has to find themes elsewhere.
 
 ## The installer
 
@@ -98,10 +98,22 @@ One folder with the two programs and `LICENSE`. The editor tells the versions ap
 
 ## Themes
 
-- A build script of `lrs-control` lists the files in `themes/`. `Paths::create` writes all of them when there is no
-  `themes` folder yet, whole or not at all, as now. `default` stays the chosen one.
-- The release has the themes that are on `main`. *Crimson Hour* shows `--` for disks and the network until the user
-  picks their own; the README says so.
+- Only `default` is built into the programs, as today. Without a connection there is only this one.
+- The page *Themes* gets the part *More themes*: a card for each theme of the repository, with its screenshot, name and
+  size, and the button *Add*. A theme whose folder is already there says *Added*, and the button *Add again* makes a copy
+  with a number. The user's files are never replaced.
+- `themes/index.json` lists the themes: folder, name, size, and the path, length and SHA-256 of each file. `just docs`
+  writes it, and a test fails when it is out of date. The screenshots are those in `docs/themes/images`.
+- The editor reads both from the branch `main` through `raw.githubusercontent.com`. So a merged pull request is enough to
+  publish a theme. GitHub keeps files for about five minutes, and until then a changed theme may not match the list; the
+  editor then asks to try again later.
+- It asks GitHub when the page *Themes* is opened for the first time, not at the start of the program. Without a
+  connection it says so and offers *Try again*.
+- **(call)** The list has no lowest version of the program. The editor loads a downloaded theme before it adds it, and
+  the loader refuses elements and fields it does not know. So nobody has to keep a version up to date by hand.
+- What comes from the network is checked: names of files that stay inside the folder, only pictures, fonts and text, at
+  most 64 files, 8 MB for a file and 32 MB for a theme.
+- *Crimson Hour* shows `--` for disks and the network until the user picks their own; the README says so.
 - **(call)** *Makima* is not included. Its `CREDITS.md` says that the picture comes from a wallpaper site and that the
   artist is not known, so there is no permission to distribute it.
 
@@ -141,15 +153,14 @@ The README has, in this order:
 
 ## How it is checked
 
-- Tests without the network: versions, answers from GitHub, a wrong hash or size, a broken download, writing all themes,
+- Tests without the network: versions, answers from GitHub, a wrong hash or size, a broken download, the list of themes,
   `--stop` with and without a monitor.
-- Debug builds take `--updates <address>`, so that the whole way from the button to the new version is tried with a
-  local server before anything is public.
+- Debug builds take `--updates <address>` and `--themes <address>`, so that both downloads are tried with a local server before anything is public.
 - By hand, with `--data` and `--fake`: install, update over it with the monitor running, uninstall. The owner's settings
   and themes are compared before and after. The display's port needs the owner's word.
 - A clean Windows: Windows Sandbox if the owner has it on; otherwise the list of DLLs that the programs need.
 
 ## Order
 
-Four pull requests, each of use alone: (1) icon and themes; (2) `--stop`, the installer, the zip and the workflow;
-(3) updates; (4) README and documentation. The tag comes after all four.
+Five pull requests, each of use alone: (1) the gallery of themes, which the owner wants first; (2) the icon; (3) `--stop`,
+the installer, the zip and the workflow; (4) updates; (5) README and documentation. The tag comes after all five.
