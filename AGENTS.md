@@ -88,7 +88,7 @@ running, so it changes what the display shows. Give it the same `--data`.
   `crates/lrs-control`; a test compares them.
 - `docs/components/`: a page for each element kind, a gallery, and the themes behind the screenshots.
   `crates/lrs-theme/tests/component_docs.rs` keeps them true to the code.
-- `docs/themes/`: a gallery of `themes/`, kept true by `crates/lrs-theme/tests/theme_docs.rs`. Its screenshots show made-up
+- `docs/themes/`: a gallery of `themes/`. This and the one in the README are kept true by `crates/lrs-theme/tests/theme_docs.rs`. Its screenshots show made-up
   values.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
   `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.
@@ -125,4 +125,4 @@ Add a crate only when there is real code for it.
 - Write idiomatic Rust. Code, comments and documentation are in English.
 - Comment only what is hard or important, and say why; let the code describe itself.
 - Every `unsafe` block needs a `// SAFETY:` comment.
-- Keep the README short; the owner extends it.
+- Keep the README short; the owner extends it. crates.io shows it too, so its links are whole addresses.
