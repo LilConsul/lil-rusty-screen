@@ -79,8 +79,9 @@ running, so it changes what the display shows. Give it the same `--data`.
   `src/screen/pointer.rs` and drawn in `src/system/pointers/drawing.rs`; a view asks for it through
   `src/ui/pointers.rs` while it is painted. Distances and corners come only from `src/ui/style.rs`
   (`space::S`, `round::S`); a test finds others.
-- `installer/`: `setup.iss` for Inno Setup and `package.ps1`, which builds the installer and the
-  portable zip. In the zip, `portable.txt` makes `Paths::user` keep the user's files beside the programs. The installer
+- `xtask/`: the program behind `just package`, `just bump` and `just release`, also for `release.yml`. It is never published.
+  There are no scripts for a particular shell: a recipe is one command, and anything longer goes here.
+- `installer/`: `setup.iss` for Inno Setup. In the portable zip, `portable.txt` makes `Paths::user` keep the user's files beside the programs. The installer
   stops the monitor with `--stop` and never kills it; its `AppId` never changes.
 - `crates/lrs-program`: puts the icon, name and version into the programs, from their build scripts.
 - `themes/`: one folder per theme, each with a `theme.toml`. Editors that people already have show what is on `main` here,

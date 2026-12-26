@@ -1,4 +1,4 @@
-; The installer, for Inno Setup. `installer/package.ps1` passes Version, Programs and Output.
+; The installer, for Inno Setup. `xtask/src/package.rs` passes Version, Programs and Output.
 
 #define Name "lil-rusty-screen"
 #define Monitor "lil-rusty-screen-monitor.exe"

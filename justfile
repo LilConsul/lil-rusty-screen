@@ -1,4 +1,5 @@
-set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
+# Every recipe must work in this and in `sh`, so anything longer than a command goes into `xtask`.
+set windows-shell := ["cmd", "/c"]
 
 # Show available commands
 default:
@@ -46,16 +47,16 @@ build:
 
 # Make the installer and the portable zip in target/installer. Needs Inno Setup
 package:
-    ./installer/package.ps1
+    cargo run --quiet --locked -p xtask -- package
 
 # Open a pull request with a new version: patch, minor, major or a number. Merging it releases it
 bump version:
-    ./tools/bump.ps1 {{version}}
+    cargo run --quiet --locked -p xtask -- bump {{version}}
 
 # Release the version that main has now, if it was not released yet
 [confirm("This publishes a release of main for everybody. Continue? (y/N)")]
 release:
-    ./tools/release.ps1
+    cargo run --quiet --locked -p xtask -- release
 
 # Set up git hooks and the commit template, once after cloning
 setup:
