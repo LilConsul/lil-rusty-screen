@@ -17,7 +17,7 @@ if (-not $env:CARGO_REGISTRY_TOKEN) { throw 'The environment crates-io has no se
 for ($try = 1; $missing = @(Get-Missing); $try++) {
     Write-Output "To publish: $($missing -join ', ')"
     $packages = $missing | ForEach-Object { '--package', $_ }
-    # The packages were already built by the step before, which has no token.
+    # release.yml has already built the packages, in a job without the token.
     cargo publish @packages --locked --no-verify 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable log
     if ($LASTEXITCODE -eq 0) { break }
     if ($try -eq 6 -or "$log" -notmatch '429|too many') { throw 'cargo publish failed' }
