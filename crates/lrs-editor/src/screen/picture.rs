@@ -1,6 +1,7 @@
 //! From the picture of a scene to one for the PC's screen.
 
 use gpui_kit::RenderImage;
+use image::imageops::{self, FilterType};
 use lrs_lcd::Rect;
 use lrs_theme::Frame;
 
@@ -24,6 +25,30 @@ pub fn enlarge(frame: &Frame, part: Rect, by: u16) -> RenderImage {
     }
     let [width, height] = [width, height].map(|side| (side * times) as u32);
     let image = image::RgbaImage::from_raw(width, height, pixels).expect("the size fits");
+    RenderImage::new(vec![image::Frame::new(image)])
+}
+
+/// The whole `frame`, smaller if it does not fit into `room`.
+pub fn shrink(frame: &Frame, room: [u32; 2]) -> RenderImage {
+    let size = frame.size();
+    let whole = Rect {
+        x: 0,
+        y: 0,
+        width: size.width,
+        height: size.height,
+    };
+    let mut rgb = frame.copy_rect(whole);
+    for pixel in rgb.as_chunks_mut::<3>().0 {
+        // The order that GPUI wants.
+        pixel.swap(0, 2);
+    }
+    let [width, height] = [size.width, size.height].map(u32::from);
+    let image = image::RgbImage::from_raw(width, height, rgb).expect("the size fits");
+    let by = f64::from(room[0]) / f64::from(width);
+    let by = by.min(f64::from(room[1]) / f64::from(height)).min(1.0);
+    let [width, height] = [width, height].map(|side| (f64::from(side) * by).round().max(1.0));
+    let image = imageops::resize(&image, width as u32, height as u32, FilterType::Triangle);
+    let image = image::DynamicImage::from(image).into_rgba8();
     RenderImage::new(vec![image::Frame::new(image)])
 }
 
@@ -80,5 +105,24 @@ mod tests {
         scene.set_values(&snapshot, now);
         scene.render(now + ANIMATION);
         assert!(editing.scene().frame() == scene.frame());
+    }
+
+    #[test]
+    fn a_small_picture_keeps_the_proportions_and_colors() {
+        let size = lrs_lcd::Size {
+            width: 320,
+            height: 480,
+        };
+        let frame = Frame::new(size, [200, 100, 50]);
+        for (room, expected) in [
+            ([240, 240], [160, 240]),
+            ([32, 400], [32, 48]),
+            ([999, 999], [320, 480]),
+        ] {
+            let image = shrink(&frame, room);
+            let size = image.size(0);
+            assert_eq!([size.width.0, size.height.0], expected);
+            assert_eq!(image.as_bytes(0).unwrap()[..4], [50, 100, 200, 255]);
+        }
     }
 }

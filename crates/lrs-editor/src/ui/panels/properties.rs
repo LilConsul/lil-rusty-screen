@@ -328,7 +328,7 @@ mod tests {
 
     use super::*;
     use crate::screen::pointer::Pointer;
-    use crate::tests::{kind, theme_text};
+    use crate::tests::{kind, snapshot, theme_text};
     use crate::theme::document::number_value;
     use crate::ui::pointers;
     use crate::ui::window::tests::{BOX, Rig};
@@ -772,5 +772,27 @@ mod tests {
                 .unwrap();
         });
         assert_eq!(value(&rig, "radius-0", cx), "5");
+    }
+
+    #[gpui_kit::test]
+    async fn new_values_leave_an_open_list_alone(cx: &mut TestAppContext) {
+        let text = "[[element]]\ntype = \"text\"\ntext = \"x\"\nat = [50, 50]\nfont = \"segoeui.ttf\"\nfont_size = 20\ncolor = \"#ffffff\"\n";
+        let rig = Rig::open(text, cx).await;
+        rig.edit(cx, |editing| editing.select(Some(0)));
+        rig.act(cx, |_, window, cx| window.click("align", cx));
+        for _ in 0..2 {
+            rig.act(cx, |_, window, cx| window.press("down", cx));
+            rig.act(cx, |view, _, cx| {
+                let state = view.read(cx).state().clone();
+                let values = snapshot("cpu/load/total", 12.0);
+                state.update(cx, |state, cx| state.set_values(values, Vec::new(), cx));
+            });
+        }
+        rig.act(cx, |_, window, cx| window.press("enter", cx));
+        assert!(
+            rig.text(cx).contains("align = \"right\""),
+            "{}",
+            rig.text(cx)
+        );
     }
 }

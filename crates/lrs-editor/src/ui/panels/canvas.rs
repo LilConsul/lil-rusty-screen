@@ -243,6 +243,18 @@ impl Canvas {
         self.hint
     }
 
+    /// Call when another theme was opened.
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        self.look = None;
+        self.held = None;
+        self.gesture = None;
+        self.guides.clear();
+        self.moved_to = None;
+        self.hovered = None;
+        self.hint = None;
+        cx.notify();
+    }
+
     pub fn is_busy(&self) -> bool {
         self.gesture.is_some()
     }

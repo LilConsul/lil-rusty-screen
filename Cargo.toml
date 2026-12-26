@@ -32,6 +32,7 @@ serde_json = "1.0.157"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 toml_edit = "0.25.22"
 ttf-parser = "0.25.1"
+windows-core = "0.101"
 windows = { version = "0.101", features = [
     "Wdk_Graphics_Direct3D",
     "Wdk_System_SystemInformation",

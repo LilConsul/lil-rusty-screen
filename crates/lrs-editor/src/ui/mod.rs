@@ -2,6 +2,7 @@
 
 pub mod controls;
 pub mod icons;
+pub mod pages;
 pub mod panels;
 pub mod pointers;
 pub mod state;
@@ -18,6 +19,8 @@ use rust_i18n::t;
 
 use crate::Options;
 use crate::monitor::link::Target;
+use crate::storage::settings::Settings;
+use crate::system::autostart::Autostart;
 use style::round;
 use window::EditorWindow;
 
@@ -64,6 +67,8 @@ pub fn init(cx: &mut App) {
         colors.button_hover = line;
         colors.button_active = line;
         colors.button_foreground = text;
+        colors.slider_bar = accent;
+        colors.slider_thumb = text;
         colors.secondary = raised;
         colors.secondary_hover = line;
         colors.secondary_active = line;
@@ -93,6 +98,7 @@ pub fn init(cx: &mut App) {
 /// Opens the window, and brings it to the front for each message of `asked_to_show`.
 pub fn open(options: Options, asked_to_show: Receiver<()>, cx: &mut App) {
     init(cx);
+    rust_i18n::set_locale(&Settings::load(&options.paths).language());
     let bounds = Bounds::centered(None, size(px(1180.0), px(860.0)), cx);
     let mut window = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -103,16 +109,16 @@ pub fn open(options: Options, asked_to_show: Receiver<()>, cx: &mut App) {
         bar.title = Some(t!("window.title").into());
     }
     let theme = state::open_active(&options.paths);
-    let ping = state::load_config(&options.paths)
-        .ok()
-        .and_then(|config| config.ping);
     let opened = gpui_kit::open_window(window, cx, move |window, cx| {
         let view = cx.new(|cx| EditorWindow::new(theme, window, cx));
+        let settings = view.read(cx).settings().clone();
+        let autostart = Autostart::of(&options.paths);
+        settings.update(cx, |settings, _| settings.set_autostart(autostart));
         let state = view.read(cx).state().clone();
         state.update(cx, |state, cx| {
-            state.read_sensors(ping, options.fake, cx);
-            state.read_fonts(cx);
             state.use_files(options.paths.clone());
+            state.read_sensors(options.fake, cx);
+            state.read_fonts(cx);
             state.connect(Target::of(options.paths, options.fake), cx);
         });
         view.update(cx, |view, cx| view.watch_files(window, cx));

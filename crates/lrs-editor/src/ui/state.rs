@@ -5,24 +5,26 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{AsyncApp, Context, Entity, PathPromptOptions, SharedString, Task};
-use lrs_control::{Config, Paths};
+use lrs_control::{Config, DisplayStatus, Paths};
+use lrs_lcd::Model;
 use lrs_sensors::collectors::fake::Fake;
 use lrs_sensors::{Collector, Offer, Sensors, Snapshot, default_collectors, needs_gpu_watts};
 use lrs_theme::{ElementKind, element_kinds, system_fonts};
 use rust_i18n::t;
+use toml_edit::Value;
 
 use crate::monitor::label::{Label, label};
-use crate::monitor::link::{Draft, Link, News, Order, Target};
+use crate::monitor::link::{Connection, Draft, Link, News, Order, Target};
 use crate::storage::files::{self, Outside, Theirs};
 use crate::storage::images::{self, Fit, Imported};
 use crate::storage::settings::Settings;
+use crate::storage::themes::{self, FILE};
 use crate::system::fonts::{self, Font};
 use crate::theme::document::Document;
 use crate::theme::editing::Editing;
 
 /// How long the thread that waits for values may outlive the window.
 const LOOK: Duration = Duration::from_secs(1);
-const FILE: &str = "theme.toml";
 
 pub struct State {
     /// Or why it did not open.
@@ -37,6 +39,8 @@ pub struct State {
     files: Option<Files>,
     link: Option<Link>,
     news: News,
+    #[cfg(test)]
+    pub orders: std::cell::RefCell<Vec<Order>>,
 }
 
 struct Files {
@@ -88,17 +92,168 @@ impl State {
             files: None,
             link: None,
             news: News::default(),
+            #[cfg(test)]
+            orders: Default::default(),
         }
     }
 
     /// Where the settings are, and the theme that opens once it can be read.
     pub fn use_files(&mut self, paths: Paths) {
-        let (settings, _) = Settings::load(&paths);
+        let settings = Settings::load(&paths);
+        rust_i18n::set_locale(&settings.language());
         self.files = Some(Files {
             paths,
             settings,
             put_off: None,
         });
+    }
+
+    pub fn paths(&self) -> Option<&Paths> {
+        self.files.as_ref().map(|files| &files.paths)
+    }
+
+    pub fn config(&self) -> Option<&Config> {
+        self.files.as_ref().map(|files| files.settings.config())
+    }
+
+    /// Changes `config.toml`, which the monitor notices by itself.
+    pub fn set_config(
+        &mut self,
+        key: &str,
+        value: Option<Value>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let Some(files) = &mut self.files else {
+            return Ok(());
+        };
+        let result = files.settings.set(key, value);
+        self.follow_settings(cx);
+        result
+    }
+
+    pub fn settings(&self) -> Option<&Settings> {
+        self.files.as_ref().map(|files| &files.settings)
+    }
+
+    /// Applies what concerns the editor itself.
+    fn follow_settings(&mut self, cx: &mut Context<Self>) {
+        self.follow_options();
+        let language = self.settings().map(Settings::language);
+        if let Some(language) = language
+            && *rust_i18n::locale() != *language
+        {
+            rust_i18n::set_locale(&language);
+            cx.refresh_windows();
+        }
+        cx.notify();
+    }
+
+    /// The folder's name of the open theme.
+    pub fn open_folder(&self) -> Option<&str> {
+        let folder = self.editing()?.folder();
+        let name = folder.file_name()?.to_str()?;
+        (self.paths()?.theme(name) == folder).then_some(name)
+    }
+
+    /// Opens another theme instead of the current one, whose unsaved changes are gone. If it does
+    /// not load, nothing changes.
+    pub fn open(&mut self, folder: &str, cx: &mut Context<Self>) -> bool {
+        let Some(files) = &self.files else {
+            return false;
+        };
+        match open_theme(&files.paths.theme(folder), element_kinds()) {
+            Ok(theme) => {
+                self.replace(Ok(theme), cx);
+                true
+            }
+            Err(problem) => {
+                self.tell(problem, cx);
+                false
+            }
+        }
+    }
+
+    /// Opens the theme in the settings, or shows why it does not load.
+    pub fn open_active(&mut self, cx: &mut Context<Self>) {
+        if let Some(files) = &self.files {
+            let theme = open_active(&files.paths);
+            self.replace(theme.map_err(SharedString::from), cx);
+        }
+    }
+
+    fn replace(&mut self, theme: Result<Editing, SharedString>, cx: &mut Context<Self>) {
+        self.close();
+        self.end_draft();
+        self.theme = theme;
+        self.imported = Imported::default();
+        self.notice = None;
+        if let Some(files) = &mut self.files {
+            files.put_off = None;
+        }
+        if let Ok(editing) = &mut self.theme {
+            editing.set_values(self.snapshot.clone(), Instant::now());
+        }
+        self.follow_options();
+        self.read_fonts(cx);
+        cx.notify();
+    }
+
+    /// The display goes back to the theme in the settings.
+    fn end_draft(&self) {
+        if self.news.sent.is_some() {
+            self.send(Order::ShowSaved);
+        }
+    }
+
+    /// Makes the theme the one that the display shows.
+    pub fn use_theme(&mut self, folder: &str, cx: &mut Context<Self>) {
+        if let Err(problem) = self.set_config("theme", Some(folder.into()), cx) {
+            return self.tell(problem, cx);
+        }
+        self.end_draft();
+        if matches!(
+            self.news.connection,
+            Connection::NotRunning | Connection::Failed(_)
+        ) {
+            self.send(Order::Start);
+        }
+    }
+
+    /// Changes the name inside the theme; unsaved changes of the open one stay unsaved.
+    pub fn rename_theme(&mut self, folder: &str, name: &str, cx: &mut Context<Self>) {
+        let Some(paths) = self.paths() else { return };
+        let path = paths.theme(folder);
+        let is_open = self.open_folder() == Some(folder);
+        let before = std::fs::read_to_string(path.join(FILE));
+        match themes::rename(&path, name) {
+            Ok(text) if is_open => {
+                let is_ours = self.edit(cx, |editing| {
+                    let _ = editing.change(None, |document| document.set_head("name", name.into()));
+                    let is_ours = before.is_ok_and(|before| before == editing.on_disk());
+                    if is_ours {
+                        editing.set_saved(text.clone());
+                    }
+                    is_ours
+                });
+                // What another program wrote before still waits for the user's decision.
+                if is_ours == Some(false) {
+                    self.put_off(Ok(text));
+                }
+            }
+            Ok(_) => cx.notify(),
+            Err(problem) => self.tell(problem, cx),
+        }
+    }
+
+    /// The model of the display that is connected now.
+    pub fn connected_model(&self) -> Option<&'static Model> {
+        let Connection::Connected(status) = &self.news.connection else {
+            return None;
+        };
+        let DisplayStatus::Connected { model, .. } = &status.display else {
+            return None;
+        };
+        lrs_lcd::models().iter().find(|known| known.name == model)
     }
 
     /// Talks to the monitor from now on.
@@ -121,11 +276,19 @@ impl State {
         .detach();
     }
 
+    #[cfg(test)]
+    pub fn set_news(&mut self, news: News, cx: &mut Context<Self>) {
+        self.news = news;
+        cx.notify();
+    }
+
     pub fn news(&self) -> &News {
         &self.news
     }
 
     pub fn send(&self, order: Order) {
+        #[cfg(test)]
+        self.orders.borrow_mut().push(order.clone());
         if let Some(link) = &self.link {
             link.send(order);
         }
@@ -166,7 +329,7 @@ impl State {
         cx.notify();
     }
 
-    /// Whether the theme is written now. One that the display shows as a draft becomes the theme
+    /// Whether everything is written now. A theme that the display shows as a draft becomes the theme
     /// in the settings, or an older one would take its place there.
     pub fn save(&mut self, cx: &mut Context<Self>) -> bool {
         cx.notify();
@@ -186,38 +349,45 @@ impl State {
         if self.news.sent.is_some() {
             match self.make_active() {
                 Ok(()) => self.send(Order::ShowSaved),
-                Err(error) => self.tell(error, cx),
+                Err(error) => {
+                    self.tell(error, cx);
+                    return false;
+                }
             }
         }
         true
     }
 
     fn make_active(&mut self) -> Result<(), String> {
-        let (Some(files), Ok(editing)) = (&mut self.files, &self.theme) else {
+        let Some(name) = self.open_folder().map(Value::from) else {
             return Ok(());
         };
-        let name = editing.folder().file_name().and_then(|name| name.to_str());
-        match name {
-            Some(name) if files.paths.theme(name) == editing.folder() => {
-                files.settings.set("theme", Some(name.into()))
-            }
-            _ => Ok(()),
+        match &mut self.files {
+            Some(files) => files.settings.set("theme", Some(name)),
+            None => Ok(()),
+        }
+    }
+
+    /// Looks whether another program changed the settings.
+    pub fn look_at_settings(&mut self, cx: &mut Context<Self>) {
+        if let Some(files) = &mut self.files
+            && files.settings.reload()
+        {
+            self.follow_settings(cx);
         }
     }
 
     /// Looks whether another program changed the theme. Returns what only the user can decide.
     pub fn look_at_files(&mut self, is_saving: bool, cx: &mut Context<Self>) -> Option<Theirs> {
+        self.look_at_settings(cx);
         let files = self.files.as_mut()?;
-        // A mistake in the settings is told when they are needed.
-        let _ = files.settings.reload();
         let editing = match &mut self.theme {
             Ok(editing) => editing,
             Err(problem) => {
-                match open_active(&files.paths) {
-                    Err(new) if *problem == new => return None,
-                    opened => self.theme = opened.map_err(SharedString::from),
+                let opened = open_active(&files.paths);
+                if opened.as_ref().err() != Some(&problem.to_string()) {
+                    self.replace(opened.map_err(SharedString::from), cx);
                 }
-                cx.notify();
                 return None;
             }
         };
@@ -304,6 +474,15 @@ impl State {
             let imported = importing.await;
             state
                 .update(cx, |state, cx| match imported {
+                    // Another theme was opened meanwhile.
+                    Ok(picture)
+                        if state.editing().map(Editing::folder) != Some(folder.as_path()) =>
+                    {
+                        if picture.is_copy {
+                            let _ = std::fs::remove_file(folder.join(&picture.name));
+                        }
+                        None
+                    }
                     Ok(picture) => {
                         if picture.is_copy {
                             state.imported.add(folder.join(&picture.name));
@@ -320,10 +499,9 @@ impl State {
     }
 
     /// Reads the sensors from now on.
-    pub fn read_sensors(&mut self, ping: Option<String>, is_fake: bool, cx: &mut Context<Self>) {
+    pub fn read_sensors(&mut self, is_fake: bool, cx: &mut Context<Self>) {
         let mut options = lrs_sensors::Options::default();
-        options.ping_target = ping;
-        options.gpu_power_watts = self.needs_watts();
+        self.choose_options(&mut options);
         let sensors = Arc::new(Sensors::start(collectors(&options, is_fake)));
         let (sender, changed) = async_channel::bounded(1);
         let waiting = Arc::clone(&sensors);
@@ -404,16 +582,33 @@ impl State {
         edit: impl FnOnce(&mut Editing) -> T,
     ) -> Option<T> {
         let result = edit(self.theme.as_mut().ok()?);
-        let needs_watts = self.needs_watts();
-        if let Some(readings) = &mut self.readings
-            && readings.options.gpu_power_watts != needs_watts
-        {
-            readings.options.gpu_power_watts = needs_watts;
-            let collectors = collectors(&readings.options, readings.is_fake);
-            readings.sensors.update(collectors);
-        }
+        self.follow_options();
         cx.notify();
         Some(result)
+    }
+
+    /// Reads the sensors that the settings and the open theme need now.
+    fn follow_options(&mut self) {
+        let Some(mut readings) = self.readings.take() else {
+            return;
+        };
+        let old = (
+            readings.options.gpu_power_watts,
+            readings.options.ping_target.clone(),
+        );
+        self.choose_options(&mut readings.options);
+        let options = &readings.options;
+        if (options.gpu_power_watts, &options.ping_target) != (old.0, &old.1) {
+            let collectors = collectors(options, readings.is_fake);
+            readings.sensors.update(collectors);
+        }
+        self.readings = Some(readings);
+    }
+
+    /// The costly sensors only while the theme shows them.
+    fn choose_options(&self, options: &mut lrs_sensors::Options) {
+        options.gpu_power_watts = self.needs_watts();
+        options.ping_target = self.config().and_then(|config| config.ping.clone());
     }
 
     /// Draws the animation. The views that call this draw the result themselves.
@@ -461,12 +656,13 @@ fn collectors(options: &lrs_sensors::Options, is_fake: bool) -> Vec<Box<dyn Coll
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::fs;
 
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{
-        AppContext, ExternalPaths, FileDropEvent, InputEvent, TestAppContext, VisualTestContext,
+        AppContext, ElementId, ExternalPaths, FileDropEvent, InputEvent, TestAppContext,
+        VisualTestContext,
     };
 
     use super::*;
@@ -475,14 +671,14 @@ mod tests {
     use crate::ui::window::tests::{BOX, Rig};
 
     /// The window on real files: a theme "a" in the settings, open or not.
-    struct Desk {
+    pub struct Desk {
         folder: Folder,
-        paths: Paths,
-        rig: Rig,
+        pub paths: Paths,
+        pub rig: Rig,
     }
 
     impl Desk {
-        async fn open(test: &str, cx: &mut TestAppContext) -> Self {
+        pub async fn open(test: &str, cx: &mut TestAppContext) -> Self {
             Self::with(test, "a", &theme_text(BOX), cx).await
         }
 
@@ -501,7 +697,7 @@ mod tests {
             desk
         }
 
-        fn state<T>(
+        pub fn state<T>(
             &self,
             cx: &mut TestAppContext,
             act: impl FnOnce(&mut State, &mut Context<State>) -> T,
@@ -512,7 +708,7 @@ mod tests {
             })
         }
 
-        fn rename(&self, name: &'static str, cx: &mut TestAppContext) {
+        pub fn rename(&self, name: &'static str, cx: &mut TestAppContext) {
             self.rig.edit(cx, |editing| {
                 editing
                     .change(None, |document| document.set_head("name", name.into()))
@@ -520,17 +716,18 @@ mod tests {
             });
         }
 
-        fn look(&self, cx: &mut TestAppContext) {
+        pub fn look(&self, cx: &mut TestAppContext) {
             self.rig.act(cx, |view, window, cx| {
                 view.update(cx, |view, cx| view.look(window, cx));
             });
         }
 
-        fn click(&self, id: &'static str, cx: &mut TestAppContext) {
+        pub fn click(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) {
+            let id = id.into();
             self.rig.act(cx, |_, window, cx| window.click(id, cx));
         }
 
-        fn has_notice(&self, cx: &mut TestAppContext) -> bool {
+        pub fn has_notice(&self, cx: &mut TestAppContext) -> bool {
             let is_told = self.state(cx, |state, _| state.notice.is_some());
             let is_seen = self
                 .rig
@@ -539,11 +736,11 @@ mod tests {
             is_told
         }
 
-        fn file(&self) -> PathBuf {
+        pub fn file(&self) -> PathBuf {
             self.paths.theme("a").join(FILE)
         }
 
-        fn on_disk(&self) -> String {
+        pub fn on_disk(&self) -> String {
             fs::read_to_string(self.file()).unwrap()
         }
 

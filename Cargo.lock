@@ -4176,6 +4176,7 @@ dependencies = [
  "toml_edit 0.25.22+spec-1.1.0",
  "ttf-parser",
  "windows 0.101.0",
+ "windows-core 0.101.0",
 ]
 
 [[package]]

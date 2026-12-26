@@ -1,7 +1,10 @@
-//! What comes from Windows: its fonts, its pointers, and which programs run.
+//! What comes from Windows: its fonts, its pointers, which programs run and start with it, and the
+//! recycle bin.
 
+pub mod autostart;
 pub mod fonts;
 pub mod pointers;
+mod recycle;
 
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
@@ -11,6 +14,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::core::{HSTRING, PCWSTR};
+
+pub use recycle::recycle;
 
 /// Whether this is the only editor in this Windows session. Otherwise the first one is asked to
 /// come to the front: it runs `show`, on a thread of its own.
