@@ -1,8 +1,48 @@
-<img src="https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/assets/icon.png" alt="" width="96">
+<p align="center">
+  <img src="https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/assets/icon.png" alt="" width="112">
+</p>
 
-# lil-rusty-screen
+<h1 align="center">lil-rusty-screen</h1>
 
-A tiny, fast system monitor for Turing Smart Screen 3.5" USB displays, with a theme editor. Written in Rust for Windows.
+<p align="center">
+  <b>A tiny, fast system monitor for USB smart screens, written in Rust.</b><br>
+  CPU, GPU, memory, disks and network on a small display beside your PC, in a theme that you draw yourself.
+</p>
+
+<p align="center">
+  <a href="https://github.com/LilConsul/lil-rusty-screen/releases/latest"><img src="https://img.shields.io/badge/Download%20for%20Windows-e5323e?style=for-the-badge" alt="Download for Windows"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/LilConsul/lil-rusty-screen/releases/latest"><img src="https://img.shields.io/github/v/release/LilConsul/lil-rusty-screen?color=e5323e&label=release" alt="Latest release"></a>
+  <a href="https://github.com/LilConsul/lil-rusty-screen/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4" alt="Windows 10 and 11">
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/docs/editor.png" alt="The theme editor with the theme Crimson Hour" width="900">
+</p>
+
+<p align="center">
+  <a href="#why-lil-rusty-screen">Why</a> ·
+  <a href="#themes">Themes</a> ·
+  <a href="#supported-screens">Supported screens</a> ·
+  <a href="#download">Download</a> ·
+  <a href="#more">More</a>
+</p>
+
+---
+
+## Why lil-rusty-screen
+
+- **Light.** The monitor uses about 7 MB of private memory and less than 0.1% of the CPU, measured with the theme Makima on
+  a Core i5-14400F. The editor need not stay open.
+- **Draw it yourself.** Drag elements, sensors and pictures onto the screen. *Show on display* tries a theme without
+  saving it.
+- **Themes work on every PC.** They ask for the system disk or the internet adapter, not for the model you happen to have.
+- **Kind to the display.** It goes dark while Windows sleeps, is locked or turns its monitors off, and the picture moves a
+  little to prevent burn-in.
+- **Open and local.** Free, no account and no telemetry.
 
 ## Themes
 
@@ -10,34 +50,33 @@ A tiny, fast system monitor for Turing Smart Screen 3.5" USB displays, with a th
 |---|---|---|
 | ![Default](https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/docs/themes/images/default.png) | ![Crimson Hour](https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/docs/themes/images/crimson-hour.png) | ![Makima](https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/docs/themes/images/makima.png) |
 
-The editor downloads more of them, also from other people's repositories. [Share yours](https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/themes/README.md#share-a-theme).
+The editor downloads more of them, also from other people's repositories.
+[Share yours](https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/themes/README.md#share-a-theme).
 
-## Install
+## Supported screens
 
-1. Download `setup.exe` from the [latest release](https://github.com/LilConsul/lil-rusty-screen/releases/latest) and start it. Windows may warn about an unknown
-   publisher, because the file is not signed: press *More info*, then *Run anyway*.
+| Screen | Size | Status |
+|---|---|---|
+| Turing Smart Screen 3.5" (revision A) | 320 × 480 | Works |
+
+Only this one for now. Only one program can use a screen at a time, so close any other monitor first.
+
+## Download
+
+1. Get `lil-rusty-screen-*-setup.exe` from the [latest release](https://github.com/LilConsul/lil-rusty-screen/releases/latest) and start it.
 2. In the editor, open *Themes* and press *Use on display* on the one you like.
 3. In *Settings*, turn on *Start with Windows*.
 
-To install nothing, take `portable.zip` instead: it keeps its settings and themes in its own folder. With Rust, there is also
-`cargo install --locked lil-rusty-screen lrs-editor`.
+The files are not signed, so Windows may ask before the first start: press *More info*, then *Run anyway*. GitHub Actions
+builds them from this repository.
 
-## Theme editor
-
-![The theme editor](https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/docs/editor.png)
-
-Drag elements, sensors and pictures onto the screen, and change them there or in the fields on the right. *Show on display*
-tries the theme without saving it.
-
-## Display
-
-The supported display is the Turing Smart Screen 3.5" revision A. Only one program can use it at a time, so close any other
-monitor first.
+To install nothing, take `lil-rusty-screen-*-portable.zip`: it keeps its settings and themes in its own folder. With Rust,
+there is also `cargo install --locked lil-rusty-screen lrs-editor`.
 
 ## More
 
 - [What a theme can show](https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/components/README.md)
-- [All themes](https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/themes/README.md)
+- [All about themes](https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/themes/README.md)
 - [Settings](https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/settings.md)
 - [Development](https://github.com/LilConsul/lil-rusty-screen/blob/main/CONTRIBUTING.md)
 
