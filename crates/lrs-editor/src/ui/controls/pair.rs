@@ -10,12 +10,13 @@ use crate::ui::style::space;
 
 pub fn build(
     labels: [&'static str; 2],
+    limits: Limits,
     value: &Value,
     setting: Setting,
     window: &mut Window,
     cx: &mut App,
 ) -> Built {
-    parts(&labels, NUMBER, false, value, setting, window, cx)
+    parts(&labels, NUMBER, limits, false, value, setting, window, cx)
 }
 
 struct Parts {
@@ -30,9 +31,11 @@ impl Render for Parts {
 }
 
 /// A field for each part. The others keep the value that the theme has.
+#[expect(clippy::too_many_arguments)]
 pub fn parts(
     labels: &[&'static str],
     syntax: Syntax,
+    limits: Limits,
     has_sensors: bool,
     value: &Value,
     setting: Setting,
@@ -57,7 +60,9 @@ pub fn parts(
             let id = SharedString::from(format!("{key}-{index}"));
             let sensors = has_sensors.then(|| super::sensor::suffix(id.clone(), state.clone()));
             Some(cx.new(|cx| {
-                let field = Field::new(id, syntax, &part, set, window, cx).with_label(label);
+                let field = Field::new(id, syntax, &part, set, window, cx)
+                    .with_label(label)
+                    .with_scale(limits, state.clone());
                 match sensors {
                     Some(sensors) => field.with_suffix(sensors),
                     None => field,
@@ -70,6 +75,7 @@ pub fn parts(
     });
     Built {
         view: view.into(),
+        number: None,
         show: Box::new(move |value, window, cx| {
             let array = as_array(value);
             for (field, part) in fields.iter().zip(&array) {

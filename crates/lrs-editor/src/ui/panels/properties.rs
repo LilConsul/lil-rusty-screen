@@ -21,7 +21,7 @@ use crate::storage::images::Fit;
 use crate::theme::catalog::{is_number, other_kinds};
 use crate::theme::editing::{Editing, Run};
 use crate::theme::edits::Restack;
-use crate::ui::controls::{self, Built, OnChange, Setting};
+use crate::ui::controls::{self, Built, Field, OnChange, Setting};
 use crate::ui::panels::library::kind_name;
 use crate::ui::state::State;
 use crate::ui::style::{ROW, space};
@@ -283,21 +283,25 @@ impl Render for Properties {
         let dim = cx.theme().muted_foreground;
         let rows = self.rows.iter().map(|row| {
             let label = name(&format!("property.{}", row.property.key), row.property.name);
+            let label = div()
+                .id(SharedString::from(format!("row-{}", row.property.name)))
+                .flex_none()
+                .flex()
+                .items_center()
+                .w(LABEL_WIDTH)
+                .h(ROW)
+                .text_color(dim)
+                .child(label);
+            let number = row.built.number.as_ref().and_then(|number| number(cx));
+            let label = match number {
+                Some(field) => Field::handle(&field, label),
+                None => label,
+            }
+            .test_support();
             div()
                 .flex()
                 .gap(space::S)
-                .child(
-                    div()
-                        .id(SharedString::from(format!("row-{}", row.property.name)))
-                        .test_support()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .w(LABEL_WIDTH)
-                        .h(ROW)
-                        .text_color(dim)
-                        .child(label),
-                )
+                .child(label)
                 .child(div().flex_1().min_w_0().child(row.built.view.clone()))
         });
         div()
@@ -323,8 +327,10 @@ mod tests {
     use lrs_theme::element_kinds;
 
     use super::*;
+    use crate::screen::pointer::Pointer;
     use crate::tests::{kind, theme_text};
     use crate::theme::document::number_value;
+    use crate::ui::pointers;
     use crate::ui::window::tests::{BOX, Rig};
 
     /// Writes over what is in the field `id`.
@@ -491,6 +497,155 @@ mod tests {
             window.pointer_move(from, None, cx);
         });
         assert_eq!(rig.at(0, cx), [110, 75]);
+    }
+
+    /// Presses `id`, moves the mouse by each of `ways` from there, with or without Shift, and
+    /// returns the value of `field` after each.
+    fn scrub(
+        rig: &Rig,
+        id: &'static str,
+        field: &'static str,
+        ways: &[(f32, bool)],
+        cx: &mut TestAppContext,
+    ) -> Vec<String> {
+        let from = rig.act(cx, |_, window, cx| {
+            let from = window.find(id).bounds().center();
+            window.pointer_down(from, MouseButton::Left, cx);
+            from
+        });
+        let mut values = Vec::new();
+        for &(way, has_shift) in ways {
+            rig.act(cx, |_, window, cx| {
+                let keys = match has_shift {
+                    true => Modifiers::shift(),
+                    false => Modifiers::none(),
+                };
+                window.change_modifiers(keys, cx);
+                window.pointer_move(from + point(px(way), px(0.0)), Some(MouseButton::Left), cx);
+            });
+            values.push(value(rig, field, cx));
+        }
+        rig.act(cx, |_, window, cx| {
+            window.change_modifiers(Modifiers::none(), cx);
+            window.pointer_up(from, MouseButton::Left, cx);
+            // The button is up: nothing follows any more.
+            window.pointer_move(from + point(px(50.0), px(0.0)), None, cx);
+        });
+        assert_eq!(values.last(), Some(&value(rig, field, cx)));
+        values
+    }
+
+    fn has(rig: &Rig, id: &'static str, cx: &mut TestAppContext) -> bool {
+        rig.act(cx, |_, window, _| window.try_find(id).is_some())
+    }
+
+    #[gpui_kit::test]
+    async fn a_rows_name_changes_its_number(cx: &mut TestAppContext) {
+        let rig = Rig::open(TEXT, cx).await;
+        rig.edit(cx, |editing| editing.select(Some(0)));
+        let mut size = |ways: &[(f32, bool)]| {
+            let values = scrub(&rig, "row-Size", "font_size", ways, cx);
+            // However far it went, it is one step.
+            rig.act(cx, |_, window, cx| window.click("undo", cx));
+            assert_eq!(value(&rig, "font_size", cx), "20");
+            values
+        };
+        assert_eq!(size(&[(5.0, false), (12.0, false)]), ["25", "32"]);
+        assert_eq!(size(&[(3.0, true)]), ["50"]);
+        // Shift counts only from when it is pressed.
+        let ways = [(5.0, false), (5.0, true), (7.0, true)];
+        assert_eq!(size(&ways), ["25", "25", "45"]);
+        // It stops at the lowest size, and comes back only when the mouse does.
+        let ways = [(-300.0, false), (-290.0, false), (-10.0, false)];
+        assert_eq!(size(&ways), ["1", "1", "10"]);
+        assert!(!has(&rig, "font_size-problem", cx));
+
+        // Two drags are two steps.
+        scrub(&rig, "row-Size", "font_size", &[(1.0, false)], cx);
+        scrub(&rig, "row-Size", "font_size", &[(1.0, false)], cx);
+        rig.act(cx, |_, window, cx| window.click("undo", cx));
+        assert_eq!(value(&rig, "font_size", cx), "21");
+    }
+
+    #[gpui_kit::test]
+    async fn dragged_numbers_stop_at_their_limits(cx: &mut TestAppContext) {
+        let half = TEXT.replace("font_size = 20", "font_size = 0.5");
+        let rig = Rig::open(&format!("{half}{BOX}"), cx).await;
+        rig.edit(cx, |editing| editing.select(Some(0)));
+        let ways = [(-5.0, false), (2.0, false)];
+        let values = scrub(&rig, "row-Size", "font_size", &ways, cx);
+        assert_eq!(values, ["0.5", "2.5"]);
+        let ways = [(900.0, false), (-900.0, false)];
+        let values = scrub(&rig, "row-Rotation", "rotation", &ways, cx);
+        assert_eq!(values, ["360", "-360"]);
+
+        rig.edit(cx, |editing| editing.select(Some(1)));
+        let values = scrub(&rig, "size-0-label", "size-0", &[(-900.0, false)], cx);
+        assert_eq!(values, ["1"]);
+        scrub(&rig, "at-0-label", "at-0", &[(9000.0, true)], cx);
+        assert!(!has(&rig, "at-0-problem", cx));
+
+        let values = scrub(&rig, "row-Corners", "radius", &[(7.0, false)], cx);
+        assert_eq!(values, ["7"]);
+        rig.act(cx, |_, window, cx| window.click("split-corners", cx));
+        let text = rig.text(cx);
+        for row in ["row-Corners", "row-Color"] {
+            scrub(&rig, row, "radius-0", &[(7.0, false)], cx);
+        }
+        assert_eq!(rig.text(cx), text);
+    }
+
+    #[gpui_kit::test]
+    async fn arrows_change_a_number(cx: &mut TestAppContext) {
+        let rig = Rig::open(&format!("{BOX}{TEXT}"), cx).await;
+        rig.edit(cx, |editing| editing.select(Some(0)));
+        rig.act(cx, |_, window, cx| {
+            window.click("at-0-more", cx);
+            window.click("at-0-more", cx);
+            window.click("at-1-less", cx);
+            window.click_with_modifiers("size-0-more", Modifiers::shift(), cx);
+            window.click("radius-less", cx);
+        });
+        assert_eq!(rig.at(0, cx), [102, 99]);
+        assert!(rig.text(cx).contains("size = [110, 80]"));
+        assert_eq!(value(&rig, "radius", cx), "0");
+        assert!(!has(&rig, "radius-problem", cx));
+        assert!(!has(&rig, "color-more", cx));
+
+        // Half a number gives way to the last good one.
+        rig.edit(cx, |editing| editing.select(Some(1)));
+        fill(&rig, "font_size", "-", cx);
+        assert!(has(&rig, "font_size-problem", cx));
+        rig.act(cx, |_, window, cx| window.click("font_size-more", cx));
+        assert_eq!(value(&rig, "font_size", cx), "21");
+        assert!(!has(&rig, "font_size-problem", cx));
+    }
+
+    #[gpui_kit::test]
+    async fn the_pointer_stays_while_a_number_is_dragged(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        rig.edit(cx, |editing| editing.select(Some(0)));
+        let arrow = Some(Pointer::Resize(0));
+        let from = rig.act(cx, |_, window, _| {
+            window.find("at-0-label").bounds().center()
+        });
+        rig.act(cx, |_, window, cx| window.pointer_move(from, None, cx));
+        assert_eq!(cx.update(|cx| pointers::shown(cx)), arrow);
+        rig.act(cx, |_, window, cx| {
+            window.pointer_down(from, MouseButton::Left, cx);
+        });
+        // Over a corner of the element, which has a pointer of its own.
+        let corner = rig.on_screen([100.0, 100.0], cx);
+        for at in [corner, corner] {
+            rig.act(cx, |_, window, cx| {
+                window.pointer_move(at, Some(MouseButton::Left), cx);
+            });
+            assert_eq!(cx.update(|cx| pointers::shown(cx)), arrow);
+        }
+        rig.act(cx, |_, window, cx| {
+            window.pointer_up(corner, MouseButton::Left, cx);
+        });
+        assert_ne!(cx.update(|cx| pointers::shown(cx)), arrow);
     }
 
     #[gpui_kit::test]
