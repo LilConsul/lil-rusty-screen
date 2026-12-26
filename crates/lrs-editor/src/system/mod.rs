@@ -11,17 +11,26 @@ use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
 };
 use windows::Win32::System::Threading::{
-    CreateEventW, INFINITE, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE, SetEvent, WaitForSingleObject,
+    CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
-use windows::core::{HSTRING, PCWSTR};
+use windows::core::PCWSTR;
 
 pub use recycle::recycle;
+
+/// Held while the editor is open. `installer/setup.iss` waits for it, and cannot see the event.
+const OPEN: PCWSTR = windows::core::w!("Local\\lil-rusty-screen-editor-open");
 
 /// Whether this is the only editor in this Windows session. Otherwise the first one is asked to
 /// come to the front: it runs `show`, on a thread of its own.
 pub fn first_instance(show: impl Fn() + Send + 'static) -> bool {
-    first(windows::core::w!("Local\\lil-rusty-screen-editor"), show)
+    let is_first = first(windows::core::w!("Local\\lil-rusty-screen-editor"), show);
+    if is_first {
+        // Never closed: Windows does it at the end of the process.
+        // SAFETY: the name is valid.
+        let _ = unsafe { CreateMutexW(None, false, OPEN) };
+    }
+    is_first
 }
 
 fn first(name: PCWSTR, show: impl Fn() + Send + 'static) -> bool {
@@ -53,23 +62,12 @@ fn first(name: PCWSTR, show: impl Fn() + Send + 'static) -> bool {
     true
 }
 
-/// Whether some program holds the mutex.
-pub fn has_mutex(name: &str) -> bool {
-    let name = HSTRING::from(name);
-    // SAFETY: `name` is valid, and the handle is closed once.
-    unsafe {
-        let mutex = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name);
-        mutex.map(|mutex| CloseHandle(mutex)).is_ok()
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use windows::Win32::System::Threading::CreateMutexW;
-    use windows::core::Owned;
+    use windows::core::{HSTRING, Owned};
 
     use super::*;
 

@@ -10,6 +10,10 @@ mod server;
 /// Held by the monitor while it runs: one in each Windows session.
 pub const MONITOR_MUTEX: &str = r"Local\lil-rusty-screen-monitor";
 
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows::core::HSTRING;
+
 pub use client::{Client, Event, RequestError};
 pub use config::{Config, ConfigError, Loaded, OffWhen};
 pub use message::{
@@ -17,6 +21,16 @@ pub use message::{
 };
 pub use paths::Paths;
 pub use server::{ClientId, Handler, Publisher, Server};
+
+/// Whether some program holds the mutex.
+pub fn has_mutex(name: &str) -> bool {
+    let name = HSTRING::from(name);
+    // SAFETY: `name` is valid, and the handle is closed once.
+    unsafe {
+        let mutex = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name);
+        mutex.map(|mutex| CloseHandle(mutex)).is_ok()
+    }
+}
 
 #[cfg(test)]
 pub(crate) mod tests {

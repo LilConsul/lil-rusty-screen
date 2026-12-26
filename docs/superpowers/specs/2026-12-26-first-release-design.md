@@ -14,7 +14,7 @@ I think it is for owners of these displays who are not developers.
 
 ## Goals
 
-- `lil-rusty-screen-0.1.0-setup.exe` and `lil-rusty-screen-0.1.0.zip` on the GitHub page *Releases*.
+- `lil-rusty-screen-0.1.0-setup.exe` and `lil-rusty-screen-0.1.0-portable.zip` on the GitHub page *Releases*.
 - Both programs start on a clean Windows 11, without the Visual C++ runtime.
 - Every theme of the repository can be added in the editor, and a new one needs no release.
 - The editor finds a new version and installs it.
@@ -37,7 +37,7 @@ I think it is for owners of these displays who are not developers.
 
 ## Approaches
 
-**Package.** The owner picked both of these:
+**Package.** The owner picked both of these. MSI was considered and left out:
 
 1. An installer: a shortcut, a fixed folder, updates and removal. It needs a script for Inno Setup.
 2. A zip: nearly free, but it has no shortcut, and *Start with Windows* breaks when the folder is moved.
@@ -45,7 +45,7 @@ I think it is for owners of these displays who are not developers.
 **Updates.** The owner asked for updates from the editor, at its top or in *Settings*:
 
 1. **The editor downloads and starts the installer.** One click for the user. The owner approved this one.
-2. The editor opens the page of the release. Less code, but the user does the work. The zip version does this.
+2. The editor opens the page of the release. Less code, but the user does the work.
 
 **Themes.** The owner wants themes to come from GitHub, without a release and without all of them in the programs:
 
@@ -70,7 +70,9 @@ I think it is for owners of these displays who are not developers.
 
 ## The zip
 
-One folder with the two programs and `LICENSE`. The editor tells the versions apart by the uninstaller beside it **(call)**.
+The portable version: one folder with the two programs, `LICENSE` and `portable.txt`. While that file is there, settings
+and themes are in `data` beside the programs, not in `%APPDATA%`. The editor tells the versions apart by this file
+**(call)**, and the portable one opens the page of the release instead of updating itself.
 
 ## Updates
 
@@ -142,12 +144,14 @@ files, 8 MB for a file and 32 MB for a theme, and compares each with its Git has
 
 ## Building a release
 
-- `just release` builds without the need for the Visual C++ runtime (`crt-static`). This is tried first: GPUI has parts
+- `just package` builds without the need for the Visual C++ runtime (`crt-static`). This is tried first: GPUI has parts
   in C++, and if they do not link this way, the installer has to bring the runtime.
 - `just package` makes the installer and the zip in `target/package`. It needs Inno Setup.
-- The tag `v0.1.0` starts `.github/workflows/release.yml`. It fails if the tag is not the version in `Cargo.toml`. Then
-  it runs `just check` and `just package`, and makes a draft release with both files. The owner reads and publishes it.
-- Only the job that makes the draft may write to the repository. Actions are pinned by hash, as in the other workflows.
+- `just bump <patch|minor|major|0.2.0>` makes the branch `release/0.2.0` from `main` and opens its pull request. Merging
+  it starts `.github/workflows/release.yml`: `just check`, `just package`, the tag and the release, without another step.
+- `just release` tags the version that `main` already has, which starts the same workflow. The first release needs it.
+- The workflow fails if the tag or branch is not the version in `Cargo.toml`. Only the job that publishes may write to
+  the repository. Actions are pinned by hash, as in the other workflows.
 
 ## README and documentation
 
@@ -156,8 +160,7 @@ The README has, in this order:
 1. The icon, the name and one sentence.
 2. All themes with screenshots.
 3. Install: download the installer, start it, pick a theme on the page *Themes*, press *Use on display*, turn on *Start
-   with Windows* in *Settings*. A note says what to press if SmartScreen warns, because the files are not signed. One
-   line is about the zip.
+   with Windows* in *Settings*. A note says what to press if SmartScreen warns, because the files are not signed. One line is about the portable zip.
 4. The editor: its screenshot and two sentences.
 5. The supported display, and that only one program can use it.
 6. Links: components, themes, settings, development. The license and the credit for the protocol.

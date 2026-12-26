@@ -4,6 +4,7 @@ use std::time::Duration;
 
 pub mod control;
 pub mod dark;
+pub mod end;
 pub mod log;
 pub mod monitor;
 pub mod session;

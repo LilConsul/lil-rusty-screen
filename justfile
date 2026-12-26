@@ -41,8 +41,21 @@ fmt:
     cargo fmt --all
 
 # Build the optimized programs
-release:
+build:
     cargo build --workspace --release --locked
+
+# Make the installer and the portable zip in target/package. Needs Inno Setup
+package:
+    ./installer/package.ps1
+
+# Open a pull request with a new version: patch, minor, major or a number. Merging it releases it
+bump version:
+    ./tools/bump.ps1 {{version}}
+
+# Release the version that main has now, if it was not released yet
+[confirm("This publishes a release of main for everybody. Continue? (y/N)")]
+release:
+    ./tools/release.ps1
 
 # Set up git hooks and the commit template, once after cloning
 setup:
