@@ -13,6 +13,8 @@ use crate::dark::Dark;
 use crate::setup::{Connected, Link, missing_warning};
 
 const SHIFT_EVERY: Duration = Duration::from_secs(3 * 60);
+/// The collectors run at the same moments, but not all are equally fast. Their values are drawn together.
+const SETTLE: Duration = Duration::from_millis(15);
 
 /// What the display should show, and how to reach it.
 pub struct Wanted {
@@ -140,7 +142,8 @@ impl Show<'_> {
             shown: None,
         };
         let mut generation = 0;
-        let mut values_changed = false;
+        // When to draw new values, `None` without any.
+        let mut values_due = None;
         let mut brightness_changed = false;
 
         while !stop.load(Ordering::Acquire) {
@@ -174,7 +177,7 @@ impl Show<'_> {
                     Some((shift, _)) => scene.shift(shift.step),
                     None => scene.unshift(),
                 }
-                values_changed = true;
+                values_due = Some(now);
                 check_missing_at = Some(now + WARM_UP);
                 shown = Some(Shown {
                     scene,
@@ -185,7 +188,7 @@ impl Show<'_> {
 
             if let Some(redraw) = orders.redraw {
                 number = number.max(redraw);
-                values_changed = true;
+                values_due = Some(Instant::now());
                 if let Some(Shown { scene, .. }) = &mut shown {
                     scene.invalidate();
                 }
@@ -231,7 +234,7 @@ impl Show<'_> {
                             });
                             proven = false;
                             scene.invalidate();
-                            values_changed = true;
+                            values_due = Some(Instant::now());
                             brightness_changed = false;
                         }
                         Err(error) => {
@@ -242,7 +245,9 @@ impl Show<'_> {
                 }
                 if let Some(screen) = &mut display {
                     let now = Instant::now();
-                    if values_changed {
+                    let values_are_due = values_due.is_some_and(|due| due <= now);
+                    if values_are_due {
+                        values_due = None;
                         scene.set_values(&sensors.snapshot(), now);
                     }
                     let mut shift_is_due = false;
@@ -253,7 +258,7 @@ impl Show<'_> {
                         *due = now + shift.every;
                     }
                     let frame_is_due = scene.next_frame().is_some_and(|due| due <= now);
-                    if values_changed || shift_is_due || frame_is_due {
+                    if values_are_due || shift_is_due || frame_is_due {
                         let interrupted = || stop.load(Ordering::Acquire) || dark.is_wanted();
                         let dimmed = match std::mem::take(&mut brightness_changed) {
                             true => screen.set_brightness(*brightness),
@@ -299,11 +304,12 @@ impl Show<'_> {
                     }
                 }
 
-                // While disconnected, a moving bar's next frame and a due shift stay in the past.
+                // While disconnected, a moving bar's next frame, a due shift and new values stay in the past.
                 next_step = match display {
                     Some(_) => {
                         let shift_at = shift.map(|(_, due)| due);
-                        scene.next_frame().into_iter().chain(shift_at).min()
+                        let dues = [scene.next_frame(), shift_at, values_due];
+                        dues.into_iter().flatten().min()
                     }
                     None if is_dark => None,
                     None => Some(retry_at),
@@ -338,7 +344,9 @@ impl Show<'_> {
             let timeout = due.map(|due| due.saturating_duration_since(Instant::now()));
             // Known before the next snapshot, so a change after that snapshot ends the next wait.
             let current = sensors.wait(generation, timeout);
-            values_changed = current != generation;
+            if current != generation {
+                values_due.get_or_insert_with(|| Instant::now() + SETTLE);
+            }
             generation = current;
         }
 
@@ -925,7 +933,7 @@ mod tests {
         rig.run(SENSOR, SOON, odd_connects_work, fifth_draw_fails, || {
             rig.wait_for("full frame", Record::is_covered);
             rig.set(Some(100.0));
-            rig.wait_for("recovery", |record| record.connects().len() == 4);
+            rig.wait_for("recovery", |record| record.connects().len() >= 4);
         });
         assert_eq!(
             rig.record().messages(),
@@ -1260,7 +1268,7 @@ mod tests {
         let rig = Rig::new(0.0);
         let hangs = |_| Err(io::ErrorKind::TimedOut.into());
         rig.run(SENSOR, Duration::from_millis(5), works, hangs, || {
-            rig.wait_for("fourth attempt", |record| record.connects().len() == 4);
+            rig.wait_for("fourth attempt", |record| record.connects().len() >= 4);
         });
         let report = Report {
             display: DisplayStatus::NotResponding,

@@ -25,7 +25,7 @@ impl CpuLoad {
         self.query.collect();
     }
 
-    pub(super) fn load(&self) -> Load {
+    pub(super) fn load(&mut self) -> Load {
         self.query
             .values(self.counter, Format::Double)
             .map(|values| parse(&values))

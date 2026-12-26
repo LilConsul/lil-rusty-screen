@@ -362,7 +362,13 @@ impl Meter {
     }
 
     pub fn moving_since(&self) -> Option<Instant> {
-        self.started.or(self.trail.map(|trail| trail.started))
+        let trail = self.trail.filter(|trail| trail.leaves.is_none());
+        self.started.or(trail.map(|trail| trail.started))
+    }
+
+    /// When a waiting trail leaves. Nothing moves before that.
+    pub fn next_change(&self) -> Option<Instant> {
+        self.trail?.leaves
     }
 
     pub fn filled(&self) -> u16 {
@@ -620,7 +626,8 @@ mod tests {
                 bench.set(to);
                 let [filled, end] = bench.after(400);
                 assert_eq!(filled < end, is_visible, "{trail}: {from} to {to}");
-                assert_eq!(bench.meter.moving_since().is_some(), is_visible);
+                assert_eq!(bench.meter.moving_since(), None, "it waits");
+                assert_eq!(bench.meter.next_change().is_some(), is_visible);
             }
         }
     }

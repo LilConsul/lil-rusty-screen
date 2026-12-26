@@ -66,7 +66,7 @@ impl Line {
 fn build(
     values: &Values,
     _assets: &mut Assets,
-    _screen: Size,
+    screen: Size,
 ) -> Result<Box<dyn Element>, ThemeError> {
     let thickness = values.number("thickness") as f32;
     let mut color = values.color("color");
@@ -76,7 +76,7 @@ fn build(
         border: [0; 4],
     };
     let outline = Line::new(values.size("size"), thickness, values.choice("direction"));
-    Ok(shape(values, paint, outline))
+    Ok(shape(values, paint, outline, screen))
 }
 
 impl Outline for Line {

@@ -44,9 +44,35 @@ impl Frame {
     }
 
     pub fn fill(&mut self, x: i32, y: i32, size: Size, color: [u8; 4]) {
+        let columns = clip(x, size.width, self.size.width);
         for row in clip(y, size.height, self.size.height) {
-            for column in clip(x, size.width, self.size.width) {
-                self.blend_inside(column, row, color);
+            self.blend_row(columns.clone(), row, color);
+        }
+    }
+
+    /// Blends one color into a part of a row, which must lie inside the frame.
+    pub(crate) fn blend_row(&mut self, columns: Range<usize>, y: usize, [r, g, b, alpha]: [u8; 4]) {
+        let row = self.offset(0, y);
+        let row = &mut self.rgb[row..][..usize::from(self.size.width) * 3];
+        let (pixels, _) = row[columns.start * 3..columns.end * 3].as_chunks_mut::<3>();
+        match alpha {
+            0 => {}
+            255 => pixels.fill([r, g, b]),
+            _ => {
+                for pixel in pixels {
+                    *pixel = mix(*pixel, [r, g, b], alpha);
+                }
+            }
+        }
+    }
+
+    /// Blends `color` as much as each of `alphas` says, one for each pixel from `x` on.
+    pub(crate) fn blend_mask(&mut self, x: usize, y: usize, color: [u8; 3], alphas: &[u8]) {
+        let start = self.offset(x, y);
+        let (pixels, _) = self.rgb[start..][..alphas.len() * 3].as_chunks_mut::<3>();
+        for (pixel, &alpha) in pixels.iter_mut().zip(alphas) {
+            if alpha > 0 {
+                *pixel = mix(*pixel, color, alpha);
             }
         }
     }
@@ -135,12 +161,20 @@ impl Frame {
 
     fn blend_inside(&mut self, x: usize, y: usize, [r, g, b, alpha]: [u8; 4]) {
         let start = self.offset(x, y);
-        let alpha = u32::from(alpha);
-        for (under, over) in self.rgb[start..start + 3].iter_mut().zip([r, g, b]) {
-            let mixed = u32::from(over) * alpha + u32::from(*under) * (255 - alpha);
-            *under = ((mixed + 127) / 255) as u8;
+        if let Some(pixel) = self.rgb[start..].first_chunk_mut() {
+            *pixel = mix(*pixel, [r, g, b], alpha);
         }
     }
+}
+
+#[inline]
+fn mix(under: [u8; 3], over: [u8; 3], alpha: u8) -> [u8; 3] {
+    let alpha = u32::from(alpha);
+    let channel = |i: usize| {
+        let mixed = u32::from(over[i]) * alpha + u32::from(under[i]) * (255 - alpha);
+        ((mixed + 127) / 255) as u8
+    };
+    [channel(0), channel(1), channel(2)]
 }
 
 /// The part of `start..start + length` that lies in `0..limit`.

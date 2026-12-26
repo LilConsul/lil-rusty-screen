@@ -4,7 +4,7 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
 };
 
-use super::counters::GpuCounters;
+use super::counters::{Engines, GpuCounters};
 use super::d3dkmt::{Caps, KmtAdapter};
 use super::values::GpuValues;
 
@@ -21,6 +21,8 @@ pub(crate) struct WindowsGpu {
     caps: Option<Caps>,
     /// Without counters there is still telemetry, only no load or memory usage.
     counters: Option<GpuCounters>,
+    /// At the last `refresh`.
+    engines: Option<Engines>,
 }
 
 impl WindowsGpu {
@@ -46,6 +48,7 @@ impl WindowsGpu {
             caps: adapter.caps().ok(),
             adapter,
             counters: GpuCounters::open().ok(),
+            engines: None,
         })
     }
 
@@ -74,21 +77,28 @@ impl WindowsGpu {
     pub(crate) fn refresh(&mut self) {
         if let Some(counters) = &mut self.counters {
             counters.collect();
+            self.engines = counters.engines(self.luid);
         }
     }
 
     pub(crate) fn engine_loads(&self) -> Vec<(String, f32)> {
-        self.counters
+        self.engines
             .as_ref()
-            .map(|c| c.engine_type_loads(self.luid))
+            .map(Engines::type_loads)
             .unwrap_or_default()
     }
 
-    pub(crate) fn read(&self) -> windows::core::Result<GpuValues> {
+    pub(crate) fn read(&mut self) -> windows::core::Result<GpuValues> {
         let perf = self.adapter.perf_data()?;
-        let counters = self.counters.as_ref();
+        let (vram_used_bytes, shared_used_bytes) = match &mut self.counters {
+            Some(counters) => (
+                counters.dedicated_memory_bytes(self.luid),
+                counters.shared_memory_bytes(self.luid),
+            ),
+            None => (None, None),
+        };
         Ok(GpuValues {
-            load_percent: counters.and_then(|c| c.utilization_percent(self.luid)),
+            load_percent: self.engines.as_ref().map(Engines::busiest_percent),
             temperature_c: self
                 .has_temperature()
                 .then_some(perf.temperature_deci_c as f32 / 10.0),
@@ -104,9 +114,9 @@ impl WindowsGpu {
                 .map(hz_to_mhz),
             memory_clock_mhz: (perf.memory_frequency_hz > 0)
                 .then(|| hz_to_mhz(perf.memory_frequency_hz)),
-            vram_used_bytes: counters.and_then(|c| c.dedicated_memory_bytes(self.luid)),
+            vram_used_bytes,
             vram_total_bytes: Some(self.vram_total_bytes),
-            shared_used_bytes: counters.and_then(|c| c.shared_memory_bytes(self.luid)),
+            shared_used_bytes,
         })
     }
 }

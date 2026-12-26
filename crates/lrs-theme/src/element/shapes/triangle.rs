@@ -93,7 +93,7 @@ impl Triangle {
 fn build(
     values: &Values,
     _assets: &mut Assets,
-    _screen: Size,
+    screen: Size,
 ) -> Result<Box<dyn Element>, ThemeError> {
     let paint = Paint {
         color: values.color("color"),
@@ -105,7 +105,7 @@ fn build(
         values.number("radius"),
         values.number("border_width") as f32,
     );
-    Ok(shape(values, paint, outline))
+    Ok(shape(values, paint, outline, screen))
 }
 
 impl Outline for Triangle {

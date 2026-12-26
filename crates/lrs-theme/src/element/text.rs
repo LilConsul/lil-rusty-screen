@@ -11,7 +11,7 @@ use super::{
 };
 use crate::assets::Assets;
 use crate::diff::union;
-use crate::frame::Frame;
+use crate::frame::{Frame, clip};
 use crate::placement::{Placement, Turn};
 use crate::template::Template;
 use crate::theme::ThemeError;
@@ -96,12 +96,19 @@ struct Text {
     turn: Turn,
     screen: Size,
     text: String,
-    /// Positioned relative to `at`, already turned.
-    glyphs: Vec<OutlinedGlyph>,
-    /// The box around the letters before turning.
+    /// Whether `text` is newer than what follows. It is laid out when it is wanted on the screen: a page of a
+    /// carousel gets many values while it is hidden.
+    is_stale: bool,
+    /// The box around the letters.
+    bounds: Option<Area>,
+    /// The same before turning.
     upright: Option<Area>,
-    /// The part of the screen that the glyphs cover.
+    /// The part of the screen that the letters cover.
     visible: Option<Rect>,
+    /// The parts of the letters on the screen, which may overlap.
+    letters: Vec<Rect>,
+    /// How opaque each pixel of the letters is, row by row and letter after letter.
+    alphas: Vec<u8>,
     /// Covers the old and new pixels of every change since the last `advance`.
     dirty: Option<Rect>,
 }
@@ -133,25 +140,25 @@ fn build(
         turn: Turn::new(values.number("rotation")),
         screen,
         text: String::new(),
-        glyphs: Vec::new(),
+        is_stale: false,
+        bounds: None,
         upright: None,
         visible: None,
+        letters: Vec::new(),
+        alphas: Vec::new(),
         dirty: None,
     };
-    text.update(&Snapshot::default());
+    text.set_values(&Snapshot::default(), Instant::now());
+    text.lay_out();
     Ok(Box::new(text))
 }
 
 impl Text {
-    fn update(&mut self, snapshot: &Snapshot) {
-        let text = self.template.render(snapshot);
-        if text == self.text {
-            return;
-        }
-        self.text = text;
+    fn lay_out(&mut self) {
+        self.is_stale = false;
         let upright = lay_out(&self.font, self.font_size, &self.text, self.align);
         self.upright = around(&upright, self.at);
-        self.glyphs = if self.turn.is_upright() {
+        let glyphs: Vec<_> = if self.turn.is_upright() {
             upright
         } else {
             upright
@@ -159,47 +166,85 @@ impl Text {
                 .filter_map(|glyph| turned(&self.font, glyph, &self.turn))
                 .collect()
         };
+        self.bounds = around(&glyphs, self.at);
+        self.letters.clear();
+        self.alphas.clear();
+        for glyph in &glyphs {
+            self.rasterize(glyph);
+        }
         let before = self.visible;
-        self.visible = self
-            .glyphs
-            .iter()
-            .filter_map(|glyph| {
-                let (at, size) = glyph_box(glyph, self.at);
-                on_screen(at, size, self.screen)
-            })
-            .reduce(union);
+        self.visible = self.letters.iter().copied().reduce(union);
         self.dirty = [self.dirty, before, self.visible]
             .into_iter()
             .flatten()
             .reduce(union);
     }
+
+    fn rasterize(&mut self, glyph: &OutlinedGlyph) {
+        let (at, size) = glyph_box(glyph, self.at);
+        let Some(letter) = on_screen(at, size, self.screen) else {
+            return;
+        };
+        let first = self.alphas.len();
+        let width = usize::from(letter.width);
+        let pixels = width * usize::from(letter.height);
+        self.alphas.resize(first + pixels, 0);
+        let alphas = &mut self.alphas[first..];
+        let [left, top] = [i32::from(letter.x) - at[0], i32::from(letter.y) - at[1]];
+        let opacity = f32::from(self.color[3]);
+        glyph.draw(|x, y, coverage| {
+            let (Ok(x), Ok(y)) = (
+                usize::try_from(x as i32 - left),
+                usize::try_from(y as i32 - top),
+            ) else {
+                return;
+            };
+            if x < width && y < usize::from(letter.height) {
+                alphas[y * width + x] = (opacity * coverage.min(1.0)).round() as u8;
+            }
+        });
+        self.letters.push(letter);
+    }
 }
 
 impl Element for Text {
     fn set_values(&mut self, snapshot: &Snapshot, _now: Instant) {
-        self.update(snapshot);
+        let text = self.template.render(snapshot);
+        if text != self.text {
+            self.text = text;
+            self.is_stale = true;
+        }
     }
 
     fn advance(&mut self, _now: Instant) -> Option<Rect> {
+        if self.is_stale {
+            self.lay_out();
+        }
         self.dirty.take()
     }
 
     fn bounds(&self) -> Option<Area> {
-        around(&self.glyphs, self.at)
+        self.bounds
     }
 
     fn draw(&self, target: &mut Frame, area: Rect) {
-        let origin = relative(self.at, area);
-        let [r, g, b, alpha] = self.color;
-        for glyph in &self.glyphs {
-            let ([left, top], size) = glyph_box(glyph, origin);
-            if on_screen([left, top], size, target.size()).is_none() {
+        let [r, g, b, _] = self.color;
+        let mut rest = &self.alphas[..];
+        for letter in &self.letters {
+            let width = usize::from(letter.width);
+            let (alphas, others) = rest.split_at(width * usize::from(letter.height));
+            rest = others;
+            let [x, y] = relative([letter.x.into(), letter.y.into()], area);
+            let columns = clip(x, letter.width, area.width);
+            if columns.is_empty() {
                 continue;
             }
-            glyph.draw(|x, y, coverage| {
-                let alpha = (f32::from(alpha) * coverage.min(1.0)).round() as u8;
-                target.blend(left + x as i32, top + y as i32, [r, g, b, alpha]);
-            });
+            let first = (columns.start as i32 - x) as usize;
+            for row in clip(y, letter.height, area.height) {
+                let alphas = &alphas[(row as i32 - y) as usize * width..][..width];
+                let alphas = &alphas[first..][..columns.len()];
+                target.blend_mask(columns.start, row, [r, g, b], alphas);
+            }
         }
     }
 
