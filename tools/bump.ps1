@@ -28,6 +28,8 @@ git worktree add --quiet --detach $folder origin/main
 try {
     Push-Location $folder
     $text = [regex]::new($pattern).Replace((Get-Content Cargo.toml -Raw), "version = `"$new`"", 1)
+    # Our own crates need each other in exactly this version.
+    $text = $text.Replace("version = `"=$old`"", "version = `"=$new`"")
     Set-Content Cargo.toml $text -NoNewline
     cargo update --workspace --quiet
     git --no-pager diff --stat
@@ -35,7 +37,7 @@ try {
     # Without the hooks: they would build everything again here, and CI checks the pull request.
     git commit --quiet --no-verify -m $title -- Cargo.toml Cargo.lock
     git push --quiet origin "HEAD:refs/heads/$branch"
-    $body = "Version $old becomes $new.`n`nMerging this builds the installer and the portable zip and publishes the release."
+    $body = "Version $old becomes $new.`n`nMerging this builds the installer and the portable zip and publishes the release on GitHub and crates.io."
     gh pr create --base main --head $branch --title $title --body $body
 }
 finally {

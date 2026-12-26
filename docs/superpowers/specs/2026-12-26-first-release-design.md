@@ -137,7 +137,7 @@ files, 8 MB for a file and 32 MB for a theme, and compares each with its Git has
 
 ## Icon
 
-- `assets/icon/icon.ico` has 10 sizes from 16 to 256; `icon.png` has 512 pixels, for the README.
+- `crates/lrs-program/icon.ico` has 10 sizes from 16 to 256; `assets/icon.png` has 512 pixels, for the README.
 - A build script puts the icon, the name and the version into both programs, with the crate `embed-resource`, which
   GPUI already brings.
 - The icon next to the clock comes from the same file, in the size that Windows asks for. `tray.png` goes away.
@@ -146,12 +146,27 @@ files, 8 MB for a file and 32 MB for a theme, and compares each with its Git has
 
 - `just package` builds without the need for the Visual C++ runtime (`crt-static`). This is tried first: GPUI has parts
   in C++, and if they do not link this way, the installer has to bring the runtime.
-- `just package` makes the installer and the zip in `target/package`. It needs Inno Setup.
+- `just package` makes the installer and the zip in `target/installer`. It needs Inno Setup.
 - `just bump <patch|minor|major|0.2.0>` makes the branch `release/0.2.0` from `main` and opens its pull request. Merging
   it starts `.github/workflows/release.yml`: `just check`, `just package`, the tag and the release, without another step.
 - `just release` tags the version that `main` already has, which starts the same workflow. The first release needs it.
 - The workflow fails if the tag or branch is not the version in `Cargo.toml`. Only the job that publishes may write to
   the repository. Actions are pinned by hash, as in the other workflows.
+
+## crates.io
+
+The owner wants the programs there too: `cargo install lil-rusty-screen lrs-editor`.
+
+- All seven crates are published, because a crate there cannot need one that is not. They need each other in exactly the
+  same version, so that nobody has to keep the libraries compatible.
+- A package has only files from its own folder: the icon is in `lrs-program`, which the build scripts use, and
+  `lrs-control` has a copy of the default theme, compared by a test.
+- `release.yml` publishes them after the release on GitHub, the first version too. The token is the secret
+  `CARGO_REGISTRY_TOKEN` of the environment `crates-io`. Signing in without a token would need every crate to be on
+  crates.io already.
+- crates.io takes five new crates at once and then one in ten minutes, so `tools/publish.ps1` waits and tries again. It
+  skips what is already published, so a failed job can be started again.
+- A published version cannot be deleted, only withdrawn.
 
 ## README and documentation
 

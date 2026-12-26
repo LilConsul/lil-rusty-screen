@@ -4079,9 +4079,9 @@ dependencies = [
 name = "lil-rusty-screen"
 version = "0.1.0"
 dependencies = [
- "embed-resource",
  "lrs-control",
  "lrs-lcd",
+ "lrs-program",
  "lrs-sensors",
  "lrs-theme",
  "serde_json",
@@ -4166,11 +4166,11 @@ name = "lrs-editor"
 version = "0.1.0"
 dependencies = [
  "async-channel",
- "embed-resource",
  "gpui-kit",
  "image",
  "lrs-control",
  "lrs-lcd",
+ "lrs-program",
  "lrs-sensors",
  "lrs-theme",
  "raw-window-handle",
@@ -4188,6 +4188,13 @@ name = "lrs-lcd"
 version = "0.1.0"
 dependencies = [
  "windows 0.101.0",
+]
+
+[[package]]
+name = "lrs-program"
+version = "0.1.0"
+dependencies = [
+ "embed-resource",
 ]
 
 [[package]]

@@ -44,7 +44,7 @@ fmt:
 build:
     cargo build --workspace --release --locked
 
-# Make the installer and the portable zip in target/package. Needs Inno Setup
+# Make the installer and the portable zip in target/installer. Needs Inno Setup
 package:
     ./installer/package.ps1
 

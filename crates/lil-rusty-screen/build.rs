@@ -1,4 +1,4 @@
-include!("../../assets/program.rs");
+use lrs_program::describe;
 
 fn main() {
     describe("lil-rusty-screen", "lil-rusty-screen console");

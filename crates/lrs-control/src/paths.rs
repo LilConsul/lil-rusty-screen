@@ -3,7 +3,7 @@ use std::{fs, io};
 
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 
-const DEFAULT_THEME: &str = include_str!("../../../themes/default/theme.toml");
+const DEFAULT_THEME: &str = include_str!("../default-theme.toml");
 
 /// Beside the programs, it makes them portable. The zip of a release has it.
 const PORTABLE: &str = "portable.txt";
@@ -101,6 +101,17 @@ fn hash(text: &str) -> u64 {
 mod tests {
     use super::*;
     use crate::tests::Folder;
+
+    /// A package for crates.io cannot have files from outside its folder.
+    #[test]
+    fn the_default_theme_is_a_copy() {
+        let original =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes/default/theme.toml");
+        assert!(
+            fs::read_to_string(original).unwrap() == DEFAULT_THEME,
+            "copy themes/default/theme.toml to crates/lrs-control/default-theme.toml"
+        );
+    }
 
     #[test]
     fn create_never_overwrites() {

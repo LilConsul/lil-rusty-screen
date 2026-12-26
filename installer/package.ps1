@@ -1,4 +1,4 @@
-# Makes the installer and the portable zip in target/package. Needs Inno Setup.
+# Makes the installer and the portable zip in target/installer. Needs Inno Setup.
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -6,7 +6,7 @@ Set-Location (Split-Path $PSScriptRoot)
 
 $target = 'x86_64-pc-windows-msvc'
 $programs = 'lil-rusty-screen-monitor', 'lil-rusty-screen-editor'
-$output = Join-Path $PWD 'target/package'
+$output = Join-Path $PWD 'target/installer'
 $metadata = cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json
 $version = ($metadata.packages | Where-Object name -EQ 'lrs-editor').version
 

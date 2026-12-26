@@ -28,15 +28,15 @@ MinVersion=10.0.17763
 ; The user closes the editor, which may have unsaved changes. The code below stops the monitor.
 AppMutex=Local\lil-rusty-screen-editor-open
 CloseApplications=no
-SetupIconFile=..\assets\icon\icon.ico
+SetupIconFile=..\crates\lrs-program\icon.ico
 UninstallDisplayIcon={app}\{#Editor}
 OutputDir={#Output}
 OutputBaseFilename={#Name}-{#Version}-setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern dynamic
-WizardSmallImageFile=..\assets\icon\icon.png
-WizardSmallImageFileDynamicDark=..\assets\icon\icon.png
+WizardSmallImageFile=..\assets\icon.png
+WizardSmallImageFileDynamicDark=..\assets\icon.png
 ; The crab again, in the shape of the first page.
 WizardImageFile=welcome.png
 WizardImageFileDynamicDark=welcome.png

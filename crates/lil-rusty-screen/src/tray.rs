@@ -216,7 +216,7 @@ impl Tray {
 /// tests of this library have no icon.
 #[doc(hidden)]
 pub fn load_icon() -> windows::core::Result<HICON> {
-    /// Its number in `assets/program.rs`.
+    /// Its number in `lrs-program`.
     const ICON: PCWSTR = PCWSTR(1 as _);
     // SAFETY: a number is a valid name of a resource, and the program is loaded while it runs.
     unsafe {

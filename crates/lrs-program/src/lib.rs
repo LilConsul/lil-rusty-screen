@@ -1,19 +1,31 @@
-// What Windows shows about a program: its icon, name and version. Included by the build scripts.
+//! What Windows shows about a program: its icon, name and version. For the build scripts.
 
 use std::path::PathBuf;
 use std::{env, fs};
 
-/// `title` is the name in the Task Manager.
-fn describe(program: &str, title: &str) {
-    const ICON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/icon/icon.ico");
-    println!("cargo:rerun-if-changed={ICON}");
-    let icon = ICON.replace('\\', "/");
-    let version = env!("CARGO_PKG_VERSION");
+const ICON: &[u8] = include_bytes!("../icon.ico");
+
+/// Call it from the build script of the package that has `program`. `title` is the name in the
+/// Task Manager.
+///
+/// # Panics
+///
+/// If the resources cannot be compiled.
+pub fn describe(program: &str, title: &str) {
+    // The icon and the texts are in the build script itself.
+    println!("cargo:rerun-if-changed=build.rs");
+    let folder = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let icon = folder.join("icon.ico");
+    fs::write(&icon, ICON).unwrap();
+    let icon = icon.display().to_string().replace('\\', "/");
+    let version = env::var("CARGO_PKG_VERSION").unwrap();
     let part = |name| env::var(format!("CARGO_PKG_VERSION_{name}")).unwrap();
     let numbers = [part("MAJOR"), part("MINOR"), part("PATCH")].join(",");
-    // GPUI and the tray load the icon by its number, 1.
+    // GPUI and the tray load the icon by its number, 1. The first line is for paths that are not
+    // in English.
     let resources = format!(
-        r#"1 ICON "{icon}"
+        r#"#pragma code_page(65001)
+1 ICON "{icon}"
 1 VERSIONINFO
 FILEVERSION {numbers},0
 PRODUCTVERSION {numbers},0
@@ -42,7 +54,7 @@ END
 "#
     );
     // The compiled file is named after this one, so every program needs its own.
-    let file = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join(format!("{program}.rc"));
+    let file = folder.join(format!("{program}.rc"));
     fs::write(&file, resources).unwrap();
     embed_resource::compile_for(file, [program], embed_resource::NONE)
         .manifest_required()

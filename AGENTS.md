@@ -24,7 +24,7 @@ opens it too, so ask the owner before you run them.
 `just monitor` opens the port and never exits either. `--data <folder>` keeps it away from the
 owner's settings.
 
-`just package` makes the installer and the portable zip in `target/package` and needs Inno Setup. The installer and the
+`just package` makes the installer and the portable zip in `target/installer` and needs Inno Setup. The installer and the
 monitor's `--stop` turn off the monitor that runs on this PC, so ask the owner before you run them.
 
 `just bump <patch|minor|major|0.2.0>` opens a pull request with a new version, and merging that publishes a release.
@@ -79,12 +79,13 @@ running, so it changes what the display shows. Give it the same `--data`.
   `src/screen/pointer.rs` and drawn in `src/system/pointers/drawing.rs`; a view asks for it through
   `src/ui/pointers.rs` while it is painted. Distances and corners come only from `src/ui/style.rs`
   (`space::S`, `round::S`); a test finds others.
-- `assets/`: the icon, and `program.rs`, with which the build scripts put the icon, name and version into the programs.
 - `installer/`: `setup.iss` for Inno Setup and `package.ps1`, which builds the installer and the
   portable zip. In the zip, `portable.txt` makes `Paths::user` keep the user's files beside the programs. The installer
   stops the monitor with `--stop` and never kills it; its `AppId` never changes.
+- `crates/lrs-program`: puts the icon, name and version into the programs, from their build scripts.
 - `themes/`: one folder per theme, each with a `theme.toml`. Editors that people already have show what is on `main` here,
-  so a merged theme is published at once. Only `default` is built into the programs.
+  so a merged theme is published at once. Only `default` is built into the programs, from the copy in
+  `crates/lrs-control`; a test compares them.
 - `docs/components/`: a page for each element kind, a gallery, and the themes behind the screenshots.
   `crates/lrs-theme/tests/component_docs.rs` keeps them true to the code.
 - `docs/themes/`: a gallery of `themes/`, kept true by `crates/lrs-theme/tests/theme_docs.rs`. Its screenshots show made-up

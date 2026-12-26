@@ -4,7 +4,7 @@ description = "Serial protocol for Turing Smart Screen 3.5\" (revision A) displa
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 
 [target.'cfg(windows)'.dependencies]
