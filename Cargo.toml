@@ -65,11 +65,30 @@ windows = { version = "0.101", features = [
 # Every `unsafe` block must explain why it is sound.
 undocumented_unsafe_blocks = "warn"
 
+# For the monitor, which always runs: as fast as possible, however long it builds.
 [profile.release]
 opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
+
+# For the editor in a release. With the profile above it would take most of the time of a release.
+[profile.editor]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+codegen-units = 16
+
+# What works on every pixel, or on every frame.
+[profile.editor.package]
+fdeflate = { opt-level = 3 }
+gpui = { opt-level = 3 }
+image = { opt-level = 3 }
+image-webp = { opt-level = 3 }
+lrs-theme = { opt-level = 3 }
+png = { opt-level = 3 }
+taffy = { opt-level = 3 }
+zune-jpeg = { opt-level = 3 }
 
 [profile.dev]
 # Line tables are enough for backtraces and make dev builds faster.
