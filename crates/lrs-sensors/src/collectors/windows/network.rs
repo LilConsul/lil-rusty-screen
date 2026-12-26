@@ -1,17 +1,14 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA};
 use windows::Win32::NetworkManagement::IpHelper::{
-    FreeMibTable, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-    GetAdaptersAddresses, GetBestInterface, GetIfTable2, IF_TYPE_SOFTWARE_LOOPBACK, IF_TYPE_TUNNEL,
-    IP_ADAPTER_ADDRESSES_LH, MIB_IF_ROW2, MIB_IF_TABLE2,
+    FreeMibTable, GetBestInterface, GetIfEntry2, GetUnicastIpAddressTable,
+    IF_TYPE_SOFTWARE_LOOPBACK, IF_TYPE_TUNNEL, MIB_IF_ROW2, MIB_UNICASTIPADDRESS_ROW,
+    MIB_UNICASTIPADDRESS_TABLE,
 };
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-use windows::Win32::Networking::WinSock::{
-    ADDRESS_FAMILY, AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6, SOCKET_ADDRESS,
-};
+use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_INET};
 use windows::core::GUID;
 
 use crate::collector::{Collector, CollectorError, Output};
@@ -25,7 +22,8 @@ const HARDWARE_INTERFACE: u8 = 0b01;
 
 const LINK_SPEED_UNKNOWN: u64 = u64::MAX;
 
-/// Adapters are listed on every `collect`, so hot-plugging needs no rediscovery.
+/// Adapters are found by their addresses on every `collect`, so hot-plugging needs no rediscovery.
+/// `GetIfTable2` and `GetAdaptersAddresses` tell the same, but take ten times longer.
 #[derive(Debug, Default)]
 pub struct NetworkCollector {
     previous: HashMap<u128, Sample>,
@@ -56,20 +54,6 @@ pub(crate) fn group_id(guid: &GUID) -> String {
         (v >> 48) as u16,
         v & 0xffff_ffff_ffff
     )
-}
-
-fn parse_adapter_name(name: &str) -> Option<GUID> {
-    let hex: String = name
-        .trim()
-        .strip_prefix('{')?
-        .strip_suffix('}')?
-        .chars()
-        .filter(|&c| c != '-')
-        .collect();
-    if hex.len() != 32 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    u128::from_str_radix(&hex, 16).ok().map(GUID::from_u128)
 }
 
 /// `None` if no time passed or the counter went backwards (adapter reset).
@@ -103,31 +87,17 @@ fn from_wide(buffer: &[u16]) -> String {
     String::from_utf16_lossy(&buffer[..end])
 }
 
-/// # Safety
-///
-/// `address.lpSockaddr` must be null or readable for `address.iSockaddrLength` bytes.
-unsafe fn ip_from_socket_address(address: &SOCKET_ADDRESS) -> Option<IpAddr> {
-    if address.lpSockaddr.is_null() {
-        return None;
-    }
-    let length = usize::try_from(address.iSockaddrLength).ok()?;
-    if length < size_of::<ADDRESS_FAMILY>() {
-        return None;
-    }
-    // SAFETY: non-null and readable for `length` bytes, which is checked against each
-    // structure's size before it is read.
+fn ip(address: &SOCKADDR_INET) -> Option<IpAddr> {
+    // SAFETY: every variant begins with the family, which tells the one to read. All bytes are
+    // initialized, and any value of them is valid.
     unsafe {
-        let family = address.lpSockaddr.cast::<ADDRESS_FAMILY>().read_unaligned();
-        if family == AF_INET && length >= size_of::<SOCKADDR_IN>() {
-            let sa = address.lpSockaddr.cast::<SOCKADDR_IN>().read_unaligned();
-            Some(IpAddr::V4(Ipv4Addr::from(
-                sa.sin_addr.S_un.S_addr.to_ne_bytes(),
-            )))
-        } else if family == AF_INET6 && length >= size_of::<SOCKADDR_IN6>() {
-            let sa = address.lpSockaddr.cast::<SOCKADDR_IN6>().read_unaligned();
-            Some(IpAddr::V6(Ipv6Addr::from(sa.sin6_addr.u.Byte)))
-        } else {
-            None
+        match address.si_family {
+            AF_INET => {
+                let octets = address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes();
+                Some(IpAddr::V4(Ipv4Addr::from(octets)))
+            }
+            AF_INET6 => Some(IpAddr::V6(Ipv6Addr::from(address.Ipv6.sin6_addr.u.Byte))),
+            _ => None,
         }
     }
 }
@@ -138,109 +108,67 @@ struct Addresses {
     v6: Vec<Ipv6Addr>,
 }
 
-impl Addresses {
-    /// Adapters without an address (the "WAN Miniport" pseudo-interfaces) are up but carry
-    /// no traffic a user cares about.
-    fn any(&self) -> bool {
-        self.v4.is_some() || !self.v6.is_empty()
-    }
-}
+struct AddressTable(*mut MIB_UNICASTIPADDRESS_TABLE);
 
-fn read_addresses() -> Result<HashMap<u128, Addresses>, u32> {
-    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
-    let mut size = 16 * 1024_u32;
-    // `u64` elements give the 8-byte alignment `IP_ADAPTER_ADDRESSES_LH` needs.
-    let mut buffer: Vec<u64> = Vec::new();
-    // The list can grow between the sizing and the filling call.
-    for _ in 0..4 {
-        buffer.resize((size as usize).div_ceil(8), 0);
-        let head = buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
-        // SAFETY: `head` points to a live, zeroed buffer of at least `size` bytes and
-        // `size` is a valid out pointer; both outlive the call.
-        let status =
-            unsafe { GetAdaptersAddresses(AF_UNSPEC.0.into(), flags, None, Some(head), &mut size) };
-        if status == ERROR_BUFFER_OVERFLOW.0 {
-            continue;
-        }
-        if status == ERROR_NO_DATA.0 {
-            return Ok(HashMap::new());
-        }
-        if status != 0 {
-            return Err(status);
-        }
-        let mut result = HashMap::new();
-        let mut adapter = head.cast_const();
-        while !adapter.is_null() {
-            // SAFETY: a valid null-terminated list inside `buffer`, alive for the whole walk.
-            let row = unsafe { &*adapter };
-            // SAFETY: `AdapterName` is a NUL-terminated ANSI string in `buffer`.
-            let name = unsafe { row.AdapterName.to_string() }.unwrap_or_default();
-            if let Some(guid) = parse_adapter_name(&name) {
-                result.entry(guid.to_u128()).or_insert_with(|| {
-                    // SAFETY: the unicast list lives in `buffer` and ends with null.
-                    unsafe { unicast_addresses(row) }
-                });
-            }
-            adapter = row.Next;
-        }
-        return Ok(result);
-    }
-    Err(ERROR_BUFFER_OVERFLOW.0)
-}
-
-/// # Safety
-///
-/// The row's `FirstUnicastAddress` list must be valid and null-terminated.
-unsafe fn unicast_addresses(row: &IP_ADAPTER_ADDRESSES_LH) -> Addresses {
-    let mut addresses = Addresses::default();
-    let mut node = row.FirstUnicastAddress;
-    while !node.is_null() {
-        // SAFETY: `node` is a valid list node per the contract.
-        let unicast = unsafe { &*node };
-        // SAFETY: the socket address points into the same buffer as the node.
-        match unsafe { ip_from_socket_address(&unicast.Address) } {
-            Some(IpAddr::V4(v4)) => {
-                addresses.v4.get_or_insert(v4);
-            }
-            Some(IpAddr::V6(v6)) => addresses.v6.push(v6),
-            None => {}
-        }
-        node = unicast.Next;
-    }
-    addresses
-}
-
-struct IfTable(*mut MIB_IF_TABLE2);
-
-impl IfTable {
+impl AddressTable {
     fn read() -> Result<Self, CollectorError> {
         let mut table = std::ptr::null_mut();
         // SAFETY: `table` is a valid out pointer; on success the API returns a table
         // that this wrapper frees with `FreeMibTable`.
-        let status = unsafe { GetIfTable2(&mut table) };
+        let status = unsafe { GetUnicastIpAddressTable(AF_UNSPEC, &mut table) };
         if status.0 != 0 || table.is_null() {
             return Err(CollectorError::new(format!(
-                "GetIfTable2 failed with error {}",
+                "GetUnicastIpAddressTable failed with error {}",
                 status.0
             )));
         }
         Ok(Self(table))
     }
 
-    fn rows(&self) -> &[MIB_IF_ROW2] {
+    fn rows(&self) -> &[MIB_UNICASTIPADDRESS_ROW] {
         // SAFETY: the table is live and holds `NumEntries` contiguous rows from `Table`.
         unsafe {
-            let first = std::ptr::addr_of!((*self.0).Table).cast::<MIB_IF_ROW2>();
+            let first = std::ptr::addr_of!((*self.0).Table).cast::<MIB_UNICASTIPADDRESS_ROW>();
             std::slice::from_raw_parts(first, (*self.0).NumEntries as usize)
         }
     }
 }
 
-impl Drop for IfTable {
+impl Drop for AddressTable {
     fn drop(&mut self) {
-        // SAFETY: the pointer came from `GetIfTable2` and is freed exactly once.
+        // SAFETY: the pointer came from `GetUnicastIpAddressTable` and is freed exactly once.
         unsafe { FreeMibTable(self.0.cast_const().cast()) };
     }
+}
+
+/// By interface index. Interfaces without an address (the "WAN Miniport" pseudo-interfaces) are
+/// left out: they carry no traffic a user cares about.
+fn read_addresses() -> Result<BTreeMap<u32, Addresses>, CollectorError> {
+    let mut interfaces = BTreeMap::<u32, Addresses>::new();
+    for row in AddressTable::read()?.rows() {
+        let Some(ip) = ip(&row.Address) else {
+            continue;
+        };
+        let addresses = interfaces.entry(row.InterfaceIndex).or_default();
+        match ip {
+            IpAddr::V4(v4) => {
+                addresses.v4.get_or_insert(v4);
+            }
+            IpAddr::V6(v6) => addresses.v6.push(v6),
+        }
+    }
+    Ok(interfaces)
+}
+
+/// `None` if the interface has just disappeared.
+fn read_interface(index: u32) -> Option<MIB_IF_ROW2> {
+    let mut row = MIB_IF_ROW2 {
+        InterfaceIndex: index,
+        ..Default::default()
+    };
+    // SAFETY: `row` is a valid in and out pointer whose index names the interface.
+    let status = unsafe { GetIfEntry2(&mut row) };
+    (status.0 == 0).then_some(row)
 }
 
 /// The index of the adapter that leads to the internet. Reads the routes and sends nothing.
@@ -296,31 +224,22 @@ impl Collector for NetworkCollector {
     }
 
     fn collect(&mut self, out: &mut Output) {
-        let table = match IfTable::read() {
-            Ok(table) => table,
+        let interfaces = match read_addresses() {
+            Ok(interfaces) => interfaces,
             Err(error) => {
                 out.note(error.to_string());
                 return;
-            }
-        };
-        // If the address list failed, publish every adapter rather than none.
-        let addresses = match read_addresses() {
-            Ok(map) => Some(map),
-            Err(code) => {
-                out.note(format!("GetAdaptersAddresses failed with error {code}"));
-                None
             }
         };
         let now = Instant::now();
         let mut seen = HashSet::new();
         let mut published = Vec::new();
 
-        for row in table.rows().iter().filter(|row| is_published(row)) {
-            let key = row.InterfaceGuid.to_u128();
-            let found = addresses.as_ref().and_then(|map| map.get(&key));
-            if addresses.is_some() && !found.is_some_and(Addresses::any) {
+        for (index, addresses) in interfaces {
+            let Some(row) = read_interface(index).filter(is_published) else {
                 continue;
-            }
+            };
+            let key = row.InterfaceGuid.to_u128();
             if !seen.insert(key) {
                 continue;
             }
@@ -367,15 +286,11 @@ impl Collector for NetworkCollector {
                 (row.ReceiveLinkSpeed != LINK_SPEED_UNKNOWN)
                     .then_some((row.ReceiveLinkSpeed / 8) as f64),
             );
-            group.text(
-                "ip/v4",
-                "IPv4 address",
-                found.and_then(|a| a.v4).map(|a| a.to_string()),
-            );
+            group.text("ip/v4", "IPv4 address", addresses.v4.map(|a| a.to_string()));
             group.text(
                 "ip/v6",
                 "IPv6 address",
-                found.and_then(|a| pick_v6(&a.v6)).map(|a| a.to_string()),
+                pick_v6(&addresses.v6).map(|a| a.to_string()),
             );
             let length = (row.PhysicalAddressLength as usize).min(row.PhysicalAddress.len());
             if let Some(mac) = mac(&row.PhysicalAddress[..length]) {
@@ -394,7 +309,7 @@ impl Collector for NetworkCollector {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv6Addr;
+    use std::net::{Ipv6Addr, SocketAddr};
     use std::time::Duration;
 
     use windows::core::GUID;
@@ -456,80 +371,18 @@ mod tests {
     }
 
     #[test]
-    fn adapter_needs_an_address_to_be_published() {
-        assert!(!Addresses::default().any());
-        let v4 = Addresses {
-            v4: Some("192.168.1.2".parse().unwrap()),
-            v6: Vec::new(),
-        };
-        let v6 = Addresses {
-            v4: None,
-            v6: vec!["fe80::1".parse().unwrap()],
-        };
-        assert!(v4.any());
-        assert!(v6.any());
-    }
-
-    fn convert(bytes: &mut [u8], length: i32) -> Option<IpAddr> {
-        let address = SOCKET_ADDRESS {
-            lpSockaddr: bytes.as_mut_ptr().cast(),
-            iSockaddrLength: length,
-        };
-        // SAFETY: callers' buffers cover `length`, or it is too small to be read at all.
-        unsafe { ip_from_socket_address(&address) }
-    }
-
-    #[test]
     fn socket_addresses_convert_to_ips() {
-        let mut v4 = [0_u8; size_of::<SOCKADDR_IN>()];
-        v4[..2].copy_from_slice(&AF_INET.0.to_ne_bytes());
-        v4[4..8].copy_from_slice(&[192, 168, 1, 7]);
-        assert_eq!(
-            convert(&mut v4, size_of::<SOCKADDR_IN>() as i32),
-            Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 7)))
-        );
-
-        let mut v6 = [0_u8; size_of::<SOCKADDR_IN6>()];
-        v6[..2].copy_from_slice(&AF_INET6.0.to_ne_bytes());
-        v6[8..24].copy_from_slice(&Ipv6Addr::LOCALHOST.octets());
-        assert_eq!(
-            convert(&mut v6, size_of::<SOCKADDR_IN6>() as i32),
-            Some(IpAddr::V6(Ipv6Addr::LOCALHOST))
-        );
+        for ip in ["192.168.1.7", "2001:db8::5"] {
+            let ip: IpAddr = ip.parse().unwrap();
+            let address = SOCKADDR_INET::from(SocketAddr::new(ip, 0));
+            assert_eq!(super::ip(&address), Some(ip));
+        }
+        assert_eq!(ip(&SOCKADDR_INET::default()), None);
     }
 
     #[test]
-    fn truncated_or_foreign_socket_addresses_are_none() {
-        let mut v4 = [0_u8; size_of::<SOCKADDR_IN>()];
-        v4[..2].copy_from_slice(&AF_INET.0.to_ne_bytes());
-        assert_eq!(convert(&mut v4, 0), None);
-        assert_eq!(convert(&mut v4, 1), None);
-        assert_eq!(convert(&mut v4, -1), None);
-        assert_eq!(convert(&mut v4, size_of::<SOCKADDR_IN>() as i32 - 1), None);
-
-        let mut foreign = [0_u8; size_of::<SOCKADDR_IN6>()];
-        foreign[..2].copy_from_slice(&99_u16.to_ne_bytes());
-        assert_eq!(
-            convert(&mut foreign, size_of::<SOCKADDR_IN6>() as i32),
-            None
-        );
-
-        let null = SOCKET_ADDRESS {
-            lpSockaddr: std::ptr::null_mut(),
-            iSockaddrLength: 16,
-        };
-        // SAFETY: a null pointer is explicitly allowed by the contract.
-        assert_eq!(unsafe { ip_from_socket_address(&null) }, None);
-    }
-
-    #[test]
-    fn adapter_name_parses_to_guid() {
-        let guid = GUID::from_u128(0x4d36e972_e325_11ce_bfc1_08002be10318);
-        assert_eq!(
-            parse_adapter_name("{4D36E972-E325-11CE-BFC1-08002BE10318}"),
-            Some(guid)
-        );
-        assert_eq!(parse_adapter_name("garbage"), None);
+    fn a_gone_interface_is_skipped() {
+        assert!(read_interface(u32::MAX).is_none());
     }
 
     #[test]
