@@ -1,0 +1,821 @@
+name = "Crimson Hour"
+size = [320, 480]
+background = "background.png"
+
+# Replace hero.png with your own 320x200 PNG to change the picture.
+# `net:adapter`, `disk:system` and `disk:data` are placeholders: put the ids of your devices there.
+
+[[element]]
+type = "image"
+path = "hero.png"
+at = [0, 0]
+size = [320, 200]
+
+[[element]]
+type = "image"
+path = "fade.png"
+at = [0, 0]
+
+[[element]]
+type = "text"
+text = "UP {system/uptime}"
+at = [10, 20]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element]]
+type = "text"
+text = "{system/processes} proc"
+at = [310, 20]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element]]
+type = "rectangle"
+at = [6, 136]
+size = [151, 126]
+color = "#14030cd0"
+radius = 10
+border = "#ff4a5a48"
+border_width = 1
+
+[[element]]
+type = "rectangle"
+at = [163, 136]
+size = [151, 126]
+color = "#14030cd0"
+radius = 10
+border = "#ff4a5a48"
+border_width = 1
+
+[[element]]
+type = "text"
+text = "CPU"
+at = [16, 156]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 15
+color = "#d79a98"
+
+[[element]]
+type = "text"
+text = "{cpu/clock/effective}"
+at = [147, 156]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 15
+color = "#ff3b52"
+
+[[element]]
+type = "text"
+text = "{cpu/load/total|0}%"
+at = [16, 195]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 40
+color = "#ffeee6"
+
+[[element]]
+type = "segments"
+sensor = "cpu/load/total"
+at = [16, 204]
+size = [131, 8]
+count = 22
+gap = 2
+radius = 1
+color = "#ff3b52"
+track = "#4a1322"
+trail = "rise"
+trail_rise_color = "#ffeee6"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread0"
+at = [16, 220]
+size = [6, 34]
+color = "#ff3b52"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread1"
+at = [24, 220]
+size = [6, 34]
+color = "#ff3b52"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread2"
+at = [32, 220]
+size = [6, 34]
+color = "#ff3b52"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread3"
+at = [40, 220]
+size = [6, 34]
+color = "#ff3b52"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread4"
+at = [48, 220]
+size = [6, 34]
+color = "#ff3b52"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread5"
+at = [56, 220]
+size = [6, 34]
+color = "#ff3b52"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread6"
+at = [64, 220]
+size = [6, 34]
+color = "#ff3b52"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread7"
+at = [72, 220]
+size = [6, 34]
+color = "#ff3b52"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread8"
+at = [83, 220]
+size = [6, 34]
+color = "#ff3b52"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread9"
+at = [91, 220]
+size = [6, 34]
+color = "#ff3b52"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread10"
+at = [99, 220]
+size = [6, 34]
+color = "#ff3b52"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread11"
+at = [107, 220]
+size = [6, 34]
+color = "#ff3b52"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread12"
+at = [115, 220]
+size = [6, 34]
+color = "#ffb066"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread13"
+at = [123, 220]
+size = [6, 34]
+color = "#ffb066"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread14"
+at = [131, 220]
+size = [6, 34]
+color = "#ffb066"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/thread15"
+at = [139, 220]
+size = [6, 34]
+color = "#ffb066"
+track = "#4a1322"
+direction = "up"
+
+[[element]]
+type = "text"
+text = "GPU"
+at = [173, 156]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 15
+color = "#d79a98"
+
+[[element]]
+type = "text"
+text = "{gpu0/temp/core}"
+at = [304, 156]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 15
+color = "#ffb066"
+
+[[element]]
+type = "text"
+text = "{gpu0/load/total|0}%"
+at = [173, 195]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 40
+color = "#ffeee6"
+
+[[element]]
+type = "segments"
+sensor = "gpu0/load/total"
+at = [173, 204]
+size = [131, 8]
+count = 22
+gap = 2
+radius = 1
+color = "#ffb066"
+track = "#4a1322"
+trail = "rise"
+trail_rise_color = "#ffeee6"
+
+[[element]]
+type = "text"
+text = "{gpu0/clock/core}"
+at = [173, 232]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element]]
+type = "text"
+text = "PWR {gpu0/power/limit_percent|0}%"
+at = [304, 232]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#d79a98"
+
+[[element]]
+type = "text"
+text = "{gpu0/clock/memory}"
+at = [173, 251]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element]]
+type = "text"
+text = "{gpu0/fan}"
+at = [304, 251]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#d79a98"
+
+[[element]]
+type = "rectangle"
+at = [6, 268]
+size = [308, 62]
+color = "#14030cd0"
+radius = 10
+border = "#ff4a5a48"
+border_width = 1
+
+[[element]]
+type = "text"
+text = "RAM"
+at = [16, 287]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#d79a98"
+
+[[element]]
+type = "text"
+text = "{memory/used|gb.1} / {memory/total}"
+at = [216, 287]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 15
+color = "#ffeee6"
+
+[[element]]
+type = "text"
+text = "{memory/load|0}%"
+at = [304, 287]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 15
+color = "#ff3b52"
+
+[[element]]
+type = "stacked_bar"
+parts = [
+    { sensor = "memory/used", color = "#ff3b52" },
+    { sensor = "memory/cache", color = "#8c2740" },
+]
+total = "memory/total"
+at = [16, 292]
+size = [288, 6]
+gap = 1
+radius = 2
+track = "#4a1322"
+
+[[element]]
+type = "text"
+text = "VRAM"
+at = [16, 314]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#d79a98"
+
+[[element]]
+type = "text"
+text = "{gpu0/memory/dedicated_used|gb.1} / {gpu0/memory/dedicated_total}"
+at = [216, 314]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 15
+color = "#ffeee6"
+
+[[element]]
+type = "text"
+text = "+{gpu0/memory/shared_used}"
+at = [304, 314]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 13
+color = "#d79a98"
+
+[[element]]
+type = "bar"
+sensor = "gpu0/memory/dedicated_used"
+range = [0, "gpu0/memory/dedicated_total"]
+at = [16, 319]
+size = [288, 6]
+color = "#ffb066"
+track = "#4a1322"
+
+[[element]]
+type = "rectangle"
+at = [6, 336]
+size = [151, 62]
+color = "#14030cd0"
+radius = 10
+border = "#ff4a5a48"
+border_width = 1
+
+[[element]]
+type = "rectangle"
+at = [163, 336]
+size = [151, 62]
+color = "#14030cd0"
+radius = 10
+border = "#ff4a5a48"
+border_width = 1
+
+[[element]]
+type = "text"
+text = "C"
+at = [16, 355]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 15
+color = "#ff3b52"
+
+[[element]]
+type = "text"
+text = "{vol:c/free} free"
+at = [32, 355]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element]]
+type = "text"
+text = "{disk:system/temp}"
+at = [147, 355]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#d79a98"
+
+[[element]]
+type = "bar"
+sensor = "vol:c/usage"
+at = [16, 360]
+size = [131, 5]
+color = "#ff3b52"
+track = "#4a1322"
+
+[[element]]
+type = "text"
+text = "D"
+at = [16, 382]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 15
+color = "#ffb066"
+
+[[element]]
+type = "text"
+text = "{vol:d/free} free"
+at = [32, 382]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element]]
+type = "text"
+text = "{disk:data/temp}"
+at = [147, 382]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#d79a98"
+
+[[element]]
+type = "bar"
+sensor = "vol:d/usage"
+at = [16, 387]
+size = [131, 5]
+color = "#ffb066"
+track = "#4a1322"
+
+[[element]]
+type = "text"
+text = "DOWN"
+at = [173, 355]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 13
+color = "#d79a98"
+
+[[element]]
+type = "text"
+text = "{net:adapter/down}"
+at = [304, 355]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 16
+color = "#ffeee6"
+
+[[element]]
+type = "text"
+text = "UP"
+at = [173, 376]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 13
+color = "#d79a98"
+
+[[element]]
+type = "text"
+text = "{net:adapter/up}"
+at = [304, 376]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 16
+color = "#ffeee6"
+
+[[element]]
+type = "two_way_bar"
+start_sensor = "net:adapter/down"
+end_sensor = "net:adapter/up"
+at = [173, 384]
+size = [131, 6]
+gap = 2
+scale = "shared"
+start_range = [0, 12500000]
+start_color = "#ff3b52"
+end_color = "#ffb066"
+track = "#4a1322"
+
+[[element]]
+type = "rectangle"
+at = [6, 404]
+size = [308, 70]
+color = "#14030cd0"
+radius = 10
+border = "#ff4a5a48"
+border_width = 1
+
+[[element]]
+type = "carousel"
+at = [6, 404]
+size = [308, 70]
+seconds = 6
+dot_color = "#ff3b52"
+dot_track = "#4a1322"
+
+[[element.page]]
+
+[[element.page.element]]
+type = "text"
+text = "TOP CPU"
+at = [10, 17]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 13
+color = "#ff3b52"
+
+[[element.page.element]]
+type = "text"
+text = "{processes/top_cpu/1/name}"
+at = [84, 17]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "{processes/top_cpu/1/load}"
+at = [298, 17]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ff3b52"
+
+[[element.page.element]]
+type = "text"
+text = "{processes/top_cpu/2/name}"
+at = [84, 35]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "{processes/top_cpu/2/load}"
+at = [298, 35]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ff3b52"
+
+[[element.page.element]]
+type = "text"
+text = "{processes/top_cpu/3/name}"
+at = [84, 53]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "{processes/top_cpu/3/load}"
+at = [298, 53]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ff3b52"
+
+[[element.page]]
+
+[[element.page.element]]
+type = "text"
+text = "TOP RAM"
+at = [10, 17]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 13
+color = "#ffb066"
+
+[[element.page.element]]
+type = "text"
+text = "{processes/top_ram/1/name}"
+at = [84, 17]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "{processes/top_ram/1/used}"
+at = [298, 17]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffb066"
+
+[[element.page.element]]
+type = "text"
+text = "{processes/top_ram/2/name}"
+at = [84, 35]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "{processes/top_ram/2/used}"
+at = [298, 35]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffb066"
+
+[[element.page.element]]
+type = "text"
+text = "{processes/top_ram/3/name}"
+at = [84, 53]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "{processes/top_ram/3/used}"
+at = [298, 53]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffb066"
+
+[[element.page]]
+
+[[element.page.element]]
+type = "text"
+text = "DISK I/O"
+at = [10, 17]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 13
+color = "#ff3b52"
+
+[[element.page.element]]
+type = "text"
+text = "READ"
+at = [206, 17]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 13
+color = "#d79a98"
+
+[[element.page.element]]
+type = "text"
+text = "WRITE"
+at = [298, 17]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 13
+color = "#d79a98"
+
+[[element.page.element]]
+type = "text"
+text = "C  {disk:system/active|0}%"
+at = [10, 35]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "{disk:system/read}"
+at = [206, 35]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "{disk:system/write}"
+at = [298, 35]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "D  {disk:data/active|0}%"
+at = [10, 53]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "{disk:data/read}"
+at = [206, 53]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "{disk:data/write}"
+at = [298, 53]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page]]
+
+[[element.page.element]]
+type = "text"
+text = "SYSTEM"
+at = [10, 17]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 13
+color = "#ffb066"
+
+[[element.page.element]]
+type = "text"
+text = "{net:adapter/ip/v4}"
+at = [298, 17]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "Commit {memory/commit/used|gb.0} / {memory/commit/limit|gb.0} GB"
+at = [10, 35]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "{system/threads} thr"
+at = [298, 35]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#d79a98"
+
+[[element.page.element]]
+type = "text"
+text = "Net {net:adapter/received} in"
+at = [10, 53]
+align = "left"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#ffeee6"
+
+[[element.page.element]]
+type = "text"
+text = "{net:adapter/sent} out"
+at = [298, 53]
+align = "right"
+font = "bahnschrift.ttf"
+font_size = 14
+color = "#d79a98"

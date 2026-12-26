@@ -32,9 +32,9 @@ lint:
 test:
     cargo test --workspace --locked
 
-# Write the tables, examples and screenshots of docs/components again
+# Write the tables, examples and screenshots of docs/components and docs/themes again
 docs:
-    cargo test -p lrs-theme --test component_docs --locked -- --ignored
+    cargo test -p lrs-theme --test component_docs --test theme_docs --locked -- --ignored
 
 # Format the code
 fmt:

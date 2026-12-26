@@ -18,9 +18,10 @@ cargo run --release -- --refresh 30
 ```
 
 A theme is a folder with a `theme.toml`; editing it needs no rebuild. [Components](docs/components/README.md) shows
-everything that a theme can have, with screenshots and parameters. The display goes dark while
-Windows sleeps, is locked or turns its monitors off; `--keep-on` leaves it on. Every 3 minutes the
-picture moves by one pixel, so that it leaves fewer traces on the display; `--no-shift` keeps it still.
+everything that a theme can have, with screenshots and parameters, and [Themes](docs/themes/README.md) the
+finished ones. The display goes dark while Windows sleeps, is locked or turns its monitors off;
+`--keep-on` leaves it on. Every 3 minutes the picture moves by one pixel, so that it leaves fewer
+traces on the display; `--no-shift` keeps it still.
 
 ## In the background
 
