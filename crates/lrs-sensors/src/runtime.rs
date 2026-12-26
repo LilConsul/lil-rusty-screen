@@ -3,7 +3,7 @@ use std::convert::Infallible;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -429,13 +429,27 @@ fn run(
     }
 }
 
+/// Periods are counted from here, see [`next_tick`].
+static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+
 /// One period after `due`, or after now if the task overran, so a slow collector never
 /// runs back to back. `None` (e.g. `Duration::MAX`) avoids an overflow panic.
+///
+/// The first one is 1/4 to 5/4 of a period away: from then on all collectors run at the same
+/// moments, so that the processor and the display wake up once for all of them.
 fn next_tick(due: Instant, period: Duration) -> Option<Instant> {
     let now = Instant::now();
-    match due.checked_add(period) {
-        Some(next) if next >= now => Some(next),
-        _ => now.checked_add(period),
+    let next = match due.checked_add(period) {
+        Some(next) if next >= now => next,
+        _ => now.checked_add(period)?,
+    };
+    let since_start = next.saturating_duration_since(*START).as_nanos();
+    let late = Duration::from_nanos_u128(since_start.checked_rem(period.as_nanos())?);
+    let earlier = next - late;
+    if late <= period / 4 * 3 && earlier >= now {
+        Some(earlier)
+    } else {
+        earlier.checked_add(period)
     }
 }
 
@@ -541,6 +555,22 @@ mod tests {
 
     const TICK: Duration = Duration::from_millis(10);
     const PATIENCE: Duration = Duration::from_secs(2);
+
+    #[test]
+    fn collectors_meet_at_the_same_moments() {
+        LazyLock::force(&START);
+        let period = Duration::from_secs(1);
+        let now = Instant::now();
+        for started in (0..1000).step_by(50).map(Duration::from_millis) {
+            let due = now + started;
+            let first = next_tick(due, period).unwrap();
+            assert_eq!((first - *START).subsec_nanos(), 0, "{started:?}");
+            let gap = first - due;
+            assert!(period / 4 <= gap && gap <= period * 5 / 4, "{gap:?}");
+            assert_eq!(next_tick(first, period), Some(first + period));
+        }
+        assert_eq!(next_tick(now, Duration::MAX), None);
+    }
 
     fn wait_until(
         sensors: &Sensors,
