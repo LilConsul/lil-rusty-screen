@@ -1,0 +1,5 @@
+This is the portable version of lil-rusty-screen. Because of this file, the programs keep your
+settings and themes in the folder "data" beside them. Without it, they use %APPDATA%\lil-rusty-screen.
+
+Start lil-rusty-screen-editor.exe. To update, choose Exit in the menu next to the clock, close the
+editor and replace the files, but keep "data".

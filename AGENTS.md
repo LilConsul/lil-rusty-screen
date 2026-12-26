@@ -24,6 +24,12 @@ opens it too, so ask the owner before you run them.
 `just monitor` opens the port and never exits either. `--data <folder>` keeps it away from the
 owner's settings.
 
+`just package` makes the installer and the portable zip in `target/installer` and needs Inno Setup. The installer and the
+monitor's `--stop` turn off the monitor that runs on this PC, so ask the owner before you run them.
+
+`just bump <patch|minor|major|0.2.0>` opens a pull request with a new version, and merging that publishes a release.
+`just release` publishes the version that `main` has now. Both are for the owner. `just build` builds the programs.
+
 `just editor --data target/data --fake` opens the theme editor until its window is closed. It never opens
 the port itself, but *Show on display*, *Use on display* and *Start* start the monitor, which does.
 *Start with Windows* puts a command with this `--data` into the registry.
@@ -73,11 +79,16 @@ running, so it changes what the display shows. Give it the same `--data`.
   `src/screen/pointer.rs` and drawn in `src/system/pointers/drawing.rs`; a view asks for it through
   `src/ui/pointers.rs` while it is painted. Distances and corners come only from `src/ui/style.rs`
   (`space::S`, `round::S`); a test finds others.
+- `installer/`: `setup.iss` for Inno Setup and `package.ps1`, which builds the installer and the
+  portable zip. In the zip, `portable.txt` makes `Paths::user` keep the user's files beside the programs. The installer
+  stops the monitor with `--stop` and never kills it; its `AppId` never changes.
+- `crates/lrs-program`: puts the icon, name and version into the programs, from their build scripts.
 - `themes/`: one folder per theme, each with a `theme.toml`. Editors that people already have show what is on `main` here,
-  so a merged theme is published at once. Only `default` is built into the programs.
+  so a merged theme is published at once. Only `default` is built into the programs, from the copy in
+  `crates/lrs-control`; a test compares them.
 - `docs/components/`: a page for each element kind, a gallery, and the themes behind the screenshots.
   `crates/lrs-theme/tests/component_docs.rs` keeps them true to the code.
-- `docs/themes/`: a gallery of `themes/`, kept true by `crates/lrs-theme/tests/theme_docs.rs`. Its screenshots show made-up
+- `docs/themes/`: a gallery of `themes/`. This and the one in the README are kept true by `crates/lrs-theme/tests/theme_docs.rs`. Its screenshots show made-up
   values.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
   `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.
@@ -114,4 +125,4 @@ Add a crate only when there is real code for it.
 - Write idiomatic Rust. Code, comments and documentation are in English.
 - Comment only what is hard or important, and say why; let the code describe itself.
 - Every `unsafe` block needs a `// SAFETY:` comment.
-- Keep the README short; the owner extends it.
+- Keep the README short; the owner extends it. crates.io shows it too, so its links are whole addresses.

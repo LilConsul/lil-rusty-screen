@@ -1,3 +1,4 @@
 * text=auto
 # The editor compares themes with the files on GitHub.
 themes/** text=auto eol=lf
+crates/lrs-control/default-theme.toml text eol=lf

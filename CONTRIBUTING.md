@@ -14,6 +14,24 @@ just setup
 on every commit, and turns on the commit message template. The recipes need PowerShell 7 (`pwsh`).
 Run `just` to see all commands.
 
+## Run it
+
+```powershell
+# Sensors in the console
+just run
+# A picture of a theme, no display needed
+just run --theme themes/default --preview target/preview.png
+# A theme on the display
+just run --theme themes/default
+# Cycle colors for 30 minutes to fade traces of an old picture
+just run --refresh 30
+# The theme editor, away from your own settings
+just editor --data target/data --fake
+```
+
+The console tool uses the [settings](docs/settings.md) of the monitor, except for `theme`; its flags win over them.
+`--keep-on` leaves the display on while Windows sleeps or is locked, and `--no-shift` keeps the picture still.
+
 ## Before opening a pull request
 
 ```powershell

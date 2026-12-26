@@ -1,91 +1,103 @@
-# lil-rusty-screen
+<p align="center">
+  <img src="https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/assets/icon.png" alt="" width="112">
+</p>
 
-A tiny, fast system monitor for Turing Smart Screen 3.5" and other USB mini displays, written in
-Rust for Windows.
+<h1 align="center">lil-rusty-screen</h1>
 
-> Work in progress: sensors print to the console, themes draw on the display, and an editor changes
-> them with the mouse.
+<p align="center">
+  <b>A tiny, fast system monitor for USB smart screens, written in Rust.</b><br>
+  CPU, GPU, memory, disks and network on a small display beside your PC, in a theme that you draw yourself.
+</p>
 
-```powershell
-# Sensors in the console
-cargo run
-# A theme on the display
-cargo run --release -- --theme themes/default
-# A preview of a theme, no display needed
-cargo run --release -- --theme themes/default --preview target/preview.png
-# Cycle colors for 30 minutes to fade traces of an old picture
-cargo run --release -- --refresh 30
+<p align="center">
+  <a href="https://github.com/LilConsul/lil-rusty-screen/releases/latest"><img src="https://img.shields.io/badge/Download%20for%20Windows-2ea043?style=for-the-badge" alt="Download for Windows"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/LilConsul/lil-rusty-screen/releases/latest"><img src="https://img.shields.io/github/v/release/LilConsul/lil-rusty-screen?color=2ea043&label=release" alt="Latest release"></a>
+  <a href="https://github.com/LilConsul/lil-rusty-screen/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4" alt="Windows 10 and 11">
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/docs/editor.png" alt="The theme editor with the theme Crimson Hour" width="900">
+</p>
+
+<p align="center">
+  <a href="#why-lil-rusty-screen">Why</a> ·
+  <a href="#themes">Themes</a> ·
+  <a href="#supported-screens">Supported screens</a> ·
+  <a href="#download">Download</a> ·
+  <a href="#more">More</a>
+</p>
+
+---
+
+## Why lil-rusty-screen
+
+- **Light.** The monitor uses about 7 MB of private memory and less than 0.1% of the CPU, measured with the theme Makima on
+  a Core i5-14400F. The editor need not stay open.
+- **Draw it yourself, or ask an AI.** Drag elements, sensors and pictures onto the screen. *Show on display* tries a theme without
+  saving it.
+- **Themes work on every PC.** They ask for the system disk or the internet adapter, not for the model you happen to have.
+- **Kind to the display.** It goes dark while Windows sleeps, is locked or turns its monitors off, and the picture moves a
+  little to prevent burn-in.
+- **Open and local.** Free, no account and no telemetry.
+
+## Themes
+
+| [Default](https://github.com/LilConsul/lil-rusty-screen/blob/main/themes/default/theme.toml) | [Crimson Hour](https://github.com/LilConsul/lil-rusty-screen/blob/main/themes/crimson-hour/theme.toml) | [Makima](https://github.com/LilConsul/lil-rusty-screen/blob/main/themes/makima/theme.toml) |
+|---|---|---|
+| ![Default](https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/docs/themes/images/default.png) | ![Crimson Hour](https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/docs/themes/images/crimson-hour.png) | ![Makima](https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/docs/themes/images/makima.png) |
+
+The editor downloads more of them, also from other people's repositories.
+[Share yours](https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/themes/README.md#share-a-theme).
+
+### Ask an AI for a theme
+
+A theme is a folder with a text file, and every component is [documented](https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/components/README.md) with its
+parameters and examples. So Claude or another assistant that can work with files on your PC can write one for you:
+
+```text
+Make a theme for lil-rusty-screen: a calm night forest with CPU, GPU, memory and network.
+
+Components and their parameters: https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/components/README.md
+Sensors, colors and fonts: https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/components/common.md
+Finished themes, also for the ids of sensors: https://github.com/LilConsul/lil-rusty-screen/tree/main/themes
+
+Save it as %APPDATA%\lil-rusty-screen\themes\night-forest\theme.toml, with its pictures beside it.
 ```
 
-A theme is a folder with a `theme.toml`; editing it needs no rebuild. [Components](docs/components/README.md) shows
-everything that a theme can have, with screenshots and parameters, and [Themes](docs/themes/README.md) the
-finished ones. The display goes dark while Windows sleeps, is locked or turns its monitors off;
-`--keep-on` leaves it on. Every 3 minutes the picture moves by one pixel, so that it leaves fewer
-traces on the display; `--no-shift` keeps it still.
+Then pick it on the page *Themes* and change what you like with the mouse.
 
-## In the background
+## Supported screens
 
-`lil-rusty-screen-monitor` shows a theme without a console window. Its icon next to the clock tells
-what is wrong, if anything, and has a menu to turn the display off or exit.
+| Screen | Size | Status |
+|---|---|---|
+| Turing Smart Screen 3.5" (revision A) | 320 × 480 | Works |
 
-```powershell
-cargo build --release
-target\release\lil-rusty-screen-monitor.exe
-```
+Only this one for now. Only one program can use a screen at a time, so close any other monitor first.
 
-Its files are in `%APPDATA%\lil-rusty-screen`: `config.toml`, `monitor.log` and a folder for each
-theme in `themes`. Saved changes apply at once. Only programs of the same Windows user on this PC can
-send it commands. Every setting is optional; these are the defaults:
+## Download
 
-```toml
-theme = "default"            # a folder in themes
+1. Get `lil-rusty-screen-*-setup.exe` from the [latest release](https://github.com/LilConsul/lil-rusty-screen/releases/latest) and start it.
+2. In the editor, open *Themes* and press *Use on display* on the one you like.
+3. In *Settings*, turn on *Start with Windows*.
 
-[display]
-model = "auto"               # or a model's name
-port = "auto"                # or "COM3"
-brightness = 20
-pixel_shift = true           # moves the picture a little against image retention
+The files are not signed, so Windows may ask before the first start: press *More info*, then *Run anyway*. GitHub Actions
+builds them from this repository.
 
-[display.off_when]
-sleep = true
-locked = true
-monitors_off = true
+To install nothing, take `lil-rusty-screen-*-portable.zip`: it keeps its settings and themes in its own folder. With Rust,
+there is also `cargo install --locked lil-rusty-screen lrs-editor`.
 
-[sensors]
-# ping = "1.1.1.1"           # measures latency to this host
-```
+## More
 
-`lil-rusty-screen --theme` uses the same settings, except for `theme`; its flags win over them.
-
-## Theme editor
-
-![The theme editor](docs/editor.png)
-
-```powershell
-cargo build --release --workspace
-target\release\lil-rusty-screen-editor.exe
-```
-
-It opens the theme that `config.toml` names. Drag elements, sensors and pictures onto the screen, and
-change them there or in the fields on the right. The mouse wheel makes the screen larger or smaller, and
-with the wheel pressed it moves. The tab *Layers* lists the elements from front to back; drag them there,
-or press `Ctrl+]` and `Ctrl+[`, and `]` and `[` for all the way. *Show on display* sends the theme to
-`lil-rusty-screen-monitor` without saving it, and starts that if needed; *Reset* draws the whole
-display again. Saving keeps the comments in `theme.toml`.
-
-*Themes* makes, copies, renames and deletes themes, and picks the one for the display. *Settings*
-changes `config.toml` and applies it at once; there you also start or stop the monitor, and let it start
-with Windows.
-
-## Display
-
-The supported display is the Turing Smart Screen 3.5" revision A. Only one program can use it at
-a time, so close any other monitor first.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development.
+- [What a theme can show](https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/components/README.md)
+- [All about themes](https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/themes/README.md)
+- [Settings](https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/settings.md)
+- [Development](https://github.com/LilConsul/lil-rusty-screen/blob/main/CONTRIBUTING.md)
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). The display protocol is based on
-[turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python) by
-Matthieu Houdebine.
+[GPL-3.0-or-later](https://github.com/LilConsul/lil-rusty-screen/blob/main/LICENSE). The display protocol is based on
+[turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python) by Matthieu Houdebine.

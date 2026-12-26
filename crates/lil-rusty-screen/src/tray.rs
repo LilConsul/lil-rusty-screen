@@ -6,17 +6,18 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lrs_control::{DarkReason, DisplayStatus, Problem, Source, Status};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFY_ICON_MESSAGE,
     NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyMenu, GetCursorPos, HICON,
-    KillTimer, LR_DEFAULTCOLOR, MF_STRING, PostMessageW, RegisterWindowMessageW,
-    SetForegroundWindow, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenuEx, WM_APP,
-    WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WM_TIMER,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetSystemMetrics, HICON, IMAGE_ICON,
+    KillTimer, LR_DEFAULTCOLOR, LoadImageW, MF_STRING, PostMessageW, RegisterWindowMessageW,
+    SM_CXSMICON, SetForegroundWindow, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenuEx,
+    WM_APP, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WM_TIMER,
 };
-use windows::core::{Error, HSTRING, w};
+use windows::core::{Error, HSTRING, PCWSTR, w};
 
 use crate::{log, session, stop};
 
@@ -211,12 +212,19 @@ impl Tray {
     }
 }
 
-fn load_icon() -> windows::core::Result<HICON> {
-    /// The only icon format there is.
-    const VERSION: u32 = 0x0003_0000;
-    let png = include_bytes!("../assets/tray.png");
-    // SAFETY: the bytes are a whole picture.
-    unsafe { CreateIconFromResourceEx(png, true, VERSION, 0, 0, LR_DEFAULTCOLOR) }
+/// The program's own icon, in the size for the taskbar. Public for the test of the monitor: the
+/// tests of this library have no icon.
+#[doc(hidden)]
+pub fn load_icon() -> windows::core::Result<HICON> {
+    /// Its number in `lrs-program`.
+    const ICON: PCWSTR = PCWSTR(1 as _);
+    // SAFETY: a number is a valid name of a resource, and the program is loaded while it runs.
+    unsafe {
+        let size = GetSystemMetrics(SM_CXSMICON);
+        let program = GetModuleHandleW(None)?.into();
+        let icon = LoadImageW(Some(program), ICON, IMAGE_ICON, size, size, LR_DEFAULTCOLOR)?;
+        Ok(HICON(icon.0))
+    }
 }
 
 fn menu(is_turned_off: bool, has_editor: bool) -> Vec<Item> {
@@ -281,7 +289,6 @@ fn editor() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
 
     use super::*;
 
@@ -352,13 +359,6 @@ mod tests {
         assert_eq!(menu(true, false), [Item::TurnOn, Item::Exit]);
         let with_editor = [Item::OpenEditor, Item::TurnOff, Item::Exit];
         assert_eq!(menu(false, true), with_editor);
-    }
-
-    #[test]
-    fn the_icon_loads() {
-        let icon = load_icon().unwrap();
-        // SAFETY: nobody else uses the icon.
-        unsafe { DestroyIcon(icon) }.unwrap();
     }
 
     #[test]

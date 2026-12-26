@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use lil_rusty_screen::control::Control;
+use lil_rusty_screen::end::{self, Ended};
 use lil_rusty_screen::monitor::Monitor;
 use lil_rusty_screen::show::Show;
 use lil_rusty_screen::{RECONNECT, log, session, setup, stop, tray, watch};
@@ -19,19 +20,38 @@ use windows::Win32::UI::HiDpi::{
 use windows::core::HSTRING;
 
 const USAGE: &str = "\
-Usage: lil-rusty-screen-monitor [--data <folder>] [--fake]
+Usage: lil-rusty-screen-monitor [--data <folder>] [--fake | --stop]
 
   --data <folder>  use this folder instead of %APPDATA%\\lil-rusty-screen
-  --fake           use simulated sensors instead of real hardware";
+  --fake           use simulated sensors instead of real hardware
+  --stop           end the monitor that runs. The exit code is 0 if it has ended, 3 if none ran,
+                   and 4 if it still runs";
+
+/// What `--stop` found. `installer/setup.iss` knows these numbers.
+const NOT_RUNNING: u8 = 3;
+const STILL_RUNS: u8 = 4;
+
+struct Options {
+    paths: Paths,
+    fake: bool,
+    stop: bool,
+}
 
 fn main() -> ExitCode {
-    let (paths, fake) = match parse(std::env::args().skip(1)) {
+    let Options { paths, fake, stop } = match parse(std::env::args().skip(1)) {
         Ok(parsed) => parsed,
         Err(message) => {
             log::line(&format!("error: {message}\n\n{USAGE}"));
             return ExitCode::from(2);
         }
     };
+    if stop {
+        return match end::monitor(&paths, MONITOR_MUTEX, end::LIMIT) {
+            Ended::Stopped => ExitCode::SUCCESS,
+            Ended::NotRunning => ExitCode::from(NOT_RUNNING),
+            Ended::StillRuns => ExitCode::from(STILL_RUNS),
+        };
+    }
     if is_running() {
         return ExitCode::SUCCESS;
     }
@@ -94,13 +114,15 @@ fn serve(paths: &Paths, control: &Arc<Control>) -> std::io::Result<Server> {
     Server::start(&paths.pipe()?, control.publisher().clone(), handler)
 }
 
-fn parse(mut args: impl Iterator<Item = String>) -> Result<(Paths, bool), String> {
+fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut data = None;
     let mut fake = false;
+    let mut stop = false;
     while let Some(arg) = args.next() {
         match &*arg {
             "--data" => data = Some(args.next().ok_or("--data needs a folder")?),
             "--fake" => fake = true,
+            "--stop" => stop = true,
             _ => return Err(format!("unknown argument: {arg}")),
         }
     }
@@ -108,7 +130,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<(Paths, bool), String
         Some(folder) => Paths::at(folder),
         None => Paths::user().map_err(|err| err.to_string())?,
     };
-    Ok((paths, fake))
+    Ok(Options { paths, fake, stop })
 }
 
 /// Whether another monitor runs in this Windows session. The mutex lives as long as the process.
@@ -122,14 +144,26 @@ fn is_running() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
+
     use super::*;
+
+    #[test]
+    fn the_icon_loads() {
+        let icon = tray::load_icon().unwrap();
+        // SAFETY: nobody else uses the icon.
+        unsafe { DestroyIcon(icon) }.unwrap();
+    }
 
     #[test]
     fn arguments() {
         let parse = |args: &[&str]| parse(args.iter().map(|&arg| arg.to_owned()));
-        let (paths, fake) = parse(&["--data", "x", "--fake"]).unwrap();
-        assert_eq!((paths.root(), fake), (std::path::Path::new("x"), true));
-        assert_eq!(parse(&["--data"]).unwrap_err(), "--data needs a folder");
-        assert_eq!(parse(&["x"]).unwrap_err(), "unknown argument: x");
+        let options = parse(&["--data", "x", "--fake"]).unwrap();
+        assert_eq!(options.paths.root(), std::path::Path::new("x"));
+        assert!(options.fake && !options.stop);
+        assert!(parse(&["--stop"]).unwrap().stop);
+        let error = |args| parse(args).err().unwrap();
+        assert_eq!(error(&["--data"]), "--data needs a folder");
+        assert_eq!(error(&["x"]), "unknown argument: x");
     }
 }

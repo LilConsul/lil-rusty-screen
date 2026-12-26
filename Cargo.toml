@@ -8,18 +8,22 @@ default-members = ["crates/lil-rusty-screen"]
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-publish = false
+readme = "README.md"
+repository = "https://github.com/LilConsul/lil-rusty-screen"
 rust-version = "1.100"
 
 # Versions are pinned here once; crates refer to them with `workspace = true`.
 [workspace.dependencies]
-lrs-control = { path = "crates/lrs-control" }
-lrs-lcd = { path = "crates/lrs-lcd" }
-lrs-sensors = { path = "crates/lrs-sensors" }
-lrs-theme = { path = "crates/lrs-theme" }
+# crates.io needs the versions of our own crates too. `just bump` changes them.
+lrs-control = { path = "crates/lrs-control", version = "=0.1.0" }
+lrs-lcd = { path = "crates/lrs-lcd", version = "=0.1.0" }
+lrs-program = { path = "crates/lrs-program", version = "=0.1.0" }
+lrs-sensors = { path = "crates/lrs-sensors", version = "=0.1.0" }
+lrs-theme = { path = "crates/lrs-theme", version = "=0.1.0" }
 
 ab_glyph = "0.2.33"
 async-channel = "2.5.0"
+embed-resource = "3.0.12"
 # GPUI breaks its API between releases.
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["assets", "component", "gpui-pre"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }

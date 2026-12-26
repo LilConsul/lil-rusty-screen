@@ -1,0 +1,101 @@
+name: Release
+
+# Publishes a release after the pull request of `just bump` is merged, or for the tag of
+# `just release`. Started by hand, it only builds the files.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+  COMMIT: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+
+jobs:
+  package:
+    name: Installer and portable zip
+    if: >-
+      github.event_name != 'pull_request' || (github.event.pull_request.merged
+      && startsWith(github.head_ref, 'release/')
+      && github.event.pull_request.head.repo.full_name == github.repository)
+    # It has Inno Setup.
+    runs-on: windows-latest
+    # Without a cache, so that nothing old gets into a release.
+    timeout-minutes: 90
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: rustup default stable
+      - name: Compare the version with the tag or the branch
+        id: version
+        env:
+          # v0.2.0 or release/0.2.0. Empty when started by hand.
+          NAME: ${{ github.head_ref || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          $wanted = $env:NAME -replace '^(v|release/)', ''
+          if ($wanted -and $wanted -ne $version) { throw "$env:NAME, but Cargo.toml says $version" }
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - run: just check
+      - run: just package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: target/installer/*
+          if-no-files-found: error
+
+  publish:
+    name: Release on GitHub
+    if: github.event_name != 'workflow_dispatch'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: package
+      # Makes the tag too, if there is none yet.
+      - run: gh release create "$TAG" package/* --target "$COMMIT" --title "$TAG" --generate-notes
+        env:
+          TAG: ${{ needs.package.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+  crates:
+    name: Packages on crates.io
+    if: github.event_name != 'workflow_dispatch'
+    needs: publish
+    runs-on: windows-latest
+    timeout-minutes: 120
+    # It has the secret CARGO_REGISTRY_TOKEN.
+    environment: crates-io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      # Builds every package without the token, so that no build script can read it.
+      - run: cargo package --workspace --locked
+      - run: ./tools/publish.ps1
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

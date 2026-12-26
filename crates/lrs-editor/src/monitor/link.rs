@@ -257,7 +257,7 @@ impl Worker {
         match self.connect() {
             Ok(()) => self.is_elsewhere = false,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let is_running = crate::system::has_mutex(&self.target.mutex);
+                let is_running = lrs_control::has_mutex(&self.target.mutex);
                 let was_elsewhere = std::mem::replace(&mut self.is_elsewhere, is_running);
                 if is_running && was_elsewhere {
                     self.shared.connection(Connection::OtherFolder);
@@ -407,7 +407,7 @@ impl Worker {
         }
         self.shared.connection(Connection::Changing);
         // One that was started a moment ago has no pipe yet.
-        let is_running = crate::system::has_mutex(&self.target.mutex);
+        let is_running = lrs_control::has_mutex(&self.target.mutex);
         if !is_running && let Err(message) = self.spawn() {
             self.shared.connection(Connection::Failed(message));
             return;
