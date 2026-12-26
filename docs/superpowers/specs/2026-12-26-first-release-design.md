@@ -164,7 +164,7 @@ The owner wants the programs there too: `cargo install lil-rusty-screen lrs-edit
 - `release.yml` publishes them after the release on GitHub, the first version too. The token is the secret
   `CARGO_REGISTRY_TOKEN` of the environment `crates-io`. Signing in without a token would need every crate to be on
   crates.io already.
-- crates.io takes five new crates at once and then one in ten minutes, so `tools/publish.ps1` waits and tries again. It
+- crates.io takes five new crates at once and then one in ten minutes, so `xtask` waits and tries again. It
   skips what is already published, so a failed job can be started again.
 - A published version cannot be deleted, only withdrawn.
 

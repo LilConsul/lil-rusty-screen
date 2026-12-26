@@ -11,7 +11,7 @@ just setup
 ```
 
 `just setup` installs the [prek](https://github.com/j178/prek) hooks, which run formatting and clippy
-on every commit, and turns on the commit message template. The recipes need PowerShell 7 (`pwsh`).
+on every commit, and turns on the commit message template.
 Run `just` to see all commands.
 
 ## Run it

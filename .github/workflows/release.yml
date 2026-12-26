@@ -38,15 +38,18 @@ jobs:
           persist-credentials: false
       - name: Compare the version with the tag or the branch
         id: version
-        shell: pwsh
         env:
           # v0.2.0 or release/0.2.0. Empty when started by hand.
           NAME: ${{ github.head_ref || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
-          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
-          $wanted = $env:NAME -replace '^(v|release/)', ''
-          if ($wanted -and $wanted -ne $version) { throw "$env:NAME, but Cargo.toml says $version" }
-          "tag=v$version" >> $env:GITHUB_OUTPUT
+          version=$(cargo metadata --no-deps --format-version 1 | jq --raw-output '.packages[0].version')
+          wanted=${NAME#v}
+          wanted=${wanted#release/}
+          if [ -n "$wanted" ] && [ "$wanted" != "$version" ]; then
+            echo "::error::$NAME, but Cargo.toml says $version"
+            exit 1
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
   # The checks read the caches that lint.yml, test.yml and cache.yml made for main. Nothing that is
   # built here gets into a release.
@@ -92,7 +95,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       - run: just test
       # Builds what crates.io will get, before anything is published.
-      - run: cargo package --workspace --locked
+      - run: cargo package --workspace --exclude xtask --locked
 
   package:
     name: Installer and portable zip
@@ -152,7 +155,9 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
       - run: rustup default stable
-      # It builds nothing, so no build script can read the token. The job `test` has built the packages.
-      - run: ./tools/publish.ps1
+      # Before the step with the token, so that no build script can read it. The job `test` has built the
+      # packages.
+      - run: cargo build --locked -p xtask
+      - run: cargo run --locked -p xtask -- publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
