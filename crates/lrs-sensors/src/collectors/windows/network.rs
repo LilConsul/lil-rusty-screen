@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA};
 use windows::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-    GetAdaptersAddresses, GetIfTable2, IF_TYPE_SOFTWARE_LOOPBACK, IF_TYPE_TUNNEL,
+    GetAdaptersAddresses, GetBestInterface, GetIfTable2, IF_TYPE_SOFTWARE_LOOPBACK, IF_TYPE_TUNNEL,
     IP_ADAPTER_ADDRESSES_LH, MIB_IF_ROW2, MIB_IF_TABLE2,
 };
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
@@ -19,6 +19,9 @@ use crate::model::{GroupKind, Kind};
 
 /// `FilterInterface` bit of `InterfaceAndOperStatusFlags`: a filter driver, not an adapter.
 const FILTER_INTERFACE: u8 = 0b10;
+
+/// `HardwareInterface` bit of the same flags: a real adapter, not one of a VPN or virtual machine.
+const HARDWARE_INTERFACE: u8 = 0b01;
 
 const LINK_SPEED_UNKNOWN: u64 = u64::MAX;
 
@@ -240,6 +243,29 @@ impl Drop for IfTable {
     }
 }
 
+/// The index of the adapter that leads to the internet. Reads the routes and sends nothing.
+fn internet_index() -> Option<u32> {
+    let anywhere = u32::from_ne_bytes([1, 1, 1, 1]);
+    let mut index = 0;
+    // SAFETY: `index` is a valid out pointer.
+    let status = unsafe { GetBestInterface(anywhere, &mut index) };
+    (status == 0).then_some(index)
+}
+
+struct Published {
+    index: u32,
+    is_hardware: bool,
+    id: String,
+}
+
+/// The adapter to the internet. Offline, or behind a tunnel that is not published, the first
+/// real one.
+fn main_adapter(published: &[Published], internet: Option<u32>) -> Option<&Published> {
+    let mut all = published.iter();
+    all.find(|adapter| Some(adapter.index) == internet)
+        .or_else(|| published.iter().find(|adapter| adapter.is_hardware))
+}
+
 /// Drops tunnel pseudo-adapters (Teredo, 6to4, IP-HTTPS); VPN adapters stay.
 fn is_published(row: &MIB_IF_ROW2) -> bool {
     row.OperStatus == IfOperStatusUp
@@ -287,6 +313,7 @@ impl Collector for NetworkCollector {
         };
         let now = Instant::now();
         let mut seen = HashSet::new();
+        let mut published = Vec::new();
 
         for row in table.rows().iter().filter(|row| is_published(row)) {
             let key = row.InterfaceGuid.to_u128();
@@ -316,11 +343,13 @@ impl Collector for NetworkCollector {
                 },
             );
 
-            let group = out.group(
-                group_id(&row.InterfaceGuid),
-                GroupKind::Network,
-                from_wide(&row.Alias),
-            );
+            let id = group_id(&row.InterfaceGuid);
+            published.push(Published {
+                index: row.InterfaceIndex,
+                is_hardware: row.InterfaceAndOperStatusFlags._bitfield & HARDWARE_INTERFACE != 0,
+                id: id.clone(),
+            });
+            let group = out.group(id, GroupKind::Network, from_wide(&row.Alias));
             group.text("adapter", "Adapter", Some(from_wide(&row.Description)));
             group.number("down", "Download", Kind::Throughput, down);
             group.number("up", "Upload", Kind::Throughput, up);
@@ -352,6 +381,10 @@ impl Collector for NetworkCollector {
             if let Some(mac) = mac(&row.PhysicalAddress[..length]) {
                 group.text("mac", "MAC address", Some(mac));
             }
+        }
+
+        if let Some(adapter) = main_adapter(&published, internet_index()) {
+            out.alias("net:adapter", "Internet", &adapter.id);
         }
 
         // A returning adapter starts without a rate.
@@ -386,6 +419,22 @@ mod tests {
     fn rate_is_none_when_counter_goes_backwards() {
         assert_eq!(rate(5_000, 10, Duration::from_secs(1)), None);
         assert_eq!(rate(0, 10, Duration::ZERO), None);
+    }
+
+    #[test]
+    fn main_adapter_leads_to_the_internet() {
+        let adapter = |index, is_hardware| Published {
+            index,
+            is_hardware,
+            id: String::new(),
+        };
+        let all = [adapter(3, false), adapter(5, true), adapter(8, true)];
+        let found = |internet| main_adapter(&all, internet).map(|adapter| adapter.index);
+        assert_eq!(found(Some(8)), Some(8));
+        assert_eq!(found(Some(3)), Some(3));
+        assert_eq!(found(Some(99)), Some(5));
+        assert_eq!(found(None), Some(5));
+        assert!(main_adapter(&all[..1], None).is_none());
     }
 
     #[test]

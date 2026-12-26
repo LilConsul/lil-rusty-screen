@@ -7,7 +7,6 @@ credits = "Picture: fan work by 綺月さい, pixiv.net/en/artworks/103723519. M
 version = "1.0"
 
 # background.png is the picture behind the cards. Its credit is in CREDITS.md and in the text below.
-# `net:adapter`, `disk:system` and `disk:data` are placeholders: put the ids of your devices there.
 
 [[element]]
 type = "rectangle"

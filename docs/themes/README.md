@@ -20,9 +20,16 @@ This draws one into a file, without a display:
 cargo run -- --theme themes/default --preview target/preview.png
 ```
 
-Disks and network adapters have ids of their own on every computer. A theme here has placeholders for them, which show
-`--`: `net:adapter`, `disk:system` and `disk:data`. Replace them with your sensors, in the editor or in `theme.toml`.
-`cargo run -- --list` prints the ids.
+The same theme works on every computer, because disks and network adapters also have ids by their role:
+
+| Id | Device |
+|---|---|
+| `disk:system` | the disk with Windows |
+| `disk:data` | the next disk, but not a stick or card; without one its sensors show `--` |
+| `net:adapter` | the adapter that leads to the internet |
+
+Use the other ids, such as `disk:s4ewnx0r-123456`, only for a theme of your own that needs one particular device.
+`cargo run -- --list` prints them all.
 
 ## Share a theme
 
@@ -35,6 +42,7 @@ made-up computer does not have, add it to `sample` in `crates/lrs-theme/tests/th
 
 In both cases:
 
+- Name disks and network adapters by their role, as above: nobody else has the ids of your devices.
 - Fill in `author`, `description`, `credits` and `version`. Credits name who made the pictures and fonts, and their licenses:
   share only what you may share.
 - Names of folders and files have only English letters, digits, `.`, `_` and `-`. The editor takes `.toml`, `.png`, `.ttf`,

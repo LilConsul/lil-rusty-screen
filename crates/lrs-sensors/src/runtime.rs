@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::collector::{Collector, Offer, Output};
+use crate::collector::{Alias, Collector, Offer, Output};
 use crate::model::Group;
 
 /// A slow or panicking collector never stalls the others. Dropping `Sensors` joins every
@@ -177,10 +177,12 @@ impl Sensors {
     pub fn snapshot(&self) -> Snapshot {
         let mut snapshot = Snapshot::default();
         let mut extensions = Vec::new();
+        let mut aliases = Vec::new();
         for worker in &lock(&self.workers).running {
             let slot = lock(&worker.slot);
             snapshot.groups.extend_from_slice(&slot.groups);
             extensions.extend_from_slice(&slot.extensions);
+            aliases.extend_from_slice(&slot.aliases);
             let status = match &slot.status {
                 Status::Pending | Status::Active => None,
                 Status::Inactive(message) => Some(message.clone()),
@@ -195,6 +197,7 @@ impl Sensors {
                 }));
         }
         merge_extensions(&mut snapshot.groups, extensions);
+        add_aliases(&mut snapshot.groups, aliases);
         snapshot
     }
 
@@ -228,6 +231,21 @@ fn merge_extensions(groups: &mut [Group], extensions: Vec<Group>) {
             if group.sensor(&sensor.id).is_none() {
                 group.sensors.push(sensor);
             }
+        }
+    }
+}
+
+/// Puts each one before the group that it copies. An id that a device has is left to the device.
+fn add_aliases(groups: &mut Vec<Group>, aliases: Vec<Alias>) {
+    for Alias { id, name, group } in aliases {
+        if groups.iter().any(|group| group.id == id) {
+            continue;
+        }
+        if let Some(index) = groups.iter().position(|g| g.id == group) {
+            let sensors = groups[index].sensors.clone();
+            let mut copy = Group::new(id, groups[index].kind, name);
+            copy.sensors = sensors;
+            groups.insert(index, copy);
         }
     }
 }
@@ -273,6 +291,7 @@ struct Slot {
     status: Status,
     groups: Vec<Group>,
     extensions: Vec<Group>,
+    aliases: Vec<Alias>,
     offers: Vec<Offer>,
     notes: Vec<String>,
 }
@@ -292,6 +311,7 @@ impl Slot {
             status: Status::Pending,
             groups: Vec::new(),
             extensions: Vec::new(),
+            aliases: Vec::new(),
             offers: Vec::new(),
             notes: Vec::new(),
         }
@@ -302,13 +322,17 @@ impl Slot {
         let Output {
             groups,
             extensions,
+            aliases,
             offers,
             notes,
         } = out;
-        let changed =
-            self.groups != groups || self.extensions != extensions || self.offers != offers;
+        let changed = self.groups != groups
+            || self.extensions != extensions
+            || self.aliases != aliases
+            || self.offers != offers;
         self.groups = groups;
         self.extensions = extensions;
+        self.aliases = aliases;
         self.offers = offers;
         self.notes = notes;
         changed
@@ -322,6 +346,7 @@ impl Slot {
             !self.groups.is_empty() || !self.extensions.is_empty() || !self.offers.is_empty();
         self.groups.clear();
         self.extensions.clear();
+        self.aliases.clear();
         self.offers.clear();
         withdrawn
     }
@@ -623,6 +648,40 @@ mod tests {
         wait_until(&sensors, PATIENCE, |s| {
             sensor_ids(s, "disk:a") == ["read", "temp"]
         });
+    }
+
+    #[test]
+    fn an_alias_shows_the_group_with_its_extensions() {
+        let mut a = primary("a", "disk:a", GroupKind::Disk, &[("read", 1.0)]);
+        let mut collect = a.collect;
+        a.collect = Box::new(move |out| {
+            collect(out);
+            out.alias("disk:system", "System disk", "disk:a");
+            out.alias("disk:data", "Second disk", "disk:gone");
+        });
+        let b = secondary("b", "disk:a", GroupKind::Disk, &[("temp", 2.0)]);
+        let sensors = Sensors::start(vec![a.boxed(), b.boxed()]);
+        let snap = wait_until(&sensors, PATIENCE, |s| {
+            sensor_ids(s, "disk:system") == ["read", "temp"]
+        });
+        assert_eq!(group_ids(&snap), ["disk:system", "disk:a"]);
+        assert_eq!(snap.groups[0].name, "System disk");
+    }
+
+    #[test]
+    fn an_alias_never_hides_a_device() {
+        let mut groups = vec![
+            group_with("disk:a", GroupKind::Disk, &[("read", 1.0)]),
+            group_with("disk:system", GroupKind::Disk, &[("read", 2.0)]),
+        ];
+        let alias = Alias {
+            id: "disk:system".into(),
+            name: String::new(),
+            group: "disk:a".into(),
+        };
+        add_aliases(&mut groups, vec![alias]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(number(&groups[1], "read"), Some(2.0));
     }
 
     fn group_with(id: &str, kind: GroupKind, sensors: &[(&str, f64)]) -> Group {

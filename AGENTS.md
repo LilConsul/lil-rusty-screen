@@ -78,7 +78,7 @@ running, so it changes what the display shows. Give it the same `--data`.
 - `docs/components/`: a page for each element kind, a gallery, and the themes behind the screenshots.
   `crates/lrs-theme/tests/component_docs.rs` keeps them true to the code.
 - `docs/themes/`: a gallery of `themes/`, kept true by `crates/lrs-theme/tests/theme_docs.rs`. Its screenshots show made-up
-  values. The themes have placeholders such as `net:adapter` instead of the ids of real devices.
+  values.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
   `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.
 
@@ -91,6 +91,8 @@ Add a crate only when there is real code for it.
 - Missing hardware, drivers or DLLs become diagnostics, never panics or hard errors.
 - Sensor ids are a public interface (`cpu/load/total`): do not rename them casually, and do not
   make one id a prefix of another (`load` next to `load/total`).
+- A device with an id of its own also gets one by its role with `Output::alias` (`disk:system`, `disk:data`,
+  `net:adapter`), so that a theme works on every computer. Themes in `themes/` use only those.
 - Types from `windows` and `nvml-wrapper` stay out of the public API of `lrs-sensors`.
 - A low memory footprint is a goal. NVML costs about 20 MB, so it stays opt-in (`--gpu-power`).
   Anything else that costly must be opt-in too, and its collector names it with `Output::offer`, so that
