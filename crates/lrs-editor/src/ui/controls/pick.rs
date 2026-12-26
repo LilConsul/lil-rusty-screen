@@ -74,6 +74,7 @@ pub fn build(
     });
     Built {
         view: view.clone().into(),
+        number: None,
         show: Box::new(move |value, window, cx| {
             view.update(cx, |pick, cx| pick.show(value, window, cx));
         }),

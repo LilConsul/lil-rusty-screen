@@ -19,22 +19,34 @@ use std::rc::Rc;
 
 use gpui_kit::{AnyView, App, Entity, SharedString, Window};
 use lrs_lcd::Size;
-use lrs_theme::{Control, Property};
+use lrs_theme::{Control, Lowest, Property};
 use toml_edit::Value;
 
+pub use self::field::Field;
+use self::field::Limits;
 use crate::storage::images::Fit;
 use crate::ui::state::State;
 
 /// Changes the theme, or says why it cannot.
 pub type OnChange = Rc<dyn Fn(Value, &mut Window, &mut App) -> Result<(), SharedString>>;
 
+pub type NumberField = Box<dyn Fn(&App) -> Option<Entity<Field>>>;
+
 pub type Show = Box<dyn Fn(&Value, &mut Window, &mut App)>;
 
 pub struct Built {
     pub view: AnyView,
+    /// The field that dragging the row's name changes.
+    pub number: Option<NumberField>,
     /// Shows a value that changed elsewhere, without a change of its own.
     pub show: Show,
 }
+
+/// Of a width or a height.
+const SIDE: Limits = Limits {
+    lowest: Lowest::AtLeast(1.0),
+    at_most: u16::MAX as f64,
+};
 
 /// What some controls need besides the value.
 #[derive(Clone)]
@@ -65,13 +77,21 @@ pub fn build(
         Control::Template => template::build(value, setting, window, cx),
         Control::Sensor => sensor::build(value, setting, window, cx),
         Control::Range => range::build(value, setting, window, cx),
-        Control::Number { .. } | Control::Count { .. } => number::build(value, setting, window, cx),
-        Control::Corners { .. } => corners::build(value, setting, window, cx),
+        Control::Number { lowest, at_most } => {
+            let limits = Limits { lowest, at_most };
+            number::build(limits, value, setting, window, cx)
+        }
+        Control::Count { at_most } => {
+            number::build(Limits::up_to(at_most.into()), value, setting, window, cx)
+        }
+        Control::Corners { at_most } => {
+            corners::build(Limits::up_to(at_most), value, setting, window, cx)
+        }
         Control::Color => color::build(value, setting, window, cx),
         Control::Choice(choices) => choice::build(choices, value, setting, window, cx),
         Control::Font => font::build(value, setting, window, cx),
-        Control::Position => pair::build(["X", "Y"], value, setting, window, cx),
-        Control::Size => pair::build(["W", "H"], value, setting, window, cx),
+        Control::Position => pair::build(["X", "Y"], Limits::NONE, value, setting, window, cx),
+        Control::Size => pair::build(["W", "H"], SIDE, value, setting, window, cx),
         Control::ImageSize => image_size::build(value, setting, window, cx),
         Control::Image => image::build(value, Fit::Inside, setting, cx),
         // Also for controls that are newer than the editor.

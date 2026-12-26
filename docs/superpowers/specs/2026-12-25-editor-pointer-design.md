@@ -165,6 +165,9 @@ Dragging the name of a row changes its number, as dragging X and Y does today. T
 - The number stops at the limits of its property and shows no error there. For X and Y too.
 - One drag is one step to undo.
 - The pointer over such a name is the horizontal arrow, and stays so until the button is released.
+- Every field with a number, also those of pairs, has two small arrows at its end, one above the other
+  (asked for by the owner later). A click changes the number by 1, with Shift by 10, and stops at the same
+  limits, as do the keys Up and Down. A field that holds a sensor has none.
 
 ## How it is delivered
 

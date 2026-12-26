@@ -26,6 +26,7 @@ pub fn build(value: &Value, fit: fn(Size) -> Fit, setting: Setting, cx: &mut App
     });
     Built {
         view: view.clone().into(),
+        number: None,
         show: Box::new(move |value, _, cx| {
             view.update(cx, |image, cx| {
                 image.file = file(value);

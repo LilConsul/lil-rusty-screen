@@ -26,7 +26,13 @@ fn split(value: &Value) -> Value {
     Value::Array(radii.map(number_value).into_iter().collect::<Array>())
 }
 
-pub fn build(value: &Value, setting: Setting, window: &mut Window, cx: &mut App) -> Built {
+pub fn build(
+    limits: Limits,
+    value: &Value,
+    setting: Setting,
+    window: &mut Window,
+    cx: &mut App,
+) -> Built {
     let first = |value: &Value| number_value(radii(value).unwrap_or_default()[0]);
     let change = Rc::clone(&setting.change);
     let four = Setting {
@@ -36,9 +42,10 @@ pub fn build(value: &Value, setting: Setting, window: &mut Window, cx: &mut App)
         }),
         ..setting.clone()
     };
-    let one = number::build(&first(value), setting, window, cx);
+    let one = number::build(limits, &first(value), setting, window, cx);
     let labels = ["↖", "↗", "↘", "↙"];
-    let four = parts(&labels, NUMBER, false, &split(value), four, window, cx);
+    let radii = split(value);
+    let four = parts(&labels, NUMBER, limits, false, &radii, four, window, cx);
     let view = cx.new(|_| Corners {
         one,
         four,
@@ -46,6 +53,14 @@ pub fn build(value: &Value, setting: Setting, window: &mut Window, cx: &mut App)
     });
     Built {
         view: view.clone().into(),
+        number: Some(Box::new({
+            let view = view.clone();
+            move |cx| {
+                let corners = view.read(cx);
+                let number = corners.one.number.as_ref().filter(|_| !corners.is_split)?;
+                number(cx)
+            }
+        })),
         show: Box::new(move |value, window, cx| {
             view.update(cx, |corners, cx| {
                 (corners.one.show)(&first(value), window, cx);
