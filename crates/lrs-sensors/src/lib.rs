@@ -10,6 +10,9 @@
 //! A group's *primary* collector publishes it with [`Output::group`]. *Secondary*
 //! collectors add sensors to it with [`Output::extend`].
 //!
+//! A device also has an id by its role ([`Output::alias`]), the same on every PC: `disk:system`
+//! has Windows, `disk:data` is the next disk, and `net:adapter` is the way to the internet.
+//!
 //! A sensor that costs memory is off by default, and its collector names it with [`Output::offer`].
 //!
 //! [`only_for`] keeps the collectors that some ids need. Each one claims ids by their group

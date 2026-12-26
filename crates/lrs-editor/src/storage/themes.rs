@@ -7,10 +7,11 @@ use std::{fs, io};
 use lrs_control::Paths;
 use lrs_lcd::Size;
 use lrs_sensors::Snapshot;
-use lrs_theme::{ANIMATION, Frame, Scene, Theme, ThemeError, system_fonts};
+use lrs_theme::{ANIMATION, About, Frame, Scene, Theme, ThemeError, system_fonts};
 use toml_edit::{Array, DocumentMut, TomlError};
 
 use crate::storage::files;
+use crate::storage::gallery::ORIGIN;
 use crate::theme::document::{Form, put};
 
 pub const FILE: &str = "theme.toml";
@@ -25,6 +26,7 @@ pub struct Stamp(Vec<(PathBuf, u64, Option<SystemTime>)>);
 pub struct Drawn {
     pub name: String,
     pub size: Size,
+    pub about: About,
     /// `None` if no known display has this size.
     pub frame: Option<Frame>,
 }
@@ -55,7 +57,7 @@ fn stamp(folder: &Path) -> Stamp {
 }
 
 /// Calls `then` with every file in `folder` and the folders in it, but does not follow links.
-fn visit(
+pub(super) fn visit(
     folder: &Path,
     then: &mut impl FnMut(&Path, fs::Metadata) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -80,7 +82,7 @@ pub fn draw(folder: &Path, snapshot: &Snapshot) -> Result<Drawn, String> {
         format!("{}{line}: {}", file.display(), error.reason())
     };
     let theme = Theme::load(folder, &system_fonts()).map_err(problem)?;
-    let (name, size) = (theme.name.clone(), theme.size);
+    let (name, size, about) = (theme.name.clone(), theme.size, theme.about.clone());
     let mut models = lrs_lcd::models().iter();
     let frame = match models.find(|model| model.info.fits(size)) {
         Some(model) => {
@@ -92,7 +94,12 @@ pub fn draw(folder: &Path, snapshot: &Snapshot) -> Result<Drawn, String> {
         }
         None => None,
     };
-    Ok(Drawn { name, size, frame })
+    Ok(Drawn {
+        name,
+        size,
+        about,
+        frame,
+    })
 }
 
 /// Returns the name of the new folder.
@@ -110,13 +117,16 @@ pub fn create(paths: &Paths, name: &str, size: Size) -> Result<String, String> {
     })
 }
 
-/// Copies all files of the theme in `folder` and returns the name of the new folder.
+/// Copies all files of the theme in `folder`, but not where it is from, and returns the name of the new folder.
 pub fn duplicate(paths: &Paths, folder: &str, name: &str) -> Result<String, String> {
     let from = paths.theme(folder);
     let text = renamed(&from, name)?;
     new_folder(paths, name, |to| {
         visit(&from, &mut |file, _| {
             let inside = file.strip_prefix(&from).expect("the file is in the folder");
+            if inside == Path::new(ORIGIN) {
+                return Ok(());
+            }
             let copy = to.join(inside);
             if let Some(parent) = copy.parent() {
                 fs::create_dir_all(parent)?;
@@ -150,7 +160,7 @@ fn renamed(folder: &Path, name: &str) -> Result<String, String> {
 }
 
 /// Makes a folder for `name` and fills it, or leaves nothing.
-fn new_folder(
+pub(super) fn new_folder(
     paths: &Paths,
     name: &str,
     fill: impl FnOnce(&Path) -> io::Result<()>,
@@ -292,6 +302,7 @@ mod tests {
         fs::create_dir(paths.theme("a").join("fonts")).unwrap();
         fs::write(paths.theme("a").join("fonts/x.ttf"), "font").unwrap();
         fs::write(paths.theme("a").join("b.png"), "picture").unwrap();
+        fs::write(paths.theme("a").join(ORIGIN), "{}").unwrap();
         let copy = duplicate(&paths, "a", "Test copy").unwrap();
         assert_eq!(copy, "test-copy");
         assert_eq!(
@@ -300,6 +311,7 @@ mod tests {
         );
         let file = |name| fs::read_to_string(paths.theme(&copy).join(name)).unwrap();
         assert_eq!([file("fonts/x.ttf"), file("b.png")], ["font", "picture"]);
+        assert!(!paths.theme(&copy).join(ORIGIN).exists());
 
         assert!(duplicate(&paths, "no", "Other").is_err());
         assert_eq!(fs::read_dir(paths.themes()).unwrap().count(), 2);

@@ -16,8 +16,19 @@ pub struct Theme {
     pub name: String,
     pub size: Size,
     pub background: Background,
+    pub about: About,
     /// In drawing order: later ones go on top.
     pub elements: Vec<ElementSpec>,
+}
+
+/// What people want to know about a theme. It does not change the picture.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct About {
+    pub author: Option<String>,
+    pub description: Option<String>,
+    /// Who made the pictures and fonts, and their licenses.
+    pub credits: Option<String>,
+    pub version: Option<String>,
 }
 
 /// An element as the theme describes it.
@@ -88,6 +99,10 @@ struct RawTheme {
     // A `Vec`, because an array here would silently drop extra items.
     size: Spanned<Vec<u16>>,
     background: Spanned<String>,
+    author: Option<String>,
+    description: Option<String>,
+    credits: Option<String>,
+    version: Option<String>,
     #[serde(default)]
     element: Vec<Spanned<toml::Value>>,
 }
@@ -165,6 +180,12 @@ impl Theme {
             name: raw.name,
             size,
             background,
+            about: About {
+                author: raw.author,
+                description: raw.description,
+                credits: raw.credits,
+                version: raw.version,
+            },
             elements,
         })
     }
@@ -326,6 +347,26 @@ mod tests {
     use super::*;
     use crate::element::Limit;
     use crate::template::Template;
+
+    #[test]
+    fn a_theme_says_who_made_it() {
+        let start = "name = \"A\"\nsize = [1, 1]\nbackground = \"#000000\"\n";
+        let parse = |text: &str| Theme::parse(text, Path::new(""), Path::new(""));
+        assert_eq!(parse(start).unwrap().about, About::default());
+        let about = "author = \"a\"\ndescription = \"b\"\ncredits = \"c\"\nversion = \"1.0\"\n";
+        let [author, description, credits, version] =
+            ["a", "b", "c", "1.0"].map(|text| Some(text.to_owned()));
+        let expected = About {
+            author,
+            description,
+            credits,
+            version,
+        };
+        let theme = parse(&[start, about].concat()).unwrap();
+        assert_eq!(theme.about, expected);
+        let error = parse(&[start, "version = 1.0\n"].concat()).unwrap_err();
+        assert_eq!(error.line(), Some(4));
+    }
 
     const SPEC_EXAMPLE: &str = r##"name = "Default"
 size = [320, 480]            # wider than tall means landscape

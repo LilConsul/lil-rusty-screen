@@ -24,12 +24,15 @@ pub(crate) struct PhysicalDisk {
     pub index: u32,
     pub id: String,
     pub model: String,
+    /// A card or a stick, by what the device says about its medium.
+    pub removable: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct Descriptor {
     model: String,
     serial: String,
+    removable: bool,
 }
 
 pub(crate) struct DiskHandle(HANDLE);
@@ -96,6 +99,7 @@ fn identify(found: Vec<(u32, Descriptor)>) -> Vec<PhysicalDisk> {
             } else {
                 format!("disk:{slug}")
             },
+            removable: disk.removable,
             model: if disk.model.is_empty() {
                 format!("Disk {index}")
             } else {
@@ -144,6 +148,7 @@ fn query_descriptor(handle: &DiskHandle) -> windows::core::Result<Vec<u8>> {
 }
 
 /// Offsets in `STORAGE_DEVICE_DESCRIPTOR`.
+const REMOVABLE_MEDIA_OFFSET: usize = 10;
 const VENDOR_ID_OFFSET: usize = 12;
 const PRODUCT_ID_OFFSET: usize = 16;
 const SERIAL_NUMBER_OFFSET: usize = 24;
@@ -167,7 +172,11 @@ fn parse_descriptor(bytes: &[u8]) -> Option<Descriptor> {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    Some(Descriptor { model, serial })
+    Some(Descriptor {
+        model,
+        serial,
+        removable: bytes[REMOVABLE_MEDIA_OFFSET] != 0,
+    })
 }
 
 /// Offset 0 means the field is absent.
@@ -200,6 +209,7 @@ mod tests {
         Descriptor {
             model: model.to_owned(),
             serial: serial.to_owned(),
+            removable: false,
         }
     }
 
@@ -256,5 +266,7 @@ mod tests {
         bytes[48..53].copy_from_slice(b" SSD ");
         assert_eq!(parse_descriptor(&bytes), Some(descriptor("ACME SSD", "")));
         assert_eq!(parse_descriptor(&bytes[..10]), None);
+        bytes[REMOVABLE_MEDIA_OFFSET] = 1;
+        assert!(parse_descriptor(&bytes).unwrap().removable);
     }
 }

@@ -49,7 +49,7 @@ impl Counters {
     fn sample(&mut self, out: &mut Output) -> windows::core::Result<Samples> {
         self.query.collect();
         // Any of the counters would do: they all have the same instances.
-        let present = indexes(&self.query.instances(self.idle)?);
+        let instances = self.query.instances(self.idle)?;
         let mut by_index = |name: &str, counter| {
             let values = self.query.try_values(counter, Format::Double);
             values
@@ -66,7 +66,8 @@ impl Counters {
             read: by_index("read speed", self.read),
             write: by_index("write speed", self.write),
             response: by_index("response time", self.response),
-            present,
+            present: indexes(&instances),
+            instances,
         })
     }
 }
@@ -75,6 +76,7 @@ impl Counters {
 #[derive(Default)]
 struct Samples {
     present: HashSet<u32>,
+    instances: Vec<String>,
     idle: HashMap<u32, f64>,
     read: HashMap<u32, f64>,
     write: HashMap<u32, f64>,
@@ -133,6 +135,34 @@ fn publish(disks: &[PhysicalDisk], samples: &Samples, out: &mut Output) {
     }
 }
 
+/// The disk with the Windows drive (`"C:"`), and the first other one. A disk with drive letters
+/// goes first, and a stick or card never counts.
+fn roles<'a>(
+    disks: &'a [PhysicalDisk],
+    instances: &[String],
+    windows: &str,
+) -> (Option<&'a PhysicalDisk>, Option<&'a PhysicalDisk>) {
+    let drives: HashMap<u32, Vec<&str>> = instances
+        .iter()
+        .filter_map(|instance| {
+            let drives = instance.split(' ').skip(1).collect();
+            Some((instance_index(instance)?, drives))
+        })
+        .collect();
+    let system = disks.iter().find(|disk| {
+        let drives = drives.get(&disk.index);
+        drives.is_some_and(|drives| drives.iter().any(|d| d.eq_ignore_ascii_case(windows)))
+    });
+    let data = system.and_then(|system| {
+        disks
+            .iter()
+            .filter(|disk| disk.index != system.index && !disk.removable)
+            .filter(|disk| drives.contains_key(&disk.index))
+            .min_by_key(|disk| (drives[&disk.index].is_empty(), disk.index))
+    });
+    (system, data)
+}
+
 /// PDH can overshoot 100 % idle, hence the clamp.
 fn active(idle: Option<f64>) -> Option<f64> {
     idle.map(|idle| (100.0 - idle).clamp(0.0, 100.0))
@@ -167,7 +197,17 @@ impl Collector for DiskIoCollector {
             return;
         };
         match counters.sample(out) {
-            Ok(samples) => publish(&self.disks, &samples, out),
+            Ok(samples) => {
+                publish(&self.disks, &samples, out);
+                let windows = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
+                let (system, data) = roles(&self.disks, &samples.instances, &windows);
+                if let Some(disk) = system {
+                    out.alias("disk:system", "System disk", &disk.id);
+                }
+                if let Some(disk) = data {
+                    out.alias("disk:data", "Second disk", &disk.id);
+                }
+            }
             Err(err) => out.note(format!("physical disk counters unavailable: {err}")),
         }
     }
@@ -193,13 +233,36 @@ mod tests {
         assert_eq!(active(None), None);
     }
 
-    #[test]
-    fn disk_with_an_invalid_sample_stays_present() {
-        let disk = |index: u32| PhysicalDisk {
+    fn disk(index: u32) -> PhysicalDisk {
+        PhysicalDisk {
             index,
             id: format!("disk:{index}"),
             model: format!("Disk {index}"),
+            removable: false,
+        }
+    }
+
+    #[test]
+    fn disks_have_roles() {
+        let stick = PhysicalDisk {
+            removable: true,
+            ..disk(0)
         };
+        let disks = [stick, disk(1), disk(2), disk(3)];
+        let found = |instances: &[&str]| {
+            let instances: Vec<_> = instances.iter().map(|&i| i.to_owned()).collect();
+            let (system, data) = roles(&disks, &instances, "C:");
+            (system.map(|disk| disk.index), data.map(|disk| disk.index))
+        };
+        let all = ["0 F:", "1", "2 D: C:", "3 E:", "_Total"];
+        assert_eq!(found(&all), (Some(2), Some(3)));
+        assert_eq!(found(&["0 F:", "1", "2 C:"]), (Some(2), Some(1)));
+        assert_eq!(found(&["0 F:", "2 C: D:"]), (Some(2), None));
+        assert_eq!(found(&["1 D:"]), (None, None));
+    }
+
+    #[test]
+    fn disk_with_an_invalid_sample_stays_present() {
         let instances = ["0 C:", "1", "_Total"].map(String::from);
         let samples = Samples {
             present: indexes(&instances),

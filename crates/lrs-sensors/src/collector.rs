@@ -56,10 +56,20 @@ pub struct Offer {
     pub megabytes: u16,
 }
 
+/// One more id of a group, for a role that every PC has, such as the disk with Windows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Alias {
+    pub id: String,
+    pub name: String,
+    /// The id of the group with that role now.
+    pub group: String,
+}
+
 #[derive(Debug, Default)]
 pub struct Output {
     pub(crate) groups: Vec<Group>,
     pub(crate) extensions: Vec<Group>,
+    pub(crate) aliases: Vec<Alias>,
     pub(crate) offers: Vec<Offer>,
     pub(crate) notes: Vec<String>,
 }
@@ -84,6 +94,21 @@ impl Output {
         self.extensions
             .last_mut()
             .expect("an extension was pushed just above")
+    }
+
+    /// Shows the group `group`, with what extends it, under the id `id` too. So a theme can name
+    /// a device by its role and work on every PC.
+    pub fn alias(
+        &mut self,
+        id: impl Into<String>,
+        name: impl Into<String>,
+        group: impl Into<String>,
+    ) {
+        self.aliases.push(Alias {
+            id: id.into(),
+            name: name.into(),
+            group: group.into(),
+        });
     }
 
     /// Names a sensor that is off by default, for a program that lets the user choose sensors.
