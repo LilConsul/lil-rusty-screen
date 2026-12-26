@@ -80,6 +80,7 @@ running, so it changes what the display shows. Give it the same `--data`.
   `src/ui/pointers.rs` while it is painted. Distances and corners come only from `src/ui/style.rs`
   (`space::S`, `round::S`); a test finds others.
 - `xtask/`: the program behind `just package`, `just bump` and `just release`, also for `release.yml`. It is never published.
+  A release builds the monitor with the profile `release` and the editor with `editor`, which is less optimized but much faster to build.
   There are no scripts for a particular shell: a recipe is one command, and anything longer goes here.
 - `installer/`: `setup.iss` for Inno Setup. In the portable zip, `portable.txt` makes `Paths::user` keep the user's files beside the programs. The installer
   stops the monitor with `--stop` and never kills it; its `AppId` never changes.

@@ -76,7 +76,7 @@ strip = true
 [profile.editor]
 inherits = "release"
 opt-level = "s"
-lto = "thin"
+lto = "off"
 codegen-units = 16
 
 # What works on every pixel, or on every frame.
