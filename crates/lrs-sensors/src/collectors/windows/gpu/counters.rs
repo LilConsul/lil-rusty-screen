@@ -1,6 +1,6 @@
 //! Instance names look like `pid_1234_luid_0x00000000_0x0000D1E2_phys_0_eng_0_engtype_3D`
 //! (engines) and `luid_0x00000000_0x0000D1E2_phys_0` (adapter memory).
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use windows::core::w;
 
@@ -35,35 +35,34 @@ impl GpuCounters {
         self.query.collect();
     }
 
-    /// The busiest engine, like Task Manager. `None` before the second sample.
-    pub(crate) fn utilization_percent(&self, luid: LuidKey) -> Option<f32> {
-        let values = self.query.values(self.engine_utilization, Format::Double)?;
-        busiest_engine_percent(&values, luid)
-    }
-
-    /// Empty before the second sample.
-    pub(crate) fn engine_type_loads(&self, luid: LuidKey) -> Vec<(String, f32)> {
+    /// `None` before the second sample.
+    pub(crate) fn engines(&mut self, luid: LuidKey) -> Option<Engines> {
+        let mut engines = Engines::default();
         self.query
-            .values(self.engine_utilization, Format::Double)
-            .map(|values| engine_type_loads(&values, luid))
-            .unwrap_or_default()
+            .for_each(self.engine_utilization, Format::Double, |name, load| {
+                engines.add(name, load, luid);
+            })
+            .ok()?;
+        Some(engines)
     }
 
-    pub(crate) fn dedicated_memory_bytes(&self, luid: LuidKey) -> Option<u64> {
+    pub(crate) fn dedicated_memory_bytes(&mut self, luid: LuidKey) -> Option<u64> {
         self.adapter_memory_bytes(self.dedicated_memory, luid)
     }
 
-    pub(crate) fn shared_memory_bytes(&self, luid: LuidKey) -> Option<u64> {
+    pub(crate) fn shared_memory_bytes(&mut self, luid: LuidKey) -> Option<u64> {
         self.adapter_memory_bytes(self.shared_memory, luid)
     }
 
-    fn adapter_memory_bytes(&self, counter: Counter, luid: LuidKey) -> Option<u64> {
-        let values = self.query.values(counter, Format::Large)?;
-        let total: f64 = values
-            .iter()
-            .filter(|(name, _)| parse_luid(name) == Some(luid))
-            .map(|(_, value)| value)
-            .sum();
+    fn adapter_memory_bytes(&mut self, counter: Counter, luid: LuidKey) -> Option<u64> {
+        let mut total = 0.0;
+        self.query
+            .for_each(counter, Format::Large, |name, bytes| {
+                if parse_luid(name) == Some(luid) {
+                    total += bytes;
+                }
+            })
+            .ok()?;
         Some(total as u64)
     }
 }
@@ -89,38 +88,58 @@ fn parse_engine_type(name: &str) -> Option<&str> {
     Some(&name[start..]).filter(|kind| !kind.is_empty())
 }
 
-fn busiest_engine_percent(values: &[(String, f64)], luid: LuidKey) -> Option<f32> {
-    let mut per_engine: HashMap<u32, f64> = HashMap::new();
-    for (name, value) in values {
-        if parse_luid(name) == Some(luid)
-            && let Some(engine) = parse_engine(name)
-        {
-            *per_engine.entry(engine).or_default() += value;
-        }
-    }
-    let busiest = per_engine.into_values().fold(0.0, f64::max);
-    Some(busiest.min(100.0) as f32)
+/// The load of each engine of one adapter, summed over the processes.
+#[derive(Debug, Default)]
+pub(crate) struct Engines(Vec<Engine>);
+
+#[derive(Debug)]
+struct Engine {
+    index: u32,
+    kind: Option<String>,
+    load: f64,
 }
 
-/// Processes are summed per engine; a type reports its busiest engine, like Task Manager.
-pub(crate) fn engine_type_loads(values: &[(String, f64)], luid: LuidKey) -> Vec<(String, f32)> {
-    let mut per_engine: BTreeMap<(&str, u32), f64> = BTreeMap::new();
-    for (name, value) in values {
-        if parse_luid(name) == Some(luid)
-            && let (Some(engine), Some(kind)) = (parse_engine(name), parse_engine_type(name))
-        {
-            *per_engine.entry((kind, engine)).or_default() += value;
+impl Engines {
+    /// Adapters have a few dozen engines at most, but there is an instance for each process and engine.
+    fn add(&mut self, instance: &str, load: f64, luid: LuidKey) {
+        if parse_luid(instance) != Some(luid) {
+            return;
+        }
+        let Some(index) = parse_engine(instance) else {
+            return;
+        };
+        let kind = parse_engine_type(instance);
+        let mut known = self.0.iter_mut();
+        match known.find(|engine| engine.index == index && engine.kind.as_deref() == kind) {
+            Some(engine) => engine.load += load,
+            None => self.0.push(Engine {
+                index,
+                kind: kind.map(str::to_owned),
+                load,
+            }),
         }
     }
-    let mut per_type: BTreeMap<&str, f64> = BTreeMap::new();
-    for ((kind, _), load) in per_engine {
-        let busiest = per_type.entry(kind).or_default();
-        *busiest = busiest.max(load);
+
+    /// The busiest engine, like Task Manager.
+    pub(crate) fn busiest_percent(&self) -> f32 {
+        let busiest = self.0.iter().map(|engine| engine.load).fold(0.0, f64::max);
+        busiest.min(100.0) as f32
     }
-    per_type
-        .into_iter()
-        .map(|(kind, load)| (kind.to_owned(), load.min(100.0) as f32))
-        .collect()
+
+    /// A type reports its busiest engine, like Task Manager.
+    pub(crate) fn type_loads(&self) -> Vec<(String, f32)> {
+        let mut per_type: BTreeMap<&str, f64> = BTreeMap::new();
+        for engine in &self.0 {
+            if let Some(kind) = &engine.kind {
+                let busiest = per_type.entry(kind).or_default();
+                *busiest = busiest.max(engine.load);
+            }
+        }
+        per_type
+            .into_iter()
+            .map(|(kind, load)| (kind.to_owned(), load.min(100.0) as f32))
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -134,6 +153,14 @@ mod tests {
             format!("pid_{pid}_luid_0x00000000_0x{luid_low:08X}_phys_0_eng_{eng}_engtype_{kind}"),
             value,
         )
+    }
+
+    fn engines(values: &[(String, f64)]) -> Engines {
+        let mut engines = Engines::default();
+        for (name, value) in values {
+            engines.add(name, *value, LUID);
+        }
+        engines
     }
 
     #[test]
@@ -163,7 +190,7 @@ mod tests {
             engine(1, 0xD1E2, 3, "Copy", 40.0),
             engine(1, 0xBEEF, 0, "3D", 99.0), // another adapter
         ];
-        assert_eq!(busiest_engine_percent(&values, LUID), Some(55.0));
+        assert_eq!(engines(&values).busiest_percent(), 55.0);
     }
 
     #[test]
@@ -172,12 +199,12 @@ mod tests {
             engine(1, 0xD1E2, 0, "3D", 70.0),
             engine(2, 0xD1E2, 0, "3D", 70.0),
         ];
-        assert_eq!(busiest_engine_percent(&values, LUID), Some(100.0));
+        assert_eq!(engines(&values).busiest_percent(), 100.0);
     }
 
     #[test]
     fn idle_adapter_has_zero_load() {
-        assert_eq!(busiest_engine_percent(&[], LUID), Some(0.0));
+        assert_eq!(engines(&[]).busiest_percent(), 0.0);
     }
 
     #[test]
@@ -190,7 +217,7 @@ mod tests {
             engine(1, 0xBEEF, 0, "3D", 99.0), // another adapter
         ];
         assert_eq!(
-            engine_type_loads(&values, LUID),
+            engines(&values).type_loads(),
             [("3D".to_owned(), 50.0), ("VideoDecode".to_owned(), 15.0)]
         );
     }
@@ -201,6 +228,6 @@ mod tests {
             engine(1, 0xD1E2, 0, "3D", 70.0),
             engine(2, 0xD1E2, 0, "3D", 60.0),
         ];
-        assert_eq!(engine_type_loads(&values, LUID), [("3D".to_owned(), 100.0)]);
+        assert_eq!(engines(&values).type_loads(), [("3D".to_owned(), 100.0)]);
     }
 }

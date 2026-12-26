@@ -101,7 +101,7 @@ impl Collector for CpuCollector {
             Kind::Count,
             state.cores.as_ref().ok().map(|cores| cores.len() as f64),
         );
-        let load = state.load.as_ref().map(CpuLoad::load).unwrap_or_default();
+        let load = state.load.as_mut().map(CpuLoad::load).unwrap_or_default();
         group.number(
             "threads",
             "Threads",
