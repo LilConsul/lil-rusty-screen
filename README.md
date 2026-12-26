@@ -37,7 +37,7 @@
 
 - **Light.** The monitor uses about 7 MB of private memory and less than 0.1% of the CPU, measured with the theme Makima on
   a Core i5-14400F. The editor need not stay open.
-- **Draw it yourself.** Drag elements, sensors and pictures onto the screen. *Show on display* tries a theme without
+- **Draw it yourself, or ask an AI.** Drag elements, sensors and pictures onto the screen. *Show on display* tries a theme without
   saving it.
 - **Themes work on every PC.** They ask for the system disk or the internet adapter, not for the model you happen to have.
 - **Kind to the display.** It goes dark while Windows sleeps, is locked or turns its monitors off, and the picture moves a
@@ -52,6 +52,23 @@
 
 The editor downloads more of them, also from other people's repositories.
 [Share yours](https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/themes/README.md#share-a-theme).
+
+### Ask an AI for a theme
+
+A theme is a folder with a text file, and every component is [documented](https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/components/README.md) with its
+parameters and examples. So Claude or another assistant that can work with files on your PC can write one for you:
+
+```text
+Make a theme for lil-rusty-screen: a calm night forest with CPU, GPU, memory and network.
+
+Components and their parameters: https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/components/README.md
+Sensors, colors and fonts: https://github.com/LilConsul/lil-rusty-screen/blob/main/docs/components/common.md
+Finished themes, also for the ids of sensors: https://github.com/LilConsul/lil-rusty-screen/tree/main/themes
+
+Save it as %APPDATA%\lil-rusty-screen\themes\night-forest\theme.toml, with its pictures beside it.
+```
+
+Then pick it on the page *Themes* and change what you like with the mouse.
 
 ## Supported screens
 
