@@ -5,11 +5,16 @@ pub(super) mod line;
 pub(super) mod rectangle;
 pub(super) mod triangle;
 
-use lrs_lcd::Rect;
+use std::ops::Range;
+
+use lrs_lcd::{Rect, Size};
 
 use super::property::ROTATION;
-use super::{Area, Control, Corner, Element, KindGroup, Lowest, Property, Role, Selection, Values};
-use crate::frame::Frame;
+use super::{
+    Area, Control, Corner, Element, KindGroup, Lowest, Property, Role, Selection, Values,
+    on_screen, relative,
+};
+use crate::frame::{Frame, clip};
 use crate::placement::Placement;
 use crate::smooth::{Edges, Paint};
 
@@ -98,16 +103,59 @@ struct Shape<O> {
     placement: Placement,
     paint: Paint,
     outline: O,
+    /// The first row of the screen that it covers, and for each row from there the columns with nothing
+    /// but the fill color. Measuring every pixel of a large card would be most of the work of a frame.
+    solid: (u16, Vec<Range<u16>>),
 }
 
 /// Places `outline` as the values of `at`, `size` and `rotation` say.
-fn shape(values: &Values, paint: Paint, outline: impl Outline + 'static) -> Box<dyn Element> {
+fn shape(
+    values: &Values,
+    paint: Paint,
+    outline: impl Outline + 'static,
+    screen: Size,
+) -> Box<dyn Element> {
     let (at, size) = (values.position("at"), values.size("size"));
-    Box::new(Shape {
+    let mut shape = Shape {
         placement: Placement::new(at, size, values.number("rotation")),
         paint,
         outline,
-    })
+        solid: (0, Vec::new()),
+    };
+    shape.solid = shape.solid(screen);
+    Box::new(shape)
+}
+
+impl<O: Outline> Shape<O> {
+    /// The color far from the outline.
+    fn inside(&self) -> [u8; 4] {
+        match self.paint.color {
+            [.., 0] => [0; 4],
+            color => color,
+        }
+    }
+
+    fn color(&self, x: u16, y: u16) -> [u8; 4] {
+        let [u, v] = self
+            .placement
+            .to_box(f64::from(x) + 0.5, f64::from(y) + 0.5);
+        self.paint.at(self.outline.edges(u as f32, v as f32))
+    }
+
+    fn solid(&self, screen: Size) -> (u16, Vec<Range<u16>>) {
+        let Area { at, size } = self.placement.bounds();
+        let Some(visible) = on_screen(at, size, screen) else {
+            return (0, Vec::new());
+        };
+        let row = |y| {
+            let mut columns = visible.x..visible.x + visible.width;
+            let is_solid = |&x: &u16| self.color(x, y) == self.inside();
+            let start = columns.find(is_solid).unwrap_or(columns.end);
+            start..columns.find(|x| !is_solid(x)).unwrap_or(columns.end)
+        };
+        let rows = visible.y..visible.y + visible.height;
+        (visible.y, rows.map(row).collect())
+    }
 }
 
 impl<O: Outline> Element for Shape<O> {
@@ -116,9 +164,28 @@ impl<O: Outline> Element for Shape<O> {
     }
 
     fn draw(&self, target: &mut Frame, area: Rect) {
-        self.placement.draw(target, area, |[u, v]| {
-            self.paint.at(self.outline.edges(u as f32, v as f32))
-        });
+        let Area { at, size } = self.placement.bounds();
+        let [x, y] = relative(at, area);
+        let columns = clip(x, size.width, area.width);
+        let (first, solid) = &self.solid;
+        for row in clip(y, size.height, area.height) {
+            let screen_row = area.y + row as u16;
+            let solid = screen_row
+                .checked_sub(*first)
+                .and_then(|row| solid.get(usize::from(row)));
+            let inside = |x: u16| {
+                let column = usize::from(x.saturating_sub(area.x));
+                column.clamp(columns.start, columns.end)
+            };
+            let solid = solid.map_or(columns.end..columns.end, |solid| {
+                inside(solid.start)..inside(solid.end)
+            });
+            for column in (columns.start..solid.start).chain(solid.end..columns.end) {
+                let color = self.color(area.x + column as u16, screen_row);
+                target.blend(column as i32, row as i32, color);
+            }
+            target.blend_row(solid, row, self.inside());
+        }
     }
 
     fn selection(&self) -> Option<Selection> {

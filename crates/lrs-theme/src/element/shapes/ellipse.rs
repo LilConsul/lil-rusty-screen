@@ -40,14 +40,14 @@ impl Ellipse {
 fn build(
     values: &Values,
     _assets: &mut Assets,
-    _screen: Size,
+    screen: Size,
 ) -> Result<Box<dyn Element>, ThemeError> {
     let paint = Paint {
         color: values.color("color"),
         border: values.color("border"),
     };
     let outline = Ellipse::new(values.size("size"), values.number("border_width") as f32);
-    Ok(shape(values, paint, outline))
+    Ok(shape(values, paint, outline, screen))
 }
 
 /// An approximation of the distance to an ellipse around zero, close only near its edge.
