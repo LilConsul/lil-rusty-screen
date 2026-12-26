@@ -21,16 +21,14 @@ env:
   COMMIT: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
 
 jobs:
-  package:
-    name: Installer and portable zip
+  version:
+    name: Version
     if: >-
       github.event_name != 'pull_request' || (github.event.pull_request.merged
       && startsWith(github.head_ref, 'release/')
       && github.event.pull_request.head.repo.full_name == github.repository)
-    # It has Inno Setup.
-    runs-on: windows-latest
-    # Without a cache, so that nothing old gets into a release.
-    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
@@ -38,10 +36,9 @@ jobs:
         with:
           ref: ${{ env.COMMIT }}
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
-      - run: rustup default stable
       - name: Compare the version with the tag or the branch
         id: version
+        shell: pwsh
         env:
           # v0.2.0 or release/0.2.0. Empty when started by hand.
           NAME: ${{ github.head_ref || (github.ref_type == 'tag' && github.ref_name) || '' }}
@@ -50,8 +47,68 @@ jobs:
           $wanted = $env:NAME -replace '^(v|release/)', ''
           if ($wanted -and $wanted -ne $version) { throw "$env:NAME, but Cargo.toml says $version" }
           "tag=v$version" >> $env:GITHUB_OUTPUT
+
+  # The checks read the caches that lint.yml, test.yml and cache.yml made for main. Nothing that is
+  # built here gets into a release.
+  lint:
+    name: Format and clippy
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      # Everything up to the cache must match lint.yml, or the cache is not found.
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: rustup default stable
+      - run: New-Item -ItemType Directory -Force .cargo && Copy-Item .github/cargo.toml .cargo/config.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: lint
+          save-if: false
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-      - run: just check
+      - run: just lint
+
+  # Its id is a part of the cache's name, so it must be the one in test.yml.
+  test:
+    name: Test
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      # Everything up to the cache must match test.yml, or the cache is not found.
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      - run: New-Item -ItemType Directory -Force .cargo && Copy-Item .github/cargo.toml .cargo/config.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - run: just test
+      # Builds what crates.io will get, before anything is published.
+      - run: cargo package --workspace --locked
+
+  package:
+    name: Installer and portable zip
+    needs: version
+    # It has Inno Setup.
+    runs-on: windows-latest
+    # Without a cache, so that nothing old gets into a release.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       - run: just package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -62,7 +119,7 @@ jobs:
   publish:
     name: Release on GitHub
     if: github.event_name != 'workflow_dispatch'
-    needs: package
+    needs: [version, lint, test, package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -75,7 +132,7 @@ jobs:
       # Makes the tag too, if there is none yet.
       - run: gh release create "$TAG" package/* --target "$COMMIT" --title "$TAG" --generate-notes
         env:
-          TAG: ${{ needs.package.outputs.tag }}
+          TAG: ${{ needs.version.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
 
@@ -84,7 +141,8 @@ jobs:
     if: github.event_name != 'workflow_dispatch'
     needs: publish
     runs-on: windows-latest
-    timeout-minutes: 120
+    # New packages have to wait, see the script.
+    timeout-minutes: 90
     # It has the secret CARGO_REGISTRY_TOKEN.
     environment: crates-io
     steps:
@@ -94,8 +152,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
       - run: rustup default stable
-      # Builds every package without the token, so that no build script can read it.
-      - run: cargo package --workspace --locked
+      # It builds nothing, so no build script can read the token. The job `test` has built the packages.
       - run: ./tools/publish.ps1
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
