@@ -1365,7 +1365,10 @@ mod tests {
         };
         // The rig checks that no number comes before the last strip.
         rig.run(SENSOR, SOON, fails_once, works, || {
-            rig.wait_for("the first number", |record| record.shown() == Some(1));
+            // Without a reading, the bar of the second scene would still grow when its number comes.
+            rig.wait_for("full bar", |record| {
+                record.bar_end() == Some(COLOR) && record.shown() == Some(1)
+            });
             rig.set_dark(true);
             rig.wait_for("the dark", |record| record.shown().is_none());
             rig.want(numbered(2, rig.wanted(SENSOR, "#00ff00")));
