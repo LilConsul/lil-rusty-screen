@@ -1,0 +1,56 @@
+name = "Digit board: styles"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "text"
+text = "style = \"segments\", tilt = 8"
+at = [20, 30]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "digit_board"
+text = "{gpu0/temp/core|0}°C"
+at = [20, 42]
+cells = 4
+height = 70
+tilt = 8
+color = "#ffa046"
+unlit = "#1b202c"
+
+[[element]]
+type = "text"
+text = "style = \"dots\""
+at = [20, 146]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "digit_board"
+text = "{cpu/load/total|1}%"
+at = [20, 158]
+style = "dots"
+cells = 4
+height = 70
+color = "#3ecf8e"
+unlit = "#1b202c"
+
+[[element]]
+type = "text"
+text = "style = \"flip\""
+at = [20, 262]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "digit_board"
+text = "12:45"
+at = [20, 274]
+style = "flip"
+cells = 4
+height = 80
+color = "#ebeef5"

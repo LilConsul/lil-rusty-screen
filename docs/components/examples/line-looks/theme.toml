@@ -1,0 +1,52 @@
+name = "Line: looks"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "line"
+at = [20, 20]
+size = [80, 60]
+color = "#46a0ff"
+thickness = 6
+
+[[element]]
+type = "text"
+text = "down"
+at = [60, 104]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "line"
+at = [125, 20]
+size = [80, 60]
+color = "#3ecf8e"
+thickness = 6
+direction = "up"
+
+[[element]]
+type = "text"
+text = "up"
+at = [165, 104]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "line"
+at = [235, 20]
+size = [8, 60]
+color = "#ffa046"
+thickness = 8
+
+[[element]]
+type = "text"
+text = "Vertical"
+at = [239, 104]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"

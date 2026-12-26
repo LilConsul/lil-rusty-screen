@@ -1,0 +1,53 @@
+name = "Rotation"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "rectangle"
+at = [20, 50]
+size = [80, 30]
+color = "#46a0ff"
+radius = 6
+
+[[element]]
+type = "text"
+text = "0"
+at = [60, 140]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "rectangle"
+at = [120, 50]
+size = [80, 30]
+color = "#46a0ff"
+radius = 6
+rotation = 30
+
+[[element]]
+type = "text"
+text = "30"
+at = [160, 140]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "rectangle"
+at = [220, 50]
+size = [80, 30]
+color = "#46a0ff"
+radius = 6
+rotation = -90
+
+[[element]]
+type = "text"
+text = "-90"
+at = [260, 140]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"

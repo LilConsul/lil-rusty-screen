@@ -1,0 +1,47 @@
+name = "Image: sizes"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "image"
+path = "chip.png"
+at = [20, 60]
+size = [32, 32]
+
+[[element]]
+type = "text"
+text = "[32, 32]"
+at = [36, 140]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "image"
+path = "chip.png"
+at = [84, 28]
+
+[[element]]
+type = "text"
+text = "auto"
+at = [132, 140]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "image"
+path = "chip.png"
+at = [180, 44]
+size = [110, 64]
+
+[[element]]
+type = "text"
+text = "[110, 64]"
+at = [235, 140]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"

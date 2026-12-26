@@ -1,0 +1,10 @@
+name = "Rectangle"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "rectangle"
+at = [20, 20]
+size = [200, 90]
+color = "#222734"
+radius = 12

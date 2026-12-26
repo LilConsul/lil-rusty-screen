@@ -1,0 +1,65 @@
+name = "Stacked bar: looks"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "text"
+text = "gap = 0, radius = 0"
+at = [20, 30]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "stacked_bar"
+parts = [
+    { sensor = "memory/used", color = "#46a0ff" },
+    { sensor = "memory/cache", color = "#3ecf8e" },
+]
+total = "memory/total"
+at = [20, 40]
+size = [200, 24]
+track = "#222734"
+
+[[element]]
+type = "text"
+text = "gap = 4, radius = 12"
+at = [20, 96]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "stacked_bar"
+parts = [
+    { sensor = "memory/used", color = "#46a0ff" },
+    { sensor = "memory/cache", color = "#3ecf8e" },
+]
+total = "memory/total"
+at = [20, 106]
+size = [200, 24]
+gap = 4
+radius = 12
+track = "#222734"
+
+[[element]]
+type = "text"
+text = "up"
+at = [250, 30]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "stacked_bar"
+parts = [
+    { sensor = "memory/used", color = "#46a0ff" },
+    { sensor = "memory/cache", color = "#3ecf8e" },
+]
+total = "memory/total"
+at = [250, 40]
+size = [24, 90]
+gap = 2
+radius = 4
+track = "#222734"
+direction = "up"

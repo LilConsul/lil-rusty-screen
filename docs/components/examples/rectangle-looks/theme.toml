@@ -1,0 +1,77 @@
+name = "Rectangle: looks"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "rectangle"
+at = [20, 20]
+size = [130, 70]
+color = "#222734"
+radius = 12
+border = "#46a0ff"
+border_width = 2
+
+[[element]]
+type = "text"
+text = "border"
+at = [85, 112]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "rectangle"
+at = [170, 20]
+size = [130, 70]
+color = "#46a0ff"
+radius = [24, 0, 24, 0]
+
+[[element]]
+type = "text"
+text = "radius = [24, 0, 24, 0]"
+at = [235, 112]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "rectangle"
+at = [20, 130]
+size = [130, 70]
+color = "#00000000"
+radius = 35
+border = "#3ecf8e"
+border_width = 4
+
+[[element]]
+type = "text"
+text = "Only a border"
+at = [85, 222]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "rectangle"
+at = [170, 130]
+size = [70, 70]
+color = "#46a0ff"
+
+[[element]]
+type = "rectangle"
+at = [205, 145]
+size = [70, 40]
+color = "#ffa04680"
+radius = 8
+
+[[element]]
+type = "text"
+text = "Half transparent"
+at = [235, 222]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"

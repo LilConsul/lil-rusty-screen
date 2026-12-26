@@ -1,0 +1,100 @@
+name = "Triangle: looks"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "triangle"
+at = [20, 20]
+size = [50, 44]
+color = "#46a0ff"
+direction = "up"
+
+[[element]]
+type = "triangle"
+at = [92, 20]
+size = [50, 44]
+color = "#46a0ff"
+direction = "right"
+
+[[element]]
+type = "triangle"
+at = [164, 20]
+size = [50, 44]
+color = "#46a0ff"
+direction = "down"
+
+[[element]]
+type = "triangle"
+at = [236, 20]
+size = [50, 44]
+color = "#46a0ff"
+direction = "left"
+
+[[element]]
+type = "text"
+text = "up"
+at = [45, 86]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "text"
+text = "right"
+at = [117, 86]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "text"
+text = "down"
+at = [189, 86]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "text"
+text = "left"
+at = [261, 86]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "triangle"
+at = [20, 110]
+size = [90, 78]
+color = "#3ecf8e"
+radius = 10
+
+[[element]]
+type = "text"
+text = "radius = 10"
+at = [65, 212]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "triangle"
+at = [150, 110]
+size = [90, 78]
+color = "#222734"
+border = "#ffa046"
+border_width = 4
+
+[[element]]
+type = "text"
+text = "border"
+at = [195, 212]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"

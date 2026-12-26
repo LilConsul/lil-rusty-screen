@@ -13,6 +13,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the commit format. This file covers 
 - `just run --list`: print every sensor once and exit. Add `--fake` to work without real hardware.
 - `just run --theme themes/default --preview target/preview.png`: write one frame of a theme to a file.
   It needs no display.
+- `just docs`: write the examples, tables and screenshots of `docs/components` again. Run it after changing an element
+  kind or its properties, then explain new parameters in the last column by hand.
 - `cargo test -p lrs-sensors <name>`: run part of the tests.
 
 `just run` without `--list` or `--json` is a live view that never exits; do not wait for it.
@@ -71,6 +73,8 @@ running, so it changes what the display shows. Give it the same `--data`.
   `src/ui/pointers.rs` while it is painted. Distances and corners come only from `src/ui/style.rs`
   (`space::S`, `round::S`); a test finds others.
 - `themes/`: one folder per theme, each with a `theme.toml`.
+- `docs/components/`: a page for each element kind, a gallery, and the themes behind the screenshots.
+  `crates/lrs-theme/tests/component_docs.rs` keeps them true to the code.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: designs and plans, named
   `YYYY-MM-DD-<topic>.md`. They record decisions at that date; the code is the current truth.
 

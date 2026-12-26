@@ -1,0 +1,65 @@
+name = "Two way bar: looks"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "text"
+text = "grow = \"in\""
+at = [20, 30]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "two_way_bar"
+start_sensor = "cpu/load/total"
+end_sensor = "gpu0/load/total"
+at = [20, 40]
+size = [200, 18]
+gap = 6
+radius = 3
+start_color = "#46a0ff"
+end_color = "#ffa046"
+track = "#222734"
+grow = "in"
+
+[[element]]
+type = "text"
+text = "radius = 9"
+at = [20, 90]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "two_way_bar"
+start_sensor = "cpu/load/total"
+end_sensor = "gpu0/load/total"
+at = [20, 100]
+size = [200, 18]
+gap = 2
+radius = 9
+start_color = "#3ecf8e"
+end_color = "#b48cff"
+track = "#222734"
+
+[[element]]
+type = "text"
+text = "vertical"
+at = [250, 30]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "two_way_bar"
+start_sensor = "cpu/load/total"
+end_sensor = "gpu0/load/total"
+at = [250, 40]
+size = [18, 78]
+gap = 4
+radius = 3
+start_color = "#46a0ff"
+end_color = "#ffa046"
+track = "#222734"
+direction = "vertical"

@@ -1,0 +1,9 @@
+name = "Line"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "line"
+at = [20, 20]
+size = [280, 2]
+color = "#828ca0"

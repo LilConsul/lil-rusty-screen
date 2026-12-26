@@ -1,0 +1,37 @@
+name = "Bar: trail"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "text"
+text = "After a rise from 30 to 72 %"
+at = [20, 30]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/total"
+at = [20, 40]
+size = [280, 18]
+color = "#46a0ff"
+track = "#222734"
+trail = "both"
+
+[[element]]
+type = "text"
+text = "After a fall from 80 to 45 %"
+at = [20, 86]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "bar"
+sensor = "gpu0/load/total"
+at = [20, 96]
+size = [280, 18]
+color = "#46a0ff"
+track = "#222734"
+trail = "both"

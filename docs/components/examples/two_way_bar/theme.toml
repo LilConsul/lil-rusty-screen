@@ -1,0 +1,15 @@
+name = "Two way bar"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "two_way_bar"
+start_sensor = "cpu/load/total"
+end_sensor = "gpu0/load/total"
+at = [20, 20]
+size = [280, 18]
+gap = 6
+radius = 3
+start_color = "#46a0ff"
+end_color = "#ffa046"
+track = "#222734"

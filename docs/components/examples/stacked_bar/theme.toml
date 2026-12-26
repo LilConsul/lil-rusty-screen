@@ -1,0 +1,16 @@
+name = "Stacked bar"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "stacked_bar"
+parts = [
+    { sensor = "memory/used", color = "#46a0ff" },
+    { sensor = "memory/cache", color = "#3ecf8e" },
+]
+total = "memory/total"
+at = [20, 20]
+size = [280, 18]
+gap = 2
+radius = 4
+track = "#222734"

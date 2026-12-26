@@ -1,0 +1,51 @@
+name = "Ellipse: looks"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "ellipse"
+at = [20, 20]
+size = [70, 70]
+color = "#3ecf8e"
+
+[[element]]
+type = "text"
+text = "Circle"
+at = [55, 112]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "ellipse"
+at = [120, 20]
+size = [70, 70]
+color = "#222734"
+border = "#46a0ff"
+border_width = 4
+
+[[element]]
+type = "text"
+text = "border"
+at = [155, 112]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "ellipse"
+at = [215, 30]
+size = [90, 50]
+color = "#ffa046"
+rotation = 30
+
+[[element]]
+type = "text"
+text = "rotation = 30"
+at = [260, 112]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
