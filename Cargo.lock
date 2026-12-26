@@ -4079,6 +4079,7 @@ dependencies = [
 name = "lil-rusty-screen"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "lrs-control",
  "lrs-lcd",
  "lrs-sensors",
@@ -4165,6 +4166,7 @@ name = "lrs-editor"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "embed-resource",
  "gpui-kit",
  "image",
  "lrs-control",

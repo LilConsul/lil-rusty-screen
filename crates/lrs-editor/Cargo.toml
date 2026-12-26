@@ -45,5 +45,8 @@ windows-core.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 windows = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes"] }
 
+[build-dependencies]
+embed-resource.workspace = true
+
 [lints]
 workspace = true

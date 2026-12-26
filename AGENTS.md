@@ -73,6 +73,7 @@ running, so it changes what the display shows. Give it the same `--data`.
   `src/screen/pointer.rs` and drawn in `src/system/pointers/drawing.rs`; a view asks for it through
   `src/ui/pointers.rs` while it is painted. Distances and corners come only from `src/ui/style.rs`
   (`space::S`, `round::S`); a test finds others.
+- `assets/`: the icon, and `program.rs`, with which the build scripts put the icon, name and version into the programs.
 - `themes/`: one folder per theme, each with a `theme.toml`. Editors that people already have show what is on `main` here,
   so a merged theme is published at once. Only `default` is built into the programs.
 - `docs/components/`: a page for each element kind, a gallery, and the themes behind the screenshots.

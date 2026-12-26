@@ -122,7 +122,16 @@ fn is_running() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
+
     use super::*;
+
+    #[test]
+    fn the_icon_loads() {
+        let icon = tray::load_icon().unwrap();
+        // SAFETY: nobody else uses the icon.
+        unsafe { DestroyIcon(icon) }.unwrap();
+    }
 
     #[test]
     fn arguments() {
