@@ -1,6 +1,10 @@
 name = "Crimson Hour"
 size = [320, 480]
 background = "background.png"
+author = "LilConsul"
+description = "A rainy red night over the city, with all CPU threads and a carousel"
+credits = "The pictures were drawn for this theme"
+version = "1.0"
 
 # Replace hero.png with your own 320x200 PNG to change the picture.
 # `net:adapter`, `disk:system` and `disk:data` are placeholders: put the ids of your devices there.

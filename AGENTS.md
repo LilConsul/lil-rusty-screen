@@ -57,9 +57,10 @@ running, so it changes what the display shows. Give it the same `--data`.
     what keys and buttons do, `catalog.rs` what can be added.
   - `screen/`: work with the pointer on the display's screen: zoom (`view.rs`), handles
     (`geometry.rs`), drags (`gesture.rs`) and the picture (`picture.rs`).
-  - `storage/`: themes, pictures and `config.toml` on the disk.
+  - `storage/`: themes, pictures and `config.toml` on the disk, and themes on GitHub (`gallery.rs`).
   - `monitor/`: the connection to the monitor (`link.rs`) and what the user reads about it (`label.rs`).
-  - `system/`: what comes from Windows: fonts, pointers, the recycle bin, starting with Windows.
+  - `system/`: what comes from Windows: fonts, pointers, the recycle bin, starting with Windows,
+    downloads (`web.rs`).
   - `ui/`: the views: `window.rs`, the parts of the editor in `panels/`, the other pages in `pages/`,
     the fields in `controls/`, and `state.rs`, which they share. The other folders hold the logic and
     work without a window.
@@ -72,7 +73,8 @@ running, so it changes what the display shows. Give it the same `--data`.
   `src/screen/pointer.rs` and drawn in `src/system/pointers/drawing.rs`; a view asks for it through
   `src/ui/pointers.rs` while it is painted. Distances and corners come only from `src/ui/style.rs`
   (`space::S`, `round::S`); a test finds others.
-- `themes/`: one folder per theme, each with a `theme.toml`.
+- `themes/`: one folder per theme, each with a `theme.toml`. Editors that people already have show what is on `main` here,
+  so a merged theme is published at once. Only `default` is built into the programs.
 - `docs/components/`: a page for each element kind, a gallery, and the themes behind the screenshots.
   `crates/lrs-theme/tests/component_docs.rs` keeps them true to the code.
 - `docs/themes/`: a gallery of `themes/`, kept true by `crates/lrs-theme/tests/theme_docs.rs`. Its screenshots show made-up

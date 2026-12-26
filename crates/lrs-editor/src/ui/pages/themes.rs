@@ -18,16 +18,18 @@ use rust_i18n::t;
 use toml_edit::Value;
 
 use crate::screen::picture;
+use crate::storage::gallery::Gallery;
 use crate::storage::themes::{self, Stamp};
 use crate::ui::controls::{self, Built, Choice, Setting};
+use crate::ui::pages::gallery::{Changed, GalleryView, by_line};
 use crate::ui::state::State;
 use crate::ui::style::{ROW, round, space};
 
 /// How often to look for changed themes.
 const LOOK: Duration = Duration::from_secs(1);
-const CARD_WIDTH: Pixels = px(260.0);
+pub const CARD_WIDTH: Pixels = px(260.0);
 /// Of the place for a picture, upright or on its side.
-const PICTURE_HEIGHT: Pixels = px(200.0);
+pub const PICTURE_HEIGHT: Pixels = px(200.0);
 const FORM_WIDTH: Pixels = px(420.0);
 const LABEL_WIDTH: Pixels = px(90.0);
 const UPRIGHT: &str = "upright";
@@ -44,6 +46,8 @@ pub struct ThemesPage {
     cards: Vec<Card>,
     form: Option<Form>,
     renaming: Option<Renaming>,
+    gallery: Entity<GalleryView>,
+    _added: Option<Subscription>,
     /// Looks at the disk as long as the page is shown.
     watching: Option<Task<()>>,
     _changes: Subscription,
@@ -61,6 +65,8 @@ struct Card {
 struct Content {
     name: SharedString,
     size: Size,
+    /// The version and the author.
+    by_line: Option<SharedString>,
     image: Option<Arc<RenderImage>>,
 }
 
@@ -97,6 +103,8 @@ impl ThemesPage {
     pub fn new(state: Entity<State>, cx: &mut Context<Self>) -> Self {
         Self {
             _changes: cx.observe(&state, |_, _, cx| cx.notify()),
+            gallery: cx.new(|cx| GalleryView::new(state.clone(), cx)),
+            _added: None,
             state,
             cards: Vec::new(),
             form: None,
@@ -105,8 +113,25 @@ impl ThemesPage {
         }
     }
 
-    /// Looks at the themes now, and again until `hide`.
+    /// Shows the themes on GitHub too.
+    pub fn set_gallery(&mut self, gallery: Gallery, window: &mut Window, cx: &mut Context<Self>) {
+        self.gallery.update(cx, |view, _| view.set_gallery(gallery));
+        let added = cx.subscribe_in(&self.gallery, window, |this, _, Changed, window, cx| {
+            if this.watching.is_some() {
+                this.look(window, cx);
+            }
+        });
+        self._added = Some(added);
+    }
+
     pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.gallery
+            .update(cx, |gallery, cx| gallery.show(window, cx));
+        self.look(window, cx);
+    }
+
+    /// Looks at the themes now, and again until `hide`.
+    fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let watching = cx.spawn_in(window, async move |this, cx| {
             loop {
                 let paths = this.read_with(cx, |this, cx| this.state.read(cx).paths().cloned());
@@ -181,6 +206,7 @@ impl ThemesPage {
             Ok(Content {
                 name: drawn.name.into(),
                 size: drawn.size,
+                by_line: by_line(&drawn.about).map(SharedString::from),
                 image: image.map(Arc::new),
             })
         });
@@ -495,6 +521,13 @@ impl ThemesPage {
             let Size { width, height } = content.size;
             format!("{width} × {height}")
         });
+        let by_line = content.and_then(|content| content.by_line.clone());
+        let by_line = by_line.map(|text| {
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(text)
+        });
         let mark = |part: &str, text: String, color| {
             div()
                 .id(id(part))
@@ -542,6 +575,7 @@ impl ThemesPage {
             .bg(theme.sidebar)
             .child(picture)
             .child(self.title(card, cx))
+            .children(by_line)
             .child(marks)
             .child(self.actions(card, is_active, cx))
     }
@@ -703,6 +737,7 @@ impl Render for ThemesPage {
             )
             .children(form)
             .child(div().flex().flex_wrap().gap(space::L).children(cards))
+            .child(self.gallery.clone())
     }
 }
 

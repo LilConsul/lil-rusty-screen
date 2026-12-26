@@ -2,10 +2,10 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The editor shows the themes of the GitHub repository and adds one with a click.
+**Goal:** The editor shows the themes of GitHub repositories, adds them with a click and offers new versions.
 
-**Architecture:** `themes/index.json`, written by `just docs`, lists the files of each theme. `storage/gallery.rs` reads and
-checks it and adds a theme; `system/web.rs` downloads; a view of its own draws the cards below the user's themes.
+**Architecture:** `storage/gallery.rs` lists the themes of a repository, keeps downloads in `%TEMP%`, and adds and updates
+themes; `system/web.rs` downloads; a view of its own draws the cards below the user's themes.
 
 **Tech Stack:** Rust, GPUI, WinHTTP and CNG through the `windows` crate, `serde_json`.
 
@@ -16,54 +16,54 @@ checks it and adds a theme; `system/web.rs` downloads; a view of its own draws t
 - No new crates; versions stay in the root `Cargo.toml`. Every `unsafe` has a `// SAFETY:` comment.
 - Texts go through `t!` with a key in `locales/en.yml`; distances and corners come from `ui/style.rs`.
 - Tests pass without a network. At most 64 files, 8 MB for a file, 32 MB for a theme.
-- The user's files are never replaced.
+- A file that the user has changed is never replaced.
 
 ## Review Focus
 
-- A path in the list that leaves the folder (`../x`, `C:\x`, `con.png`): the theme is refused. Task 2.
-- A changed file that does not match the list yet: nothing is added, and the text says to try again later. Task 2.
-- A theme for a newer program: nothing is added, and the text says why. Task 2.
-- No network, or a page of a hotel network instead of the list: a text and *Try again*, never a panic. Tasks 1 to 3.
-- The page is left while a theme is being added: it is added whole or not at all. Task 3.
+- A path that leaves the folder (`../x`, `C:/x`, `con.png`) is not taken. Task 2.
+- A file that changes on GitHub while it is read: nothing is added, and the text says to try again. Task 2.
+- The user changes a theme after the card offered *Update*: their file stays. Task 3.
+- No network, a private repository, or the limit of GitHub: a text and *Refresh*, never a panic. Tasks 2 and 4.
+- A repository in `config.toml` that is no `owner/name`: it is ignored, and the rest works. Task 4.
 
-### Task 1: Downloads
+### Task 1: About a theme
 
-**Files:** create `crates/lrs-editor/src/system/web.rs`; modify `system/mod.rs`, `crates/lrs-editor/Cargo.toml`
+**Files:** `crates/lrs-theme/src/theme.rs`, `crates/lrs-editor/src/ui/panels/properties.rs`,
+`crates/lrs-editor/src/theme/document.rs`, `themes/*/theme.toml`, `docs/components/common.md`
 
-**Produces:** `web::get(url: &str, limit: usize) -> Result<Vec<u8>, String>`, `web::sha256(bytes: &[u8]) -> String`
+**Produces:** `Theme::about: About { author, description, credits, version: Option<String> }`
 
-- [ ] Tests with a local `TcpListener`: a body arrives whole; status 404 is an error with the number; more than `limit`
-  bytes is an error; a closed port is an error; `sha256(b"abc")` is `ba7816bf…15ad`.
-- [ ] Implement with WinHTTP: system proxy, 10 s to connect, 15 s to receive, TLS for `https`.
+- [ ] Tests: all four are read; a number as `version` is an error with its line; an empty field removes its key.
 
-### Task 2: The list and adding a theme
+### Task 2: Themes of a repository
 
-**Files:** create `crates/lrs-editor/src/storage/gallery.rs`, `themes/index.json`; modify `storage/mod.rs`,
-`storage/themes.rs` (`new_folder` becomes `pub(super)`), `justfile`
+**Files:** create `system/web.rs`, `storage/gallery.rs`
 
-**Produces:** `Index { format, themes: Vec<Entry> }`, `Entry { folder, name, size: [u16; 2], files: Vec<File> }`,
-`File { path, bytes, sha256 }`; `Gallery::new(base, fetch)`, `list() -> Result<Vec<Entry>, String>`,
-`picture(&Entry) -> Result<Vec<u8>, String>`, `add(&Paths, &Entry) -> Result<String, String>`
+**Produces:** `web::get(url, limit) -> Result<Vec<u8>, web::Problem>`, `web::git_hash(&[u8]) -> String`,
+`Repository::parse(&str) -> Option<Repository>`, `Gallery::list(&Repository) -> Result<Vec<Listed>, String>`,
+`Gallery::download(&Listed) -> Result<PathBuf, String>`
 
-- [ ] Tests: a theme is added with all files; again gets the folder with `-2`; a wrong hash, a failed download and an
-  unknown element leave no folder; each bad path is refused; HTML instead of JSON is an error.
-- [ ] Implement. Test `index_is_up_to_date` and ignored test `write_index`, which `just docs` runs. Text files are hashed
-  with LF, as GitHub serves them.
+- [ ] Tests: names and kinds of files, a wrong hash, a second download without the network, other texts than JSON.
 
-### Task 3: The page
+### Task 3: Adding and updating
 
-**Files:** create `crates/lrs-editor/src/ui/pages/gallery.rs`; modify `ui/pages/mod.rs`, `ui/pages/themes.rs`,
-`ui/mod.rs`, `lib.rs` (`--themes`, debug builds only), `screen/picture.rs`, `locales/en.yml`
+**Files:** `storage/gallery.rs`, `storage/themes.rs`
 
-**Produces:** `GalleryView::new(state, cx)`, `set_source(Gallery)`, `show(window, cx)`, `set_folders(Vec<String>, cx)`
+**Produces:** `installed(&Paths) -> Vec<Installed>`, `Listed::step(&[Installed]) -> Step`
+(`Add`, `Added`, `Update(folder)`, `AddNewVersion`), `Gallery::add(&Paths, &Listed) -> Result<String, String>`,
+`Gallery::update(&Paths, &Listed, folder) -> Result<(), String>`
 
-- [ ] Tests: cards appear and *Add* makes a card above; an added theme says so; a failed list shows *Try again*, which
-  works; a failed theme gives a notice; nothing is asked before the page is opened.
-- [ ] Implement.
+- [ ] Tests: each step; an update removes files that are gone; a changed theme is not replaced; a copy has no origin.
 
-### Task 4: Documentation and the whole
+### Task 4: The page
 
-**Files:** `docs/themes/README.md`, `AGENTS.md`
+**Files:** create `ui/pages/gallery.rs`; modify `ui/pages/themes.rs`, `ui/pages/mod.rs`, `ui/mod.rs`, `storage/settings.rs`,
+`locales/en.yml`
 
-- [ ] *Use a theme* and *Add a theme* describe the gallery. `just docs`, then `just check`.
-- [ ] Start the editor with `--data target/data --fake --themes http://127.0.0.1:<port>` and add a theme.
+- [ ] Tests: cards appear and *Add* makes a theme; a failed list can be asked again; another repository is added, kept in
+  `config.toml` and removed; nothing is asked before the page is opened.
+
+### Task 5: Documentation and the whole
+
+- [ ] `docs/themes/README.md` and `AGENTS.md`. `just docs`, `just check`.
+- [ ] Start the editor with `--data target/data --fake` and add a theme from the real repository.

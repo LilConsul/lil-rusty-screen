@@ -3,6 +3,8 @@
 use lrs_theme::{Control, ElementKind, Property, Role, Template};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, RawString, Table, TableLike, Value};
 
+/// What a theme may say about itself.
+pub const ABOUT: [&str; 4] = ["author", "description", "credits", "version"];
 const ELEMENTS: &str = "element";
 const MARK: char = '\u{feff}';
 /// How far a copy is from its original.
@@ -114,12 +116,17 @@ impl Document {
         }
     }
 
-    /// `name`, `size` or `background`.
+    /// A key above the elements.
     pub fn head(&self, key: &str) -> Option<Value> {
         self.toml.get(key)?.as_value().map(plain)
     }
 
+    /// Without a text, a key of [`ABOUT`] goes away.
     pub fn set_head(&mut self, key: &str, value: Value) {
+        if ABOUT.contains(&key) && value.as_str() == Some("") {
+            self.toml.as_table_mut().remove(key);
+            return;
+        }
         if self.head(key).is_none_or(|old| !is_same(&old, &value)) {
             put(self.toml.as_table_mut(), key, value);
         }

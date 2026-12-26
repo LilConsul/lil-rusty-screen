@@ -8,6 +8,7 @@ use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
 use crate::i18n;
 use crate::storage::files;
+use crate::storage::gallery::Repository;
 use crate::theme::document::Form;
 
 pub struct Settings {
@@ -20,6 +21,7 @@ pub struct Settings {
 struct Content {
     config: Config,
     language: Option<String>,
+    repositories: Vec<Repository>,
 }
 
 impl Settings {
@@ -30,6 +32,7 @@ impl Settings {
             content: Content {
                 config: Config::default(),
                 language: None,
+                repositories: Vec::new(),
             },
             problem: None,
         };
@@ -47,6 +50,11 @@ impl Settings {
         let wanted = self.content.language.as_ref();
         let language = languages.find(|language| Some(language) == wanted);
         language.unwrap_or_else(|| i18n::ENGLISH.to_owned())
+    }
+
+    /// Where the user gets themes besides our own ones.
+    pub fn repositories(&self) -> &[Repository] {
+        &self.content.repositories
     }
 
     /// Why the file could not be read the last time.
@@ -106,11 +114,17 @@ impl Settings {
         let (_, unmarked) = Form::split(text);
         // It is TOML, or there would be no config.
         let document: DocumentMut = unmarked.parse().unwrap_or_default();
-        let language = document
-            .get("editor")
-            .and_then(|editor| editor.get("language"));
-        let language = language.and_then(Item::as_str).map(str::to_owned);
-        Ok(Content { config, language })
+        let editor = |key| document.get("editor").and_then(|editor| editor.get(key));
+        let language = editor("language").and_then(Item::as_str).map(str::to_owned);
+        let repositories = editor("repositories").and_then(Item::as_array);
+        let repositories = repositories.into_iter().flatten();
+        // What names no repository is left alone.
+        let repositories = repositories.filter_map(|name| Repository::parse(name.as_str()?));
+        Ok(Content {
+            config,
+            language,
+            repositories: repositories.collect(),
+        })
     }
 }
 

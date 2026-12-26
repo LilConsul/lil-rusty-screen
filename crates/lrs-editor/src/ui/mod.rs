@@ -19,6 +19,7 @@ use rust_i18n::t;
 
 use crate::Options;
 use crate::monitor::link::Target;
+use crate::storage::gallery::Gallery;
 use crate::storage::settings::Settings;
 use crate::system::autostart::Autostart;
 use style::round;
@@ -114,6 +115,10 @@ pub fn open(options: Options, asked_to_show: Receiver<()>, cx: &mut App) {
         let settings = view.read(cx).settings().clone();
         let autostart = Autostart::of(&options.paths);
         settings.update(cx, |settings, _| settings.set_autostart(autostart));
+        let themes = view.read(cx).themes().clone();
+        themes.update(cx, |themes, cx| {
+            themes.set_gallery(Gallery::of_github(), window, cx);
+        });
         let state = view.read(cx).state().clone();
         state.update(cx, |state, cx| {
             state.use_files(options.paths.clone());

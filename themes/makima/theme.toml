@@ -1,8 +1,13 @@
 name = "Makima"
 size = [320, 480]
 background = "background.png"
+author = "LilConsul"
+description = "Makima behind see-through cards, with all CPU threads and a carousel"
+credits = "Picture: fan work by 綺月さい, pixiv.net/en/artworks/103723519. Makima is from Chainsaw Man by Tatsuki Fujimoto."
+version = "1.0"
 
 # background.png is the picture behind the cards. Its credit is in CREDITS.md and in the text below.
+# `net:adapter`, `disk:system` and `disk:data` are placeholders: put the ids of your devices there.
 
 [[element]]
 type = "rectangle"
@@ -421,7 +426,7 @@ color = "#ffeee6"
 
 [[element]]
 type = "text"
-text = "{disk:0025-38d2-41a0-2d11/temp}"
+text = "{disk:system/temp}"
 at = [147, 355]
 align = "right"
 font = "bahnschrift.ttf"
@@ -456,7 +461,7 @@ color = "#ffeee6"
 
 [[element]]
 type = "text"
-text = "{disk:0000-0000-0000-0000-0026-b768-6659-0445/temp}"
+text = "{disk:data/temp}"
 at = [147, 382]
 align = "right"
 font = "bahnschrift.ttf"
@@ -482,7 +487,7 @@ color = "#f0c0ba"
 
 [[element]]
 type = "text"
-text = "{net:3cfbb812-c54f-4544-9ccb-2b6c3cfb663e/down}"
+text = "{net:adapter/down}"
 at = [304, 355]
 align = "right"
 font = "bahnschrift.ttf"
@@ -500,7 +505,7 @@ color = "#f0c0ba"
 
 [[element]]
 type = "text"
-text = "{net:3cfbb812-c54f-4544-9ccb-2b6c3cfb663e/up}"
+text = "{net:adapter/up}"
 at = [304, 376]
 align = "right"
 font = "bahnschrift.ttf"
@@ -509,8 +514,8 @@ color = "#ffeee6"
 
 [[element]]
 type = "two_way_bar"
-start_sensor = "net:3cfbb812-c54f-4544-9ccb-2b6c3cfb663e/down"
-end_sensor = "net:3cfbb812-c54f-4544-9ccb-2b6c3cfb663e/up"
+start_sensor = "net:adapter/down"
+end_sensor = "net:adapter/up"
 at = [173, 384]
 size = [131, 6]
 gap = 2
@@ -698,7 +703,7 @@ color = "#f0c0ba"
 
 [[element.page.element]]
 type = "text"
-text = "C  {disk:0025-38d2-41a0-2d11/active|0}%"
+text = "C  {disk:system/active|0}%"
 at = [10, 35]
 align = "left"
 font = "bahnschrift.ttf"
@@ -707,7 +712,7 @@ color = "#ffeee6"
 
 [[element.page.element]]
 type = "text"
-text = "{disk:0025-38d2-41a0-2d11/read}"
+text = "{disk:system/read}"
 at = [206, 35]
 align = "right"
 font = "bahnschrift.ttf"
@@ -716,7 +721,7 @@ color = "#ffeee6"
 
 [[element.page.element]]
 type = "text"
-text = "{disk:0025-38d2-41a0-2d11/write}"
+text = "{disk:system/write}"
 at = [298, 35]
 align = "right"
 font = "bahnschrift.ttf"
@@ -725,7 +730,7 @@ color = "#ffeee6"
 
 [[element.page.element]]
 type = "text"
-text = "D  {disk:0000-0000-0000-0000-0026-b768-6659-0445/active|0}%"
+text = "D  {disk:data/active|0}%"
 at = [10, 53]
 align = "left"
 font = "bahnschrift.ttf"
@@ -734,7 +739,7 @@ color = "#ffeee6"
 
 [[element.page.element]]
 type = "text"
-text = "{disk:0000-0000-0000-0000-0026-b768-6659-0445/read}"
+text = "{disk:data/read}"
 at = [206, 53]
 align = "right"
 font = "bahnschrift.ttf"
@@ -743,7 +748,7 @@ color = "#ffeee6"
 
 [[element.page.element]]
 type = "text"
-text = "{disk:0000-0000-0000-0000-0026-b768-6659-0445/write}"
+text = "{disk:data/write}"
 at = [298, 53]
 align = "right"
 font = "bahnschrift.ttf"
@@ -763,7 +768,7 @@ color = "#ffb066"
 
 [[element.page.element]]
 type = "text"
-text = "{net:3cfbb812-c54f-4544-9ccb-2b6c3cfb663e/ip/v4}"
+text = "{net:adapter/ip/v4}"
 at = [298, 17]
 align = "right"
 font = "bahnschrift.ttf"
@@ -790,7 +795,7 @@ color = "#f0c0ba"
 
 [[element.page.element]]
 type = "text"
-text = "Net {net:3cfbb812-c54f-4544-9ccb-2b6c3cfb663e/received} in"
+text = "Net {net:adapter/received} in"
 at = [10, 53]
 align = "left"
 font = "bahnschrift.ttf"
@@ -799,7 +804,7 @@ color = "#ffeee6"
 
 [[element.page.element]]
 type = "text"
-text = "{net:3cfbb812-c54f-4544-9ccb-2b6c3cfb663e/sent} out"
+text = "{net:adapter/sent} out"
 at = [298, 53]
 align = "right"
 font = "bahnschrift.ttf"

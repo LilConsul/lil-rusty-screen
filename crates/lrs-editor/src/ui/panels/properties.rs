@@ -19,6 +19,7 @@ use crate::i18n::name;
 use crate::screen::gesture::turn_to;
 use crate::storage::images::Fit;
 use crate::theme::catalog::{is_number, other_kinds};
+use crate::theme::document::ABOUT;
 use crate::theme::editing::{Editing, Run};
 use crate::theme::edits::Restack;
 use crate::ui::controls::{self, Built, Field, OnChange, Setting};
@@ -32,8 +33,20 @@ const NAME: Property = head("name", "Name", Control::Template);
 const BACKGROUND: Property = head("background", "Background", Control::Color);
 /// Of the same key: a background is a color or a picture.
 const PICTURE: Property = head("background", "Picture", Control::Image);
-/// Of the theme itself. Its name has no sensors, so it gets a plain field.
-static HEAD: [&Property; 3] = [&NAME, &BACKGROUND, &PICTURE];
+const AUTHOR: Property = head("author", "Author", Control::Template);
+const DESCRIPTION: Property = head("description", "Description", Control::Template);
+const CREDITS: Property = head("credits", "Credits", Control::Template);
+const VERSION: Property = head("version", "Version", Control::Template);
+/// Of the theme itself. Its texts have no sensors, so they get plain fields.
+static HEAD: [&Property; 7] = [
+    &NAME,
+    &BACKGROUND,
+    &PICTURE,
+    &AUTHOR,
+    &DESCRIPTION,
+    &CREDITS,
+    &VERSION,
+];
 
 const fn head(key: &'static str, name: &'static str, control: Control) -> Property {
     Property {
@@ -94,7 +107,12 @@ impl Properties {
         let values: Vec<_> = match subject {
             Subject::Theme => HEAD
                 .iter()
-                .filter_map(|&property| Some((property, editing.document().head(property.key)?)))
+                .filter_map(|&property| {
+                    let value = editing.document().head(property.key);
+                    let is_optional = ABOUT.contains(&property.key);
+                    let missing = is_optional.then(|| "".into());
+                    Some((property, value.or(missing)?))
+                })
                 .collect(),
             Subject::Element { index, .. } => editing
                 .document()
@@ -716,6 +734,19 @@ mod tests {
             .replace("\"Test\"", "\"{Mine\"")
             .replace("#000000", "#010203");
         assert_eq!(rig.text(cx), expected);
+    }
+
+    #[gpui_kit::test]
+    async fn a_theme_says_who_made_it(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        assert_eq!(value(&rig, "author", cx), "");
+        fill(&rig, "author", "Me", cx);
+        let line = "background = \"#000000\"\n";
+        let expected = theme_text(BOX).replace(line, &format!("{line}author = \"Me\"\n"));
+        assert_eq!(rig.text(cx), expected);
+        fill(&rig, "author", "", cx);
+        rig.act(cx, |_, window, cx| window.press("delete", cx));
+        assert_eq!(rig.text(cx), theme_text(BOX));
     }
 
     #[gpui_kit::test]

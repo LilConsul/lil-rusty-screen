@@ -1,6 +1,9 @@
 name = "Default"
 size = [320, 480]
 background = "#0c0e14"
+author = "LilConsul"
+description = "Load, temperatures and clocks at a glance"
+version = "1.0"
 
 [[element]]
 type = "text"

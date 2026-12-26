@@ -26,8 +26,8 @@ I think it is for owners of these displays who are not developers.
 - The console tool is not in the release. It stays for developers.
 - A code signature, winget, ARM, and a program for all users of a PC.
 - Updates without a click.
-- Updates of themes that the user has added. A second copy can be added beside the first.
-- Adding a theme from a file or from another repository.
+- Adding a theme from a file, private repositories, and other sites than GitHub.
+- Updates of themes without a click, and merging a new version with the user's changes.
 
 ## Anti-goals
 
@@ -98,24 +98,40 @@ One folder with the two programs and `LICENSE`. The editor tells the versions ap
 
 ## Themes
 
+**About a theme.** `theme.toml` may have `author`, `description`, `credits` and `version`, all texts and all optional. The
+editor has fields for them when no element is selected, and shows them on the cards. They come before 0.1.0, because
+the loader refuses fields it does not know.
+
+**The gallery.**
+
 - Only `default` is built into the programs, as today. Without a connection there is only this one.
-- The page *Themes* gets the part *More themes*: a card for each theme of the repository, with its screenshot, name and
-  size, and the button *Add*. A theme whose folder is already there says *Added*, and the button *Add again* makes a copy
-  with a number. The user's files are never replaced.
-- `themes/index.json` lists the themes: folder, name, size, and the path, length and SHA-256 of each file. `just docs`
-  writes it, and a test fails when it is out of date. The screenshots are those in `docs/themes/images`.
-- The editor reads both from the branch `main` through `raw.githubusercontent.com`. So a merged pull request is enough to
-  publish a theme. GitHub keeps files for about five minutes, and until then a changed theme may not match the list; the
-  editor then asks to try again later.
-- It asks GitHub when the page *Themes* is opened for the first time, not at the start of the program. Without a
-  connection it says so and offers *Try again*.
-- **(call)** The list has no lowest version of the program. The editor loads a downloaded theme before it adds it, and
-  the loader refuses elements and fields it does not know. So nobody has to keep a version up to date by hand.
-- What comes from the network is checked: names of files that stay inside the folder, only pictures, fonts and text, at
-  most 64 files, 8 MB for a file and 32 MB for a theme.
+- The page *Themes* gets the part *More themes* with the themes of this repository. The user can add other repositories
+  on GitHub, as `owner/name` or as the address of the page. They are in `config.toml` as `editor.repositories`.
+- A repository needs nothing but folders `themes/<theme>/theme.toml`. No list has to be written, so a merged pull request
+  is enough to publish a theme. The first idea was a generated `themes/index.json`; every author would have needed our
+  tools for it.
+- The editor asks `api.github.com` once for the names, sizes and Git hashes of all files, and gets the files from
+  `raw.githubusercontent.com`. It draws each theme itself, with the values of this PC. GitHub allows 60 such questions an
+  hour, so it asks when the page is opened for the first time and after *Refresh*, not all the time.
+- Downloaded themes stay in `%TEMP%`, and are downloaded again only when their hashes change.
+- A theme for a newer program is shown with the reason why it does not load, and cannot be added.
+
+**Staying in step with GitHub.**
+
+- An added theme gets the file `origin.json`: the repository, the folder and the hashes of its files. A copy made with
+  *Duplicate* does not get it: that is the user's own theme.
+- When GitHub has other files than `origin.json` says, the card offers a new version, with its number if there is one.
+  The hashes decide, so a forgotten `version` does no harm.
+- *Update* replaces the files only if the user has not changed them. Otherwise the new version is added as a second
+  theme, and the user's stays as it is. Most people change a theme, at least to pick their disks.
+
+**Themes of strangers.** A theme is text, pictures and fonts; nothing in it runs. The loader already refuses files outside
+the folder of the theme and very large pictures. The gallery takes only files with harmless names and kinds, at most 64
+files, 8 MB for a file and 32 MB for a theme, and compares each with its Git hash.
+
 - *Crimson Hour* shows `--` for disks and the network until the user picks their own; the README says so.
-- **(call)** *Makima* is not included. Its `CREDITS.md` says that the picture comes from a wallpaper site and that the
-  artist is not known, so there is no permission to distribute it.
+- The owner has added *Makima* to the repository, with a credit for the artist of the picture. Whether the artist allows
+  it to be shared is not written there.
 
 ## Icon
 
@@ -153,9 +169,10 @@ The README has, in this order:
 
 ## How it is checked
 
-- Tests without the network: versions, answers from GitHub, a wrong hash or size, a broken download, the list of themes,
+- Tests without the network: versions, answers from GitHub, a wrong hash or size, a broken download, themes that are added and updated,
   `--stop` with and without a monitor.
-- Debug builds take `--updates <address>` and `--themes <address>`, so that both downloads are tried with a local server before anything is public.
+- Debug builds take `--updates <address>`, so that the whole way from the button to the new version is tried with a local
+  server before anything is public. The gallery is tried with the real repository, which already has themes.
 - By hand, with `--data` and `--fake`: install, update over it with the monitor running, uninstall. The owner's settings
   and themes are compared before and after. The display's port needs the owner's word.
 - A clean Windows: Windows Sandbox if the owner has it on; otherwise the list of DLLs that the programs need.

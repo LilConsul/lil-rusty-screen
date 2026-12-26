@@ -4,13 +4,17 @@
 
 ## A theme
 
-A theme is a folder with a `theme.toml`, its pictures and its fonts. The file starts with three settings, and then each
+A theme is a folder with a `theme.toml`, its pictures and its fonts. The file starts with settings of the theme, and then each
 `[[element]]` is one component:
 
 ```toml
 name = "My theme"
 size = [320, 480]        # [480, 320] for a display on its side
 background = "#0c0e14"   # or a picture as large as `size`: "background.png"
+author = "You"           # this and what follows may be left out
+description = "What it looks like and shows"
+credits = "Picture: name, address, license"
+version = "1.0"
 
 [[element]]
 type = "text"
@@ -27,6 +31,8 @@ at = [20, 80]
 size = [280, 18]
 color = "#46a0ff"
 ```
+
+`author`, `description`, `credits` and `version` are texts for people. The editor shows them on the page *Themes*.
 
 `type` says which component it is. The other parameters are on its page; those without a default are required. A mistake
 is reported with its line, and an unknown parameter is a mistake too.

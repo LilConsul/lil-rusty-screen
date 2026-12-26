@@ -394,7 +394,6 @@ impl EditorWindow {
         &self.settings
     }
 
-    #[cfg(test)]
     pub fn themes(&self) -> &Entity<ThemesPage> {
         &self.themes
     }
