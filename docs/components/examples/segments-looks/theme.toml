@@ -1,0 +1,75 @@
+name = "Segments: looks"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "text"
+text = "last = \"partial\""
+at = [20, 30]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "segments"
+sensor = "cpu/load/total"
+at = [20, 40]
+color = "#46a0ff"
+track = "#222734"
+size = [280, 18]
+last = "partial"
+
+[[element]]
+type = "text"
+text = "tilt = 20"
+at = [20, 84]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "segments"
+sensor = "cpu/load/total"
+at = [20, 94]
+color = "#3ecf8e"
+track = "#222734"
+size = [280, 18]
+count = 14
+tilt = 20
+
+[[element]]
+type = "text"
+text = "Dots: radius = 7"
+at = [20, 138]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "segments"
+sensor = "cpu/load/total"
+at = [20, 148]
+color = "#ffa046"
+track = "#222734"
+size = [266, 14]
+count = 14
+gap = 6
+radius = 7
+
+[[element]]
+type = "text"
+text = "count = 40, gap = 2"
+at = [20, 188]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "segments"
+sensor = "cpu/load/total"
+at = [20, 198]
+color = "#b48cff"
+track = "#222734"
+size = [280, 28]
+count = 40
+gap = 2

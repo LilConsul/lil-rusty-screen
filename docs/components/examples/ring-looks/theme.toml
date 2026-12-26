@@ -1,0 +1,64 @@
+name = "Ring: looks"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "ring"
+sensor = "cpu/load/total"
+at = [20, 20]
+diameter = 120
+thickness = 14
+color = "#46a0ff"
+track = "#222734"
+
+[[element]]
+type = "ring"
+sensor = "cpu/load/total"
+at = [170, 20]
+diameter = 130
+thickness = 10
+start = -135
+end = 135
+color = "#ffa046"
+track = "#222734"
+ticks = 10
+long_every = 5
+
+[[element]]
+type = "ring"
+sensor = "cpu/load/total"
+at = [20, 170]
+diameter = 280
+thickness = 24
+start = -90
+end = 90
+radius = 12
+color = "#3ecf8e"
+track = "#222734"
+
+[[element]]
+type = "text"
+text = "Full circle"
+at = [80, 84]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "text"
+text = "With ticks"
+at = [235, 90]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "text"
+text = "Half circle"
+at = [160, 300]
+align = "center"
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"

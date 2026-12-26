@@ -1,0 +1,70 @@
+name = "Bar: directions"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "text"
+text = "right"
+at = [20, 30]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/total"
+at = [20, 40]
+size = [130, 16]
+color = "#46a0ff"
+track = "#222734"
+
+[[element]]
+type = "text"
+text = "left"
+at = [20, 86]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/total"
+at = [20, 96]
+size = [130, 16]
+color = "#46a0ff"
+track = "#222734"
+direction = "left"
+
+[[element]]
+type = "text"
+text = "up"
+at = [190, 30]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/total"
+at = [190, 40]
+size = [16, 72]
+color = "#46a0ff"
+track = "#222734"
+direction = "up"
+
+[[element]]
+type = "text"
+text = "down"
+at = [240, 30]
+font = "segoeui.ttf"
+font_size = 14
+color = "#828ca0"
+
+[[element]]
+type = "bar"
+sensor = "cpu/load/total"
+at = [240, 40]
+size = [16, 72]
+color = "#46a0ff"
+track = "#222734"
+direction = "down"

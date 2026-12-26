@@ -1,0 +1,9 @@
+name = "Triangle"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "triangle"
+at = [20, 20]
+size = [100, 86]
+color = "#46a0ff"

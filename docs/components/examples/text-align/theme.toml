@@ -1,0 +1,36 @@
+name = "Text: align"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "line"
+at = [159, 20]
+size = [2, 130]
+color = "#222734"
+
+[[element]]
+type = "text"
+text = "align = \"left\""
+at = [160, 44]
+align = "left"
+font = "segoeuib.ttf"
+font_size = 22
+color = "#ebeef5"
+
+[[element]]
+type = "text"
+text = "align = \"center\""
+at = [160, 90]
+align = "center"
+font = "segoeuib.ttf"
+font_size = 22
+color = "#46a0ff"
+
+[[element]]
+type = "text"
+text = "align = \"right\""
+at = [160, 136]
+align = "right"
+font = "segoeuib.ttf"
+font_size = 22
+color = "#3ecf8e"

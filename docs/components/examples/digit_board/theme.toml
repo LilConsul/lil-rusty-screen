@@ -1,0 +1,11 @@
+name = "Digit board"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "digit_board"
+text = "{cpu/load/total|0}"
+at = [20, 20]
+height = 80
+color = "#46a0ff"
+unlit = "#1b202c"

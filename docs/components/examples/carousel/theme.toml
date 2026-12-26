@@ -1,0 +1,71 @@
+name = "Carousel"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "rectangle"
+at = [20, 20]
+size = [240, 84]
+color = "#222734"
+radius = 12
+
+[[element]]
+type = "carousel"
+at = [20, 20]
+size = [240, 84]
+seconds = 5
+dot_track = "#46506a"
+
+[[element.page]]
+
+[[element.page.element]]
+type = "text"
+text = "CPU"
+at = [12, 34]
+font = "segoeuib.ttf"
+font_size = 22
+color = "#828ca0"
+
+[[element.page.element]]
+type = "text"
+text = "{cpu/load/total|0}%"
+at = [228, 34]
+align = "right"
+font = "segoeuib.ttf"
+font_size = 26
+color = "#ebeef5"
+
+[[element.page.element]]
+type = "bar"
+sensor = "cpu/load/total"
+at = [12, 48]
+size = [216, 14]
+color = "#46a0ff"
+track = "#0c0e14"
+
+[[element.page]]
+
+[[element.page.element]]
+type = "text"
+text = "GPU"
+at = [12, 34]
+font = "segoeuib.ttf"
+font_size = 22
+color = "#828ca0"
+
+[[element.page.element]]
+type = "text"
+text = "{gpu0/load/total|0}%"
+at = [228, 34]
+align = "right"
+font = "segoeuib.ttf"
+font_size = 26
+color = "#ebeef5"
+
+[[element.page.element]]
+type = "bar"
+sensor = "gpu0/load/total"
+at = [12, 48]
+size = [216, 14]
+color = "#3ecf8e"
+track = "#0c0e14"

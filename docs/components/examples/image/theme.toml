@@ -1,0 +1,8 @@
+name = "Image"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "image"
+path = "chip.png"
+at = [20, 20]

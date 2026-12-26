@@ -1,0 +1,11 @@
+name = "Text"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "text"
+text = "CPU {cpu/load/total|0}%"
+at = [20, 60]
+font = "segoeuib.ttf"
+font_size = 40
+color = "#ebeef5"

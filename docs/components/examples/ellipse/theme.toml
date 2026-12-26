@@ -1,0 +1,9 @@
+name = "Ellipse"
+size = [320, 480]
+background = "#0c0e14"
+
+[[element]]
+type = "ellipse"
+at = [20, 20]
+size = [140, 90]
+color = "#46a0ff"
