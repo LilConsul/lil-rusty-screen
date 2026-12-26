@@ -132,8 +132,11 @@ jobs:
         with:
           name: package
           path: package
-      # Makes the tag too, if there is none yet.
-      - run: gh release create "$TAG" package/* --target "$COMMIT" --title "$TAG" --generate-notes
+      # Without a tag, the release makes one. GitHub refuses that if main got another workflow file after
+      # $COMMIT, because this token may not change workflows. So merge none while a release is being built.
+      - run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then commit=(--verify-tag); else commit=(--target "$COMMIT"); fi
+          gh release create "$TAG" package/* "${commit[@]}" --title "$TAG" --generate-notes
         env:
           TAG: ${{ needs.version.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
