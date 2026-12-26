@@ -10,11 +10,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/LilConsul/lil-rusty-screen/releases/latest"><img src="https://img.shields.io/badge/Download%20for%20Windows-e5323e?style=for-the-badge" alt="Download for Windows"></a>
+  <a href="https://github.com/LilConsul/lil-rusty-screen/releases/latest"><img src="https://img.shields.io/badge/Download%20for%20Windows-2ea043?style=for-the-badge" alt="Download for Windows"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/LilConsul/lil-rusty-screen/releases/latest"><img src="https://img.shields.io/github/v/release/LilConsul/lil-rusty-screen?color=e5323e&label=release" alt="Latest release"></a>
+  <a href="https://github.com/LilConsul/lil-rusty-screen/releases/latest"><img src="https://img.shields.io/github/v/release/LilConsul/lil-rusty-screen?color=2ea043&label=release" alt="Latest release"></a>
   <a href="https://github.com/LilConsul/lil-rusty-screen/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4" alt="Windows 10 and 11">
 </p>
