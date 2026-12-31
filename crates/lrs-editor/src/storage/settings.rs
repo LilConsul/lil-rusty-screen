@@ -1,7 +1,7 @@
 //! Changes in `config.toml`.
 
 use std::path::PathBuf;
-use std::{fs, io};
+use std::{fmt, fs, io};
 
 use lrs_control::{Config, ConfigError, Paths};
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
@@ -10,6 +10,43 @@ use crate::i18n;
 use crate::storage::files;
 use crate::storage::gallery::Repository;
 use crate::theme::document::Form;
+
+/// The user's own themes; no repository is called so, because it has no slash.
+const MINE: &str = "mine";
+
+/// A part of the page *Themes*.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Part {
+    /// The themes of the user.
+    Mine,
+    Of(Repository),
+}
+
+impl Part {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            MINE => Some(Self::Mine),
+            _ => Repository::parse(text).map(Self::Of),
+        }
+    }
+
+    pub fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Mine, Self::Mine) => true,
+            (Self::Of(ours), Self::Of(theirs)) => ours.is(theirs),
+            _ => false,
+        }
+    }
+}
+
+impl fmt::Display for Part {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Mine => f.write_str(MINE),
+            Self::Of(repository) => repository.fmt(f),
+        }
+    }
+}
 
 pub struct Settings {
     file: PathBuf,
@@ -22,6 +59,7 @@ struct Content {
     config: Config,
     language: Option<String>,
     repositories: Vec<Repository>,
+    collapsed: Vec<Part>,
 }
 
 impl Settings {
@@ -33,6 +71,7 @@ impl Settings {
                 config: Config::default(),
                 language: None,
                 repositories: Vec::new(),
+                collapsed: Vec::new(),
             },
             problem: None,
         };
@@ -55,6 +94,11 @@ impl Settings {
     /// Where the user gets themes besides our own ones.
     pub fn repositories(&self) -> &[Repository] {
         &self.content.repositories
+    }
+
+    /// What the user has collapsed on the page *Themes*.
+    pub fn collapsed(&self) -> &[Part] {
+        &self.content.collapsed
     }
 
     /// Why the file could not be read the last time.
@@ -116,14 +160,18 @@ impl Settings {
         let document: DocumentMut = unmarked.parse().unwrap_or_default();
         let editor = |key| document.get("editor").and_then(|editor| editor.get(key));
         let language = editor("language").and_then(Item::as_str).map(str::to_owned);
-        let repositories = editor("repositories").and_then(Item::as_array);
-        let repositories = repositories.into_iter().flatten();
         // What names no repository is left alone.
-        let repositories = repositories.filter_map(|name| Repository::parse(name.as_str()?));
+        let names = |key| {
+            let names = editor(key).and_then(Item::as_array);
+            names.into_iter().flatten().filter_map(Value::as_str)
+        };
         Ok(Content {
             config,
             language,
-            repositories: repositories.collect(),
+            repositories: names("repositories")
+                .filter_map(Repository::parse)
+                .collect(),
+            collapsed: names("collapsed").filter_map(Part::parse).collect(),
         })
     }
 }
@@ -270,6 +318,20 @@ mod tests {
         assert_eq!(settings.language(), "en");
         let error = settings.set("editor.language", Some("en".into()));
         assert_eq!(error.unwrap_err(), "`editor` must be a table");
+    }
+
+    #[test]
+    fn what_is_collapsed_is_read_from_the_config() {
+        let folder = Folder::new("collapsed");
+        let text = "[editor]\ncollapsed = [\"mine\", \"A/b\", \"no name\", 3]\n";
+        let some = settings(&folder, text);
+        let theirs = Part::Of(Repository::parse("a/B").unwrap());
+        assert_eq!(some.collapsed().len(), 2);
+        assert_eq!(some.collapsed()[0], Part::Mine);
+        assert!(some.collapsed()[1].is(&theirs) && !Part::Mine.is(&theirs));
+        for text in ["", "[editor]\ncollapsed = 1\n"] {
+            assert_eq!(settings(&folder, text).collapsed(), []);
+        }
     }
 
     #[test]
