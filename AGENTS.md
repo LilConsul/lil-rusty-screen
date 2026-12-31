@@ -15,6 +15,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the commit format. This file covers 
   It needs no display.
 - `just docs`: write the examples, tables and screenshots of `docs/components` and `docs/themes` again. Run it after
   changing a theme, an element kind or its properties, then explain new parameters in the last column by hand.
+- `just screenshots`: take the pictures of the editor in `docs/` again. Run it after changing how the editor looks, and commit
+  them in the same pull request. No window appears. The READMEs show what is on `main`, so keep the names of the files.
 - `cargo test -p lrs-sensors <name>`: run part of the tests.
 
 `just run` without `--list` or `--json` is a live view that never exits; do not wait for it.

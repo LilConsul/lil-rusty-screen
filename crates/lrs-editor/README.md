@@ -5,6 +5,8 @@ smart screens.
 
 ![The theme editor with the theme Crimson Hour](https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/docs/editor.png)
 
+![The page with the themes](https://raw.githubusercontent.com/LilConsul/lil-rusty-screen/main/docs/editor-themes.png)
+
 The easy way to get it is the installer of the
 [latest release](https://github.com/LilConsul/lil-rusty-screen/releases/latest). With Rust on Windows:
 
