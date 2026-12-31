@@ -9,7 +9,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, IntoElement, ObjectFit, Render, RenderImage,
-    SharedString, Subscription, Task, Window, div, img, px,
+    SharedString, Subscription, Task, Window, div, img,
 };
 use lrs_theme::About;
 use rust_i18n::t;
@@ -704,7 +704,7 @@ mod tests {
     use std::fs;
 
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{ScrollDelta, TestAppContext, point};
+    use gpui_kit::{ScrollDelta, TestAppContext, point, px};
 
     use super::*;
     use crate::storage::gallery::tests::GitHub;
