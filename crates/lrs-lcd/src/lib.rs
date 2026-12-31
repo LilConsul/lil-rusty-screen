@@ -15,6 +15,10 @@ pub use rev_a::{
 #[cfg(windows)]
 pub use serial::SerialPort;
 
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Size {
     pub width: u16,
