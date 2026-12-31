@@ -4084,6 +4084,7 @@ dependencies = [
  "lrs-program",
  "lrs-sensors",
  "lrs-theme",
+ "lrs-update",
  "serde_json",
  "windows 0.101.0",
 ]

@@ -47,7 +47,7 @@ impl Known {
 
     /// Whether to ask GitHub again.
     pub fn is_due(&self, now: SystemTime) -> bool {
-        let answered = self.answered.map(|seconds| Duration::from_secs(seconds));
+        let answered = self.answered.map(Duration::from_secs);
         let now = now.duration_since(UNIX_EPOCH).unwrap_or_default();
         // An answer from the future is from a clock that was wrong.
         let age = answered.and_then(|answered| now.checked_sub(answered));
