@@ -123,8 +123,8 @@ fn inno_setup() -> Option<PathBuf> {
     all.into_iter()
         .chain([user])
         .flatten()
-        .flat_map(|folder| ["Inno Setup 6", "Inno Setup 7"].map(|name| folder.join(name)))
-        .map(|folder| folder.join("ISCC.exe"))
+        // The script calls Windows with pointers of 32 bits, as the setups of version 6 have.
+        .map(|folder| folder.join(r"Inno Setup 6\ISCC.exe"))
         .find(|compiler| compiler.is_file())
 }
 

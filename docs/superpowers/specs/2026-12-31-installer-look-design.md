@@ -50,6 +50,7 @@ over the right and lower edge.
 - **An installation over an older one** keeps the folder and has no *Change*. The check boxes show what is set now, and the
   button says *Update* **(call)**. If Task Manager turned the start off, that box is off and cannot be changed, because only
   Task Manager can turn it on again **(call)**.
+- A folder with a portable copy is refused. For any other existing folder, a full disk or a long path, the messages of Inno Setup appear.
 - **Progress** takes about 2.5 seconds at least, but only when the user started the installer.
 - **An update from the program** (`/SILENT`) shows only the progress page, without this delay, and changes no setting.
 - Nothing flickers while the numbers change.

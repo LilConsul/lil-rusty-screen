@@ -9,6 +9,7 @@
 #define Editor "lil-rusty-screen-editor.exe"
 #define Id "{A21AAAB4-7D6C-4B69-9C0B-6D1E0E2C8F53}"
 #define CurrentVersion "Software\Microsoft\Windows\CurrentVersion"
+#define Needed (FileSize(Programs + "\" + Monitor) + FileSize(Programs + "\" + Editor)) / 1024
 
 [Setup]
 ; Windows and later versions know the program by this id: never change it.
@@ -78,6 +79,12 @@ var
   Settings: TInputOptionWizardPage;
   { False if it is off in Task Manager, and only that can turn it on again. }
   CanAutostart: Boolean;
+  IsUpdate: Boolean;
+  { Decided once: high contrast can be switched while the window is open. }
+  IsDrawn: Boolean;
+  HadShortcut: Boolean;
+  { Why PrepareToInstall refused. }
+  Problem: String;
 
 #include "folder.iss"
 #include "look.iss"
@@ -151,14 +158,17 @@ var
   Approved: AnsiString;
 begin
   { Odd means off; the rest is the time of it. }
-  Result := RegQueryBinaryValue(HKCU, '{#CurrentVersion}\Explorer\StartupApproved\Run', '{#Name}', Approved)
+  { Without the entry it is a rest of an earlier installation. }
+  Result := RegValueExists(HKCU, '{#CurrentVersion}\Run', '{#Name}')
+    and RegQueryBinaryValue(HKCU, '{#CurrentVersion}\Explorer\StartupApproved\Run', '{#Name}', Approved)
     and (Length(Approved) > 0) and (Ord(Approved[1]) mod 2 = 1);
 end;
 
-procedure SetAutostart(IsOn: Boolean);
+procedure SetAutostart(const Folder: String; IsOn: Boolean);
 begin
   if IsOn = HasAutostart(Folder) then
     Exit;
+  RegDeleteValue(HKCU, '{#CurrentVersion}\Explorer\StartupApproved\Run', '{#Name}');
   if IsOn then
     RegWriteStringValue(HKCU, '{#CurrentVersion}\Run', '{#Name}', AutostartCommand(Folder))
   else
@@ -176,41 +186,74 @@ begin
 end;
 
 procedure InitializeWizard;
-var
-  IsUpdate: Boolean;
 begin
+  IsDrawn := not IsPlain;
   IsUpdate := RegValueExists(HKA, '{#CurrentVersion}\Uninstall\{#Id}_is1', 'Inno Setup: App Path');
   CanAutostart := not IsOffInTaskManager;
   Settings := CreateInputOptionPage(wpSelectDir, CustomMessage('Settings'), CustomMessage('SettingsText'), '', False, False);
-  Settings.Add(CustomMessage('Autostart'));
+  if CanAutostart then
+    Settings.Add(CustomMessage('Autostart'))
+  else
+    Settings.Add(CustomMessage('AutostartIsOff'));
   Settings.Add(CustomMessage('Shortcut'));
   Settings.Values[0] := CanAutostart and (not IsUpdate or HasAutostart(WizardDirValue));
-  Settings.Values[1] := IsUpdate and FileExists(ShortcutFile);
+  HadShortcut := IsUpdate and FileExists(ShortcutFile);
+  Settings.Values[1] := HadShortcut;
   Settings.CheckListBox.ItemEnabled[0] := CanAutostart;
-  if not IsPlain then
+  if IsDrawn then
     DrawPages(IsUpdate, CanAutostart);
 end;
 
 { The drawn first page has the folder and the settings. }
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := not IsPlain and ((PageID = wpSelectDir) or (PageID = Settings.ID));
+  Result := IsDrawn and ((PageID = wpSelectDir) or (PageID = Settings.ID));
+end;
+
+{ Setup checks only what is chosen on its own page. }
+function CanUseFolder(const Path: String): Boolean;
+var
+  Free, All: Int64;
+begin
+  Result := False;
+  if FileExists(AddBackslash(Path) + 'portable.txt') then
+    MsgBox(CustomMessage('FolderIsPortable'), mbError, MB_OK)
+  else if not IsDrawn then
+    Result := True
+  else if Length(Path) > 240 then
+    MsgBox(SetupMessage(msgDirNameTooLong), mbError, MB_OK)
+  else if GetSpaceOnDisk64(ExtractFileDrive(Path), Free, All) and (Free div 1024 < {#Needed}) then
+    MsgBox(FmtMessage(SetupMessage(msgDiskSpaceWarning), ['{#Needed}', IntToStr(Free div 1024)]), mbError, MB_OK)
+  else
+    Result := not DirExists(Path)
+      or (MsgBox(FmtMessage(SetupMessage(msgDirExists), [Path]), mbConfirmation, MB_YESNO) = IDYES);
+end;
+
+function NextButtonClick(PageID: Integer): Boolean;
+begin
+  Result := True;
+  if not IsUpdate and not WizardSilent
+    and ((IsDrawn and (PageID = wpWelcome)) or (not IsDrawn and (PageID = wpSelectDir))) then
+    Result := CanUseFolder(WizardDirValue);
 end;
 
 procedure CurPageChanged(PageID: Integer);
 begin
-  if not IsPlain then
-    ShowDrawnPage(PageID);
+  if IsDrawn then
+    ShowDrawnPage(PageID)
+  else if PageID = Settings.ID then
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
 end;
 
 procedure CurInstallProgressChanged(Done, All: Integer);
 begin
-  if not IsPlain and (All > 0) then
+  if IsDrawn and (All > 0) then
     ShowProgress(Done div (All div 100 + 1));
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  Problem := '';
   Folder := ExpandConstant('{app}');
   { The new one, because an old installation may be missing or broken. }
   ExtractTemporaryFile('{#Monitor}');
@@ -218,8 +261,7 @@ begin
     Result := CustomMessage('MonitorRuns')
   else if not IsFree(Folder + '\{#Monitor}') or not IsFree(Folder + '\{#Editor}') then
     Result := CustomMessage('FilesInUse');
-  if not IsPlain then
-    ProblemText.Caption := Result;
+  Problem := Result;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -230,11 +272,11 @@ begin
   { An update from the program keeps what is set. }
   if not WizardSilent then begin
     if CanAutostart then
-      SetAutostart(Settings.Values[0]);
-    if not WantsShortcut then
+      SetAutostart(Folder, Settings.Values[0]);
+    if HadShortcut and not WantsShortcut then
       DeleteFile(ShortcutFile);
   end;
-  if not IsPlain then
+  if IsDrawn then
     FinishProgress;
 end;
 
@@ -268,6 +310,6 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if (CurUninstallStep = usUninstall) and HasAutostart(ExpandConstant('{app}')) then
-    RegDeleteValue(HKCU, '{#CurrentVersion}\Run', '{#Name}');
+  if CurUninstallStep = usUninstall then
+    SetAutostart(ExpandConstant('{app}'), False);
 end;

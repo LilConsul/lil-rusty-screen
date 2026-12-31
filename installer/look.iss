@@ -25,7 +25,11 @@ var
   Frames: array [0..LAST_FRAME] of TBitmap;
   Shown: Integer;
   WorkStarted: Cardinal;
-  FolderText, ProblemText: TLabel;
+  FolderText: TLabel;
+  { While the monitor stops, this page looks like the one with the progress. }
+  WaitImages: array [0..1] of TBitmapImage;
+  WaitTexts: array [0..1] of TLabel;
+  ProblemTitle, ProblemText: TLabel;
   Boxes: array [0..1] of TBitmapButton;
   BoxNames: array [0..1] of String;
   StartButton, BackButton, EndButton: TBitmapButton;
@@ -125,14 +129,12 @@ begin
   Measure(Text, Needed, Result.Height);
 end;
 
-procedure AddTitle(Page: TWinControl; Lines: Integer; const Text: String);
-var
-  Title: TLabel;
+function AddTitle(Page: TWinControl; Lines: Integer; const Text: String): TLabel;
 begin
-  Title := AddLabel(Page, 32, 24, 290, 40 * Lines, 29, Light, Text);
-  Title.Font.Style := [fsBold];
-  Title.AutoSize := True;
-  Measure(Text, Title.Height, ScaleY(40 * Lines));
+  Result := AddLabel(Page, 32, 24, 290, 40 * Lines, 29, Light, Text);
+  Result.Font.Style := [fsBold];
+  Result.AutoSize := True;
+  Measure(Text, Result.Height, ScaleY(40 * Lines));
 end;
 
 function AddButton(Page: TWinControl; Behind: TBitmapImage; X, Y, Width, Height: Integer; const Name, Text: String; Size, Color: Integer; Click: TNotifyEvent): TBitmapButton;
@@ -161,6 +163,21 @@ begin
   Result.Cursor := crHand;
   Result.OnClick := Click;
   Bitmap.Free;
+end;
+
+{ An empty text means that nothing is wrong yet. }
+procedure ShowProblem(const Text: String);
+var
+  Index: Integer;
+begin
+  for Index := 0 to 1 do begin
+    WaitImages[Index].Visible := Text = '';
+    WaitTexts[Index].Visible := Text = '';
+  end;
+  ProblemTitle.Visible := Text <> '';
+  ProblemText.Visible := Text <> '';
+  ProblemText.Caption := Text;
+  BackButton.Visible := Text <> '';
 end;
 
 procedure PressNext(Sender: TObject);
@@ -270,6 +287,7 @@ var
   Behind: TBitmapImage;
   Text: String;
   Index: Integer;
+  Bitmap: TBitmap;
 begin
   if ScaleX(100) <= 100 then
     PictureScale := 100
@@ -315,6 +333,7 @@ begin
   AddImage(Page, 32, 190, Picture('folder', 280, 32));
   FolderText := AddLabel(Page, 40, 197, 264, 18, 13, Light, '');
   FolderText.WordWrap := False;
+  FolderText.ShowAccelChar := False;
   FolderText.ShowHint := True;
   ShowFolder;
   if CanAutostart then
@@ -331,9 +350,16 @@ begin
 
   Page := WizardForm.PreparingPage;
   Behind := AddBackground(Page, 'start');
-  AddTitle(Page, 1, CustomMessage('ProblemTitle'));
+  ProblemTitle := AddTitle(Page, 1, CustomMessage('ProblemTitle'));
   ProblemText := AddLabel(Page, 32, 72, 270, 160, 14, Light, '');
   BackButton := AddButton(Page, Behind, 32, 318, 160, 40, 'go', CustomMessage('Back'), 15, Dark, @PressBack);
+  WaitImages[0] := AddBackground(Page, 'work');
+  Bitmap := Picture('p00', 232, 136);
+  WaitImages[1] := AddImage(Page, 380, 108, Bitmap);
+  Bitmap.Free;
+  WaitTexts[0] := AddTitle(Page, 1, CustomMessage('WorkTitle'));
+  WaitTexts[1] := AddLabel(Page, 32, 72, 270, 40, 14, Light, CustomMessage('WorkText'));
+  ShowProblem('');
 
   Page := WizardForm.InstallingPage;
   AddBackground(Page, 'work');
@@ -352,7 +378,18 @@ begin
 end;
 
 procedure ShowDrawnPage(PageID: Integer);
+var
+  Text: String;
 begin
+  { Setup shows this page before PrepareToInstall, and again if there is a problem, which can also be one of its own. }
+  if PageID = wpPreparing then begin
+    if WizardForm.PreparingErrorBitmapImage.Visible then begin
+      Text := Problem;
+      if Text = '' then
+        Text := WizardForm.PreparingLabel.Caption;
+    end;
+    ShowProblem(Text);
+  end;
   { Setup places them again on each page. }
   HideButtons;
   { They belong to Inno Setup and come back when it has something to say. }
@@ -366,7 +403,9 @@ begin
     Exit;
   case PageID of
     wpWelcome: WizardForm.ActiveControl := StartButton;
-    wpPreparing: WizardForm.ActiveControl := BackButton;
+    wpPreparing:
+      if BackButton.Visible then
+        WizardForm.ActiveControl := BackButton;
     wpFinished: WizardForm.ActiveControl := EndButton;
   end;
 end;
