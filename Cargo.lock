@@ -4077,7 +4077,7 @@ dependencies = [
 
 [[package]]
 name = "lil-rusty-screen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lrs-control",
  "lrs-lcd",
@@ -4154,7 +4154,7 @@ dependencies = [
 
 [[package]]
 name = "lrs-control"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4164,7 +4164,7 @@ dependencies = [
 
 [[package]]
 name = "lrs-editor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-channel",
  "gpui-kit",
@@ -4187,21 +4187,21 @@ dependencies = [
 
 [[package]]
 name = "lrs-lcd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows 0.101.0",
 ]
 
 [[package]]
 name = "lrs-program"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "embed-resource",
 ]
 
 [[package]]
 name = "lrs-sensors"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nvml-wrapper",
  "serde",
@@ -4211,7 +4211,7 @@ dependencies = [
 
 [[package]]
 name = "lrs-theme"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "lrs-lcd",
@@ -4223,7 +4223,7 @@ dependencies = [
 
 [[package]]
 name = "lrs-update"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lrs-control",
  "serde",
@@ -8941,7 +8941,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "image",
  "serde_json",
