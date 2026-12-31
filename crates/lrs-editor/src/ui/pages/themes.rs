@@ -19,9 +19,11 @@ use toml_edit::Value;
 
 use crate::screen::picture;
 use crate::storage::gallery::Gallery;
+use crate::storage::settings::Part;
 use crate::storage::themes::{self, Stamp};
 use crate::ui::controls::{self, Built, Choice, Setting};
 use crate::ui::pages::gallery::{Changed, GalleryView, by_line};
+use crate::ui::pages::{arrow, count};
 use crate::ui::state::State;
 use crate::ui::style::{ROW, round, space};
 
@@ -122,6 +124,11 @@ impl ThemesPage {
             }
         });
         self._added = Some(added);
+    }
+
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.cards.len()
     }
 
     pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -707,15 +714,36 @@ fn forget(content: Option<Result<Content, SharedString>>, window: &mut Window, c
 impl Render for ThemesPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
+        let is_open = !state.is_collapsed(&Part::Mine);
         let (active, others): (Vec<_>, Vec<_>) = self
             .cards
             .iter()
             .partition(|card| is_active(state, &card.folder));
-        let cards: Vec<_> = active
-            .into_iter()
-            .chain(others)
-            .map(|card| self.card(card, cx))
-            .collect();
+        let heading = div()
+            .flex()
+            .items_center()
+            .gap(space::S)
+            .child(
+                arrow(&Part::Mine, is_open).on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.update(cx, |state, cx| {
+                        state.set_collapsed(&Part::Mine, is_open, cx)
+                    });
+                })),
+            )
+            .child(t!("themes.mine").into_owned())
+            .child(count(&Part::Mine, self.cards.len(), cx));
+        let cards = is_open.then(|| {
+            let cards = active.into_iter().chain(others);
+            let cards: Vec<_> = cards.map(|card| self.card(card, cx)).collect();
+            div().flex().flex_wrap().gap(space::L).children(cards)
+        });
+        let mine = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(space::S)
+            .child(heading)
+            .children(cards);
         let form = self.form.as_ref().map(|form| self.form(form, cx));
         div()
             .id("themes")
@@ -736,7 +764,7 @@ impl Render for ThemesPage {
                     .on_click(cx.listener(|this, _, window, cx| this.start_form(window, cx))),
             )
             .children(form)
-            .child(div().flex().flex_wrap().gap(space::L).children(cards))
+            .child(mine)
             .child(self.gallery.clone())
     }
 }
@@ -837,6 +865,33 @@ mod tests {
         assert!((a.y, a.x) < (broken.y, broken.x));
         desk.press("page-editor", cx);
         assert!(!desk.sees("themes", cx) && desk.sees("stage", cx));
+    }
+
+    #[gpui_kit::test]
+    async fn the_users_themes_can_be_collapsed(cx: &mut TestAppContext) {
+        let desk = Desk::open("collapse-mine", cx).await;
+        desk.press("page-themes", cx);
+        let cards = |cx: &mut TestAppContext| ["theme-a", "theme-b"].map(|id| desk.sees(id, cx));
+        assert_eq!(cards(cx), [true; 2]);
+        desk.press("collapse-mine", cx);
+        assert_eq!(cards(cx), [false; 2]);
+        assert!(desk.sees("count-mine", cx));
+        desk.press("page-editor", cx);
+        desk.press("page-themes", cx);
+        assert_eq!(cards(cx), [false; 2]);
+        desk.press("collapse-mine", cx);
+        assert_eq!(cards(cx), [true; 2]);
+    }
+
+    #[gpui_kit::test]
+    async fn a_broken_config_collapses_nothing(cx: &mut TestAppContext) {
+        let desk = Desk::open("collapse-broken", cx).await;
+        desk.press("page-themes", cx);
+        let broken = "theme = = 1\n";
+        fs::write(desk.paths.config(), broken).unwrap();
+        desk.press("collapse-mine", cx);
+        assert!(desk.has_notice(cx) && desk.sees("theme-a", cx));
+        assert_eq!(fs::read_to_string(desk.paths.config()).unwrap(), broken);
     }
 
     #[gpui_kit::test]

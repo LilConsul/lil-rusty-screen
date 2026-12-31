@@ -17,8 +17,10 @@ use toml_edit::Array;
 
 use crate::screen::picture;
 use crate::storage::gallery::{self, Gallery, Installed, Listed, Repository, Step};
+use crate::storage::settings::Part;
 use crate::storage::themes;
 use crate::ui::pages::themes::{CARD_WIDTH, PICTURE_HEIGHT};
+use crate::ui::pages::{arrow, count};
 use crate::ui::state::State;
 use crate::ui::style::{ROW, round, space};
 
@@ -307,6 +309,9 @@ impl GalleryView {
         let mut others = self.others(cx);
         others.retain(|known| !known.is(repository));
         if self.keep(&others, cx) {
+            let part = Part::Of(repository.clone());
+            self.state
+                .update(cx, |state, cx| state.set_collapsed(&part, false, cx));
             self.show(window, cx);
         }
     }
@@ -329,6 +334,23 @@ impl GalleryView {
         let dim = cx.theme().muted_foreground;
         let name = SharedString::from(shelf.repository.to_string());
         let id = |part: &str| SharedString::from(format!("{part}-{name}"));
+        let part = Part::Of(shelf.repository.clone());
+        let is_open = !self.state.read(cx).is_collapsed(&part);
+        let cards = shelf.cards.as_ref().and_then(|cards| cards.as_ref().ok());
+        let number = cards.map(|cards| count(&part, cards.len(), cx));
+        let new_versions = self.new_versions(cards.map_or(&[], Vec::as_slice));
+        let new_versions = (new_versions > 0).then(|| {
+            div()
+                .id(id("new-versions"))
+                .test_support()
+                .text_sm()
+                .text_color(cx.theme().warning)
+                .child(t!("gallery.new-versions", count = new_versions).into_owned())
+        });
+        let arrow = arrow(&part, is_open).on_click(cx.listener(move |this, _, _, cx| {
+            this.state
+                .update(cx, |state, cx| state.set_collapsed(&part, is_open, cx));
+        }));
         let page = shelf.repository.page();
         let title = Button::new(id("repository"))
             .small()
@@ -356,7 +378,7 @@ impl GalleryView {
                 .child(text)
                 .into_any_element()
         };
-        let content = match &shelf.cards {
+        let content = is_open.then(|| match &shelf.cards {
             None => line("loading", t!("gallery.loading").into_owned().into(), dim),
             Some(Err(problem)) => line("failed", problem.clone(), cx.theme().danger),
             Some(Ok(cards)) if cards.is_empty() => {
@@ -367,14 +389,30 @@ impl GalleryView {
                 let cards = div().flex().flex_wrap().gap(space::L).children(cards);
                 cards.into_any_element()
             }
-        };
+        });
+        let heading = div()
+            .flex()
+            .items_center()
+            .gap(space::S)
+            .child(arrow)
+            .child(title)
+            .children(number)
+            .children(new_versions)
+            .children(remove);
         div()
             .flex()
             .flex_col()
             .items_start()
             .gap(space::S)
-            .child(div().flex().items_center().child(title).children(remove))
-            .child(content)
+            .child(heading)
+            .children(content)
+    }
+
+    fn new_versions(&self, cards: &[Card]) -> usize {
+        let steps = cards.iter().map(|card| card.theme.step(&self.installed));
+        steps
+            .filter(|step| matches!(step, Step::Update(_) | Step::AddNewVersion))
+            .count()
     }
 
     fn card_view(&self, card: &Card, cx: &mut Context<Self>) -> AnyElement {
@@ -739,6 +777,67 @@ mod tests {
         press(&desk, "remove-a/b", cx);
         assert!(!config().contains("a/b") && !sees(&desk, "gallery-a/b/red", cx));
         assert!(!sees(&desk, &format!("remove-{OURS}"), cx));
+    }
+
+    #[gpui_kit::test]
+    async fn a_collapsed_repository_tells_new_versions(cx: &mut TestAppContext) {
+        let github = GitHub::new("collapsed-versions");
+        github.put(&Repository::ours(), &[(RED, &theme_text(""))]);
+        let desk = open("collapsed-versions", &github, cx).await;
+        press(&desk, "page-themes", cx);
+        press(&desk, "collapse-mine", cx);
+        press(&desk, &format!("add-{OURS}/red"), cx);
+        press(&desk, &format!("collapse-{OURS}"), cx);
+        let card = format!("gallery-{OURS}/red");
+        let news = format!("new-versions-{OURS}");
+        assert!(!sees(&desk, &card, cx) && !sees(&desk, &news, cx));
+        assert!(sees(&desk, &format!("count-{OURS}"), cx));
+
+        let text = theme_text("version = \"2\"\n");
+        github.put(&Repository::ours(), &[(RED, &text)]);
+        press(&desk, "refresh-gallery", cx);
+        assert!(!sees(&desk, &card, cx) && !sees(&desk, "theme-red", cx));
+        assert!(sees(&desk, &news, cx));
+        press(&desk, &format!("collapse-{OURS}"), cx);
+        assert!(sees(&desk, &card, cx) && sees(&desk, &news, cx));
+    }
+
+    #[gpui_kit::test]
+    async fn a_theme_added_to_collapsed_ones_is_counted(cx: &mut TestAppContext) {
+        let github = GitHub::new("collapsed-added");
+        github.put(&Repository::ours(), &[(RED, &theme_text(""))]);
+        let desk = open("collapsed-added", &github, cx).await;
+        press(&desk, "page-themes", cx);
+        press(&desk, "collapse-mine", cx);
+        press(&desk, &format!("add-{OURS}/red"), cx);
+        assert!(sees(&desk, "count-mine", cx) && !sees(&desk, "theme-red", cx));
+        let count = desk.rig.act(cx, |view, _, cx| {
+            let page = view.read(cx).themes().read(cx);
+            page.count()
+        });
+        assert_eq!(count, 3);
+    }
+
+    #[gpui_kit::test]
+    async fn a_removed_repository_is_not_remembered_as_collapsed(cx: &mut TestAppContext) {
+        let github = GitHub::new("collapsed-removed");
+        github.put(&Repository::ours(), &[]);
+        github.put(&Repository::parse("a/b").unwrap(), &[]);
+        let desk = open("collapsed-removed", &github, cx).await;
+        let config = || fs::read_to_string(desk.paths.config()).unwrap();
+        let start = "theme = \"a\"\n\n[editor]\nrepositories = [\"a/b\"]\n";
+        fs::write(desk.paths.config(), start).unwrap();
+        desk.look(cx);
+        press(&desk, "page-themes", cx);
+        press(&desk, "collapse-mine", cx);
+        press(&desk, "collapse-a/b", cx);
+        assert!(
+            config().contains("collapsed = [\"mine\", \"a/b\"]"),
+            "{}",
+            config()
+        );
+        press(&desk, "remove-a/b", cx);
+        assert!(!config().contains("a/b") && config().contains("mine"));
     }
 
     /// The only test that needs a network.
