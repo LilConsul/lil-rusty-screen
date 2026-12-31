@@ -18,6 +18,7 @@ use rust_i18n::t;
 
 use crate::monitor::link::{Connection, Order};
 use crate::storage::files::Theirs;
+use crate::storage::themes;
 use crate::system;
 use crate::theme::editing::Editing;
 use crate::ui::SIDE_WIDTH;
@@ -30,8 +31,10 @@ use crate::ui::panels::properties::Properties;
 use crate::ui::pointers;
 use crate::ui::state::State;
 use crate::ui::style::space;
+use theme_list::{Chosen, ThemeList};
 
 mod header;
+mod theme_list;
 
 const CONTEXT: &str = "Editor";
 /// The two parts of the side column share a higher or lower window in this proportion.
@@ -61,6 +64,8 @@ pub struct EditorWindow {
     properties: Entity<Properties>,
     themes: Entity<ThemesPage>,
     settings: Entity<SettingsPage>,
+    /// While it is open.
+    theme_list: Option<(Entity<ThemeList>, Subscription)>,
     page: Page,
     /// Keeps the keys of the window working on a page without a focus of its own.
     focus: FocusHandle,
@@ -112,6 +117,7 @@ impl EditorWindow {
             properties,
             themes,
             settings,
+            theme_list: None,
             page: Page::Editor,
             focus: cx.focus_handle(),
             is_asking: false,
@@ -142,6 +148,25 @@ impl EditorWindow {
             _ => settings.hide(),
         });
         self.focus_page(window, cx);
+        cx.notify();
+    }
+
+    fn show_theme_list(&mut self, is_open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme_list = is_open.then(|| {
+            let state = self.state.read(cx);
+            let themes = state.paths().map(themes::names).unwrap_or_default();
+            let open = state.open_folder().map(str::to_owned);
+            let list = cx.new(|_| ThemeList::new(themes, open));
+            let chosen = cx.subscribe_in(&list, window, |this, _, Chosen(folder), window, cx| {
+                let folder = folder.clone();
+                this.show_theme_list(false, window, cx);
+                this.open_theme(folder, window, cx);
+            });
+            (list, chosen)
+        });
+        if !is_open {
+            self.focus_page(window, cx);
+        }
         cx.notify();
     }
 

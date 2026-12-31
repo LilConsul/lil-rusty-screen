@@ -3,9 +3,12 @@
 use std::borrow::Cow;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, IntoElement, Pixels, SharedString, TestSupportExt, div, px};
+use gpui_kit::{
+    App, Context, Div, IntoElement, Pixels, SharedString, StyleRefinement, TestSupportExt, div, px,
+};
 use rust_i18n::t;
 
 use super::EditorWindow;
@@ -122,6 +125,26 @@ impl EditorWindow {
         let is_changed = name.is_some() && !state.is_saved();
         let name = name.unwrap_or_else(|| t!("bar.no-theme").into_owned().into());
         let warning = cx.theme().warning;
+        let content = self.theme_list.as_ref().map(|(list, _)| list.clone());
+        let mut shrinks = StyleRefinement::default();
+        shrinks.min_size.width = Some(px(0.0).into());
+        let list = Popover::new("theme-list-popover")
+            .trigger_style(shrinks)
+            .p(space::XS)
+            .open(content.is_some())
+            .on_open_change(cx.listener(|this, is_open: &bool, window, cx| {
+                this.show_theme_list(*is_open, window, cx);
+            }))
+            .trigger(
+                Button::new("theme-name")
+                    .small()
+                    .ghost()
+                    .max_w_full()
+                    .label(name)
+                    .tooltip(t!("bar.themes-tooltip").into_owned())
+                    .dropdown_caret(true),
+            )
+            .content(move |_, _, _| div().children(content.clone()));
         div()
             .flex_1()
             .min_w_0()
@@ -129,14 +152,7 @@ impl EditorWindow {
             .items_center()
             .gap(space::S)
             .text_sm()
-            .child(
-                div()
-                    .id("theme-name")
-                    .test_support()
-                    .min_w_0()
-                    .text_ellipsis()
-                    .child(name),
-            )
+            .child(list)
             .when(is_changed, |row| {
                 row.child(div().flex_none().size(space::S).rounded_full().bg(warning))
             })
