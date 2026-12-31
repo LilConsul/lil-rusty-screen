@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+image = { workspace = true, features = ["bmp", "ico"] }
 serde_json.workspace = true
 
 [lints]

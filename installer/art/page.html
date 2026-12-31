@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>The pictures of the installer. `just installer-pictures` cuts them out; the places are in xtask/src/pictures.rs</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; width: 1280px; display: flex; flex-wrap: wrap; background: #000; font-family: "Segoe UI Variable Display", "Segoe UI" }
+.window { position: relative; width: 640px; height: 390px; overflow: hidden;
+  background: radial-gradient(448px 351px at 589px 374px, #7d0f2c, #0000), radial-gradient(320px 234px at 0 176px, #430819, #0000), #12030a }
+/* The part of a window that changes with the numbers. */
+.part { position: relative; width: 232px; height: 136px; overflow: hidden }
+.part .window { position: absolute; left: -380px; top: -108px }
+/* Its screen has 320 x 480 pixels. */
+.display { --u: 1.28px; position: absolute; left: 326px; top: 38.4px; transform: rotate(-9deg); transform-origin: 0 0;
+  padding: calc(9 * var(--u)) calc(9 * var(--u)) calc(22 * var(--u)); border-radius: calc(16 * var(--u));
+  background: linear-gradient(120deg, #4a4246, #171214 55%); box-shadow: inset 0 0 0 2px #7a6e73, -10px 15px 0 #0a0106 }
+.screen { position: relative; width: calc(320 * var(--u)); height: calc(480 * var(--u)); border-radius: calc(4 * var(--u)); overflow: hidden;
+  background: radial-gradient(120% 60% at 80% 100%, #4d0a1f, #0000), #12030a }
+.theme { width: 100%; height: 100%; display: block }
+.crab { position: absolute; left: calc(8 * var(--u)); top: calc(66 * var(--u)); width: calc(225 * var(--u)) }
+.number { position: absolute; left: calc(24 * var(--u)); top: calc(72 * var(--u)); color: #fff0ee; font-size: calc(62 * var(--u)); line-height: 1;
+  font-weight: 700; letter-spacing: -.04em }
+.bar { position: absolute; left: calc(24 * var(--u)); top: calc(148 * var(--u)); width: calc(156 * var(--u)); display: flex; gap: calc(2.75 * var(--u)) }
+.bar i { flex: 1; height: calc(12 * var(--u)); background: #4a1020 }
+.bar .on { background: #ff3b57 }
+.bar .on:nth-child(n+17) { background: #ffad60 }
+.box { position: absolute; border-radius: 4px }
+.folder { left: 32px; top: 190px; width: 280px; height: 32px; border: 1px solid #8a1b36; background: #1c0510 }
+.change { left: 232px; top: 158px; width: 80px; height: 24px; border: 1px solid #8a1b36; background: #33101c }
+.go { left: 32px; top: 318px; width: 160px; height: 40px; background: #ff3b57 }
+.check { left: 32px; width: 16px; height: 16px; border: 1px solid #c46a7e; background: #1c0510 }
+.check.on { top: 242px; border-color: #ff3b57; background: #ff3b57 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 7.4l2.8 2.8L11 4.6' fill='none' stroke='%231c0510' stroke-width='2'/%3E%3C/svg%3E") }
+.check.off { top: 274px }
+</style>
+<body>
+<script>
+const display = inner => `<div class="display"><div class="screen">${inner}</div></div>`;
+const page = inner => `<div class="window">${inner}</div>`;
+const crab = display('<img class="crab" src="crab.png">');
+const folder = '<div class="box folder"></div>';
+const progress = value => display(`<div class="number">${value}%</div><div class="bar">${
+  Array.from({ length: 20 }, (_, i) => `<i class="${i * 5 < value ? 'on' : ''}"></i>`).join('')}</div>`);
+document.body.innerHTML = [
+  page(crab),
+  page(display('')),
+  page(display('<img class="theme" src="../../docs/themes/images/crimson-hour.png">')),
+  // Only the buttons are cut out of this one.
+  page('<div class="box change"></div><div class="box go"></div><div class="box check on"></div><div class="box check off"></div>'),
+  ...Array.from({ length: 51 }, (_, i) => `<div class="part">${page(progress(i * 2))}</div>`),
+].join('');
+</script>
