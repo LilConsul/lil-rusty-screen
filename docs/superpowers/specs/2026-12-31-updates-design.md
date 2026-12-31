@@ -167,6 +167,7 @@ Version 0.1.0 has none of this, so its users install the next version by hand on
   the others.
 - `lrs-control` gets `updates.check` in `Config` and the path of `updates.json` in `Paths`. The channel between the programs
   does not change, so `PROTOCOL` stays.
+- The monitor loads WinHTTP only in the short processes (`/DELAYLOAD`). Otherwise Windows loads it at every start.
 - The monitor gets a file for the timer, the two short processes and their results; `tray.rs` keeps the menu and gets the
   notifications.
 - The editor's header moves from `ui/window.rs` to a file of its own. The logic of the update button is outside `ui/`.
