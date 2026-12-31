@@ -8,6 +8,7 @@ use std::{env, fs, process};
 use crate::Result;
 use crate::process::{command, read, run};
 
+const CHANGELOG: &str = "CHANGELOG.md";
 const ACTIONS: &str = "https://github.com/LilConsul/lil-rusty-screen/actions/workflows/release.yml";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,6 +100,34 @@ fn updated(manifest: &str, old: Version, new: Version) -> String {
         )
 }
 
+/// `changelog` with `notes` as the section of `version`, above the older ones.
+fn with_notes(changelog: &str, version: Version, notes: &str) -> Result<String> {
+    let changelog = changelog.replace("\r\n", "\n");
+    let notes = notes.replace("\r\n", "\n");
+    let notes = notes.trim();
+    if notes.is_empty() {
+        return Err("the notes are empty".into());
+    }
+    if let Some(line) = notes
+        .lines()
+        .find(|line| line.starts_with("# ") || line.starts_with("## "))
+    {
+        return Err(format!("the notes may only have headings from ### on: {line}").into());
+    }
+    let heading = format!("## {version}");
+    if changelog.lines().any(|line| line == heading) {
+        return Err(format!("{CHANGELOG} already has {version}").into());
+    }
+    let (above, below) = match changelog.find("\n## ") {
+        Some(at) => (&changelog[..at], &changelog[at..]),
+        None => (&*changelog, ""),
+    };
+    Ok(format!(
+        "{}\n\n{heading}\n\n{notes}\n{below}",
+        above.trim_end()
+    ))
+}
+
 /// The version on `main` at GitHub.
 fn on_main(root: &Path) -> Result<Version> {
     run(&mut command(
@@ -138,7 +167,8 @@ impl Drop for Checkout<'_> {
 }
 
 /// Opens a pull request with a new version. Merging it releases that version (`release.yml`).
-pub fn bump(root: &Path, wanted: &str, dry_run: bool) -> Result {
+/// `notes` is a file with the text for the changelog and the release.
+pub fn bump(root: &Path, wanted: &str, notes: Option<&Path>, dry_run: bool) -> Result {
     let old = on_main(root)?;
     let new = old.next(wanted)?;
     if read(&mut command(
@@ -158,6 +188,16 @@ pub fn bump(root: &Path, wanted: &str, dry_run: bool) -> Result {
         &manifest,
         updated(&fs::read_to_string(&manifest)?, old, new),
     )?;
+    match notes {
+        Some(file) => {
+            let notes =
+                fs::read_to_string(file).map_err(|error| format!("{}: {error}", file.display()))?;
+            let changelog = folder.join(CHANGELOG);
+            let text = with_notes(&fs::read_to_string(&changelog)?, new, &notes)?;
+            fs::write(&changelog, text)?;
+        }
+        None => eprintln!("warning: without --notes, the release only lists its pull requests"),
+    }
     run(&mut command(
         folder,
         "cargo",
@@ -176,7 +216,8 @@ pub fn bump(root: &Path, wanted: &str, dry_run: bool) -> Result {
     let branch = format!("release/{new}");
     let body = format!(
         "Version {old} becomes {new}.\n\nMerging this builds the installer and the portable zip and \
-         publishes the release on GitHub and crates.io."
+         publishes the release on GitHub and crates.io, with the text for this version in \
+         `{CHANGELOG}`. To change the text, edit it on this branch first."
     );
     // Without the hooks: they would build everything again here, and CI checks the pull request.
     let commit = [
@@ -188,6 +229,7 @@ pub fn bump(root: &Path, wanted: &str, dry_run: bool) -> Result {
         "--",
         "Cargo.toml",
         "Cargo.lock",
+        CHANGELOG,
     ];
     run(&mut command(folder, "git", &commit))?;
     let push = [
@@ -274,6 +316,42 @@ mod tests {
             .replace("\"=0.1.0\"", "\"=0.2.0\"");
         assert_eq!(new, expected);
         assert!(new.contains("other = \"0.1.0\""));
+    }
+
+    #[test]
+    fn notes_go_above_the_last_release() {
+        let old = "# Changelog\r\n\r\nAbout.\r\n\r\n## 0.1.0\r\n\r\nFirst.\r\n";
+        let new = with_notes(old, version("0.2.0"), "\r\nSecond.\r\n\r\n### New\r\n").unwrap();
+        let expected =
+            "# Changelog\n\nAbout.\n\n## 0.2.0\n\nSecond.\n\n### New\n\n## 0.1.0\n\nFirst.\n";
+        assert_eq!(new, expected);
+
+        let first = with_notes("# Changelog\n", version("0.1.0"), "First.").unwrap();
+        assert_eq!(first, "# Changelog\n\n## 0.1.0\n\nFirst.\n");
+    }
+
+    #[test]
+    fn notes_that_would_break_the_changelog_are_refused() {
+        let old = "# Changelog\n\n## 0.1.0\n\nFirst.\n";
+        for notes in ["", " \n", "Text\n## 0.2.0\n", "# Title\nText"] {
+            assert!(
+                with_notes(old, version("0.2.0"), notes).is_err(),
+                "{notes:?}"
+            );
+        }
+        assert!(with_notes(old, version("0.1.0"), "Again.").is_err());
+    }
+
+    /// `release.yml` finds the notes by this form.
+    #[test]
+    fn the_changelog_has_the_expected_form() {
+        let changelog = fs::read_to_string(crate::root().join(CHANGELOG)).unwrap();
+        let headings = changelog
+            .lines()
+            .filter_map(|line| line.strip_prefix("## "));
+        let versions: Vec<_> = headings.map(version).collect();
+        assert!(versions[0] <= version(env!("CARGO_PKG_VERSION")));
+        assert!(versions.is_sorted_by(|newer, older| newer > older));
     }
 
     /// `bump` finds the version by the form of the text.

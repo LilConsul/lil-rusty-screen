@@ -30,7 +30,9 @@ owner's settings.
 monitor's `--stop` turn off the monitor that runs on this PC, so ask the owner before you run them.
 
 `just bump <patch|minor|major|0.2.0>` opens a pull request with a new version, and merging that publishes a release.
-`just release` publishes the version that `main` has now. Both are for the owner. `just build` builds the programs.
+With `--notes <file>` its text goes into `CHANGELOG.md` and above the list of pull requests on the release.
+`just release` publishes the version that `main` has now. Both are for the owner, who can also type `/release minor`:
+the skill in `.claude/skills/release` writes the text, opens the pull request and watches the release. `just build` builds the programs.
 
 `just editor --data target/data --fake` opens the theme editor until its window is closed. It never opens
 the port itself, but *Show on display*, *Use on display* and *Start* start the monitor, which does.

@@ -54,8 +54,8 @@ package:
     cargo run --quiet --locked -p xtask -- package
 
 # Open a pull request with a new version: patch, minor, major or a number. Merging it releases it
-bump version:
-    cargo run --quiet --locked -p xtask -- bump {{version}}
+bump version *args:
+    cargo run --quiet --locked -p xtask -- bump {{version}} {{args}}
 
 # Release the version that main has now, if it was not released yet
 [confirm("This publishes a release of main for everybody. Continue? (y/N)")]
