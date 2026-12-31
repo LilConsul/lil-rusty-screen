@@ -45,6 +45,25 @@ pub fn scan(paths: &Paths) -> Vec<(String, Stamp)> {
     themes
 }
 
+/// The folder and the name of each theme, sorted by name. Nothing is loaded, so one that is broken
+/// is there too.
+pub fn names(paths: &Paths) -> Vec<(String, String)> {
+    let name = |folder: &str| {
+        let text = fs::read_to_string(paths.theme(folder).join(FILE)).ok()?;
+        let theme: DocumentMut = Form::split(&text).1.parse().ok()?;
+        theme.get("name")?.as_str().map(str::to_owned)
+    };
+    let mut names: Vec<_> = scan(paths)
+        .into_iter()
+        .map(|(folder, _)| {
+            let name = name(&folder).unwrap_or_else(|| folder.clone());
+            (folder, name)
+        })
+        .collect();
+    names.sort_by_cached_key(|(_, name)| name.to_lowercase());
+    names
+}
+
 fn stamp(folder: &Path) -> Stamp {
     let mut files = Vec::new();
     // What cannot be read now is seen later.
@@ -230,6 +249,22 @@ mod tests {
     fn write(paths: &Paths, folder: &str, text: &str) {
         fs::create_dir_all(paths.theme(folder)).unwrap();
         fs::write(paths.theme(folder).join(FILE), text).unwrap();
+    }
+
+    #[test]
+    fn names_come_from_the_themes() {
+        let folder = Folder::new("theme-names");
+        let paths = paths(&folder);
+        write(&paths, "z", "name = \"Alpha\"");
+        write(&paths, "a", "name = \"beta\"");
+        write(&paths, "m", "name = ");
+        fs::create_dir(paths.theme("empty")).unwrap();
+        let names = names(&paths);
+        let names: Vec<_> = names
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        assert_eq!(names, [("z", "Alpha"), ("a", "beta"), ("m", "m")]);
     }
 
     fn read(paths: &Paths, folder: &str) -> String {

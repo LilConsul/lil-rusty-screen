@@ -14,6 +14,8 @@ bar.reset-tooltip: "Draw the whole display again"
 bar.save: "Save"
 bar.save-tooltip: "Save the theme (Ctrl+S)"
 bar.show: "Show on display"
+bar.no-theme: "Open a theme"
+bar.themes-tooltip: "Open another theme"
 
 canvas.closer: "Zoom in (wheel or Ctrl +)"
 canvas.farther: "Zoom out (wheel or Ctrl −)"

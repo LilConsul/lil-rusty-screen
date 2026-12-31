@@ -703,7 +703,7 @@ pub(crate) mod tests {
             Self::with(test, "a", &theme_text(BOX), cx).await
         }
 
-        async fn with(test: &str, theme: &str, text: &str, cx: &mut TestAppContext) -> Self {
+        pub async fn with(test: &str, theme: &str, text: &str, cx: &mut TestAppContext) -> Self {
             let folder = Folder::new(test);
             let paths = Paths::at(folder.path());
             for name in ["a", "b"] {
