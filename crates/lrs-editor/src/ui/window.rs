@@ -156,7 +156,7 @@ impl EditorWindow {
             let state = self.state.read(cx);
             let themes = state.paths().map(themes::names).unwrap_or_default();
             let open = state.open_folder().map(str::to_owned);
-            let list = cx.new(|_| ThemeList::new(themes, open));
+            let list = cx.new(|cx| ThemeList::new(themes, open, window, cx));
             let chosen = cx.subscribe_in(&list, window, |this, _, Chosen(folder), window, cx| {
                 let folder = folder.clone();
                 this.show_theme_list(false, window, cx);
