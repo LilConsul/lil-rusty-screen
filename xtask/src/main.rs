@@ -16,8 +16,9 @@ const USAGE: &str = "\
 Usage: cargo run -p xtask -- <command>
 
   package                       make the installer and the portable zip in target/installer
-  bump <version> [--dry-run]    open a pull request with a new version: patch, minor, major or a
-                                number such as 0.2.0
+  bump <version> [--notes <file>] [--dry-run]
+                                open a pull request with a new version: patch, minor, major or a
+                                number such as 0.2.0. The file has the text for CHANGELOG.md
   release                       release the version that main has now
   publish                       send the packages to crates.io; only for release.yml";
 
@@ -26,8 +27,14 @@ fn main() -> ExitCode {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
         ["package"] => package::package(root()),
-        ["bump", wanted] => version::bump(root(), wanted, false),
-        ["bump", wanted, "--dry-run"] => version::bump(root(), wanted, true),
+        ["bump", wanted] => version::bump(root(), wanted, None, false),
+        ["bump", wanted, "--dry-run"] => version::bump(root(), wanted, None, true),
+        ["bump", wanted, "--notes", file] => {
+            version::bump(root(), wanted, Some(file.as_ref()), false)
+        }
+        ["bump", wanted, "--notes", file, "--dry-run"] => {
+            version::bump(root(), wanted, Some(file.as_ref()), true)
+        }
         ["release"] => version::release(root()),
         ["publish"] => publish::publish(root()),
         _ => {
