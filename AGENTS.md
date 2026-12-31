@@ -85,6 +85,8 @@ running, so it changes what the display shows. Give it the same `--data`.
 - `installer/`: `setup.iss` for Inno Setup. In the portable zip, `portable.txt` makes `Paths::user` keep the user's files beside the programs. The installer
   stops the monitor with `--stop` and never kills it; its `AppId` never changes.
 - `crates/lrs-program`: puts the icon, name and version into the programs, from their build scripts.
+- `crates/*/README.md`: what crates.io shows about each package, with whole addresses only; `lil-rusty-screen` uses the README of the
+  repository. The examples in them run as documentation tests.
 - `themes/`: one folder per theme, each with a `theme.toml`. Editors that people already have show what is on `main` here,
   so a merged theme is published at once. Only `default` is built into the programs, from the copy in
   `crates/lrs-control`; a test compares them.
