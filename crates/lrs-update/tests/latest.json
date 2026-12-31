@@ -1,0 +1,19 @@
+{
+  "tag_name": "v0.1.0",
+  "html_url": "https://github.com/LilConsul/lil-rusty-screen/releases/tag/v0.1.0",
+  "draft": false,
+  "assets": [
+    {
+      "name": "lil-rusty-screen-0.1.0-portable.zip",
+      "size": 11928708,
+      "digest": "sha256:b530a7746326605b51c1d5f5a41702f4da69ce212280f670dfc5f1aaf969598f",
+      "browser_download_url": "https://github.com/LilConsul/lil-rusty-screen/releases/download/v0.1.0/lil-rusty-screen-0.1.0-portable.zip"
+    },
+    {
+      "name": "lil-rusty-screen-0.1.0-setup.exe",
+      "size": 10617246,
+      "digest": "sha256:26968d5a77ae23b2e348db653905e7c2a800e05cbaa8556ae2707c893129cb3e",
+      "browser_download_url": "https://github.com/LilConsul/lil-rusty-screen/releases/download/v0.1.0/lil-rusty-screen-0.1.0-setup.exe"
+    }
+  ]
+}

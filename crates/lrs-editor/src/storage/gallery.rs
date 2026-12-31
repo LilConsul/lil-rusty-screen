@@ -7,13 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
 
-use lrs_control::Paths;
+use lrs_control::{Paths, replace_file};
+use lrs_update::web::{self, Problem};
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
-use crate::storage::files;
 use crate::storage::themes::{self, FILE};
-use crate::system::web::{self, Problem};
 
 /// Beside `theme.toml`: where the theme is from, and what its files were then.
 pub const ORIGIN: &str = "origin.json";
@@ -355,9 +354,9 @@ impl Gallery {
                 if let Some(parent) = file.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                files::replace(&file, &content)?;
+                replace_file(&file, &content)?;
             }
-            files::replace(&to.join(ORIGIN), to_json(&theme.origin()).as_bytes())?;
+            replace_file(&to.join(ORIGIN), to_json(&theme.origin()).as_bytes())?;
             for path in old
                 .files
                 .keys()

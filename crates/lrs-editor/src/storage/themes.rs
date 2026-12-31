@@ -4,13 +4,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 use std::{fs, io};
 
-use lrs_control::Paths;
+use lrs_control::{Paths, replace_file};
 use lrs_lcd::Size;
 use lrs_sensors::Snapshot;
 use lrs_theme::{ANIMATION, About, Frame, Scene, Theme, ThemeError, system_fonts};
 use toml_edit::{Array, DocumentMut, TomlError};
 
-use crate::storage::files;
 use crate::storage::gallery::ORIGIN;
 use crate::theme::document::{Form, put};
 
@@ -152,7 +151,7 @@ pub fn duplicate(paths: &Paths, folder: &str, name: &str) -> Result<String, Stri
             }
             fs::copy(file, copy).map(|_| ())
         })?;
-        files::replace(&to.join(FILE), text.as_bytes())
+        replace_file(&to.join(FILE), text.as_bytes())
     })
 }
 
@@ -160,8 +159,7 @@ pub fn duplicate(paths: &Paths, folder: &str, name: &str) -> Result<String, Stri
 pub fn rename(folder: &Path, name: &str) -> Result<String, String> {
     let text = renamed(folder, name)?;
     let file = folder.join(FILE);
-    files::replace(&file, text.as_bytes())
-        .map_err(|error| format!("{}: {error}", file.display()))?;
+    replace_file(&file, text.as_bytes()).map_err(|error| format!("{}: {error}", file.display()))?;
     Ok(text)
 }
 

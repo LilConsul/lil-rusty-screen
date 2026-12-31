@@ -65,8 +65,7 @@ running, so it changes what the display shows. Give it the same `--data`.
     (`geometry.rs`), drags (`gesture.rs`) and the picture (`picture.rs`).
   - `storage/`: themes, pictures and `config.toml` on the disk, and themes on GitHub (`gallery.rs`).
   - `monitor/`: the connection to the monitor (`link.rs`) and what the user reads about it (`label.rs`).
-  - `system/`: what comes from Windows: fonts, pointers, the recycle bin, starting with Windows,
-    downloads (`web.rs`).
+  - `system/`: what comes from Windows: fonts, pointers, the recycle bin and starting with Windows.
   - `ui/`: the views: `window.rs`, the parts of the editor in `panels/`, the other pages in `pages/`,
     the fields in `controls/`, and `state.rs`, which they share. The other folders hold the logic and
     work without a window.
@@ -85,6 +84,10 @@ running, so it changes what the display shows. Give it the same `--data`.
   There are no scripts for a particular shell: a recipe is one command, and anything longer goes here.
 - `installer/`: `setup.iss` for Inno Setup. In the portable zip, `portable.txt` makes `Paths::user` keep the user's files beside the programs. The installer
   stops the monitor with `--stop` and never kills it; its `AppId` never changes.
+  An update starts it with `/SILENT`, and with `/EDITOR=<path>` if the editor has to open again.
+- `crates/lrs-update`: asks GitHub for a newer release, remembers it in `updates.json` for both programs, and starts its installer.
+  WinHTTP keeps more than 1 MB in a process, so the monitor uses it only in short processes of its own (`errand.rs`), and
+  its build script delays the loading of the DLL. Never call `lrs_update::check` or `fetch` in the monitor itself.
 - `crates/lrs-program`: puts the icon, name and version into the programs, from their build scripts.
 - `crates/*/README.md`: what crates.io shows about each package, with whole addresses only; `lil-rusty-screen` uses the README of the
   repository. The examples in them run as documentation tests.

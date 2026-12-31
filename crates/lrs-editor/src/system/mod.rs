@@ -1,11 +1,10 @@
 //! What comes from Windows: its fonts, its pointers, which programs run and start with it, the
-//! recycle bin and downloads.
+//! recycle bin.
 
 pub mod autostart;
 pub mod fonts;
 pub mod pointers;
 mod recycle;
-pub mod web;
 
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,

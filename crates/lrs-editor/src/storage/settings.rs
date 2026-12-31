@@ -3,11 +3,10 @@
 use std::path::PathBuf;
 use std::{fmt, fs, io};
 
-use lrs_control::{Config, ConfigError, Paths};
+use lrs_control::{Config, ConfigError, Paths, replace_file};
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
 use crate::i18n;
-use crate::storage::files;
 use crate::storage::gallery::Repository;
 use crate::theme::document::Form;
 
@@ -132,7 +131,7 @@ impl Settings {
         if content == self.content {
             return Ok(());
         }
-        files::replace(&self.file, text.as_bytes())
+        replace_file(&self.file, text.as_bytes())
             .map_err(|error| format!("{}: {error}", self.file.display()))?;
         self.content = content;
         Ok(())

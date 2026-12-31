@@ -5,10 +5,13 @@ mod config;
 mod message;
 mod paths;
 mod pipe;
+mod replace;
 mod server;
 
 /// Held by the monitor while it runs: one in each Windows session.
 pub const MONITOR_MUTEX: &str = r"Local\lil-rusty-screen-monitor";
+/// Held by the editor while it is open. `installer/setup.iss` waits for it too.
+pub const EDITOR_MUTEX: &str = r"Local\lil-rusty-screen-editor-open";
 
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
@@ -20,6 +23,7 @@ pub use message::{
     Command, DarkReason, DisplayStatus, MAX_MESSAGE, PROTOCOL, Problem, Source, Status, Welcome,
 };
 pub use paths::Paths;
+pub use replace::replace_file;
 pub use server::{ClientId, Handler, Publisher, Server};
 
 /// Whether some program holds the mutex.
