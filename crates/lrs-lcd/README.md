@@ -15,6 +15,7 @@ fn main() -> std::io::Result<()> {
         let Some(port) = model.find()? else { continue };
         let mut display = model.open(&port, false)?;
         display.set_brightness(50)?;
+        display.set_screen(true)?;
         let rect = Rect { x: 20, y: 20, width: 100, height: 50 };
         display.draw(rect, &[0xff, 0x8a, 0x4c].repeat(100 * 50))?;
     }

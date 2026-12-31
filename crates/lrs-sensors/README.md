@@ -8,13 +8,13 @@ cargo add lrs-sensors
 ```
 
 ```rust
-use std::time::Duration;
+use std::{thread, time::Duration};
 
 use lrs_sensors::{Options, Sensors, default_collectors};
 
 let sensors = Sensors::start(default_collectors(&Options::default()));
-// The first readings.
-sensors.wait(0, Some(Duration::from_secs(2)));
+// Rates need two samples.
+thread::sleep(Duration::from_secs(3));
 for group in sensors.snapshot().groups {
     println!("{}", group.name);
     for sensor in group.sensors {
