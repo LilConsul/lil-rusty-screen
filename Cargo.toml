@@ -20,6 +20,7 @@ lrs-lcd = { path = "crates/lrs-lcd", version = "=0.1.0" }
 lrs-program = { path = "crates/lrs-program", version = "=0.1.0" }
 lrs-sensors = { path = "crates/lrs-sensors", version = "=0.1.0" }
 lrs-theme = { path = "crates/lrs-theme", version = "=0.1.0" }
+lrs-update = { path = "crates/lrs-update", version = "=0.1.0" }
 
 ab_glyph = "0.2.33"
 async-channel = "2.5.0"

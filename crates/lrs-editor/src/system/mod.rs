@@ -1,12 +1,14 @@
 //! What comes from Windows: its fonts, its pointers, which programs run and start with it, the
-//! recycle bin and downloads.
+//! recycle bin.
 
 pub mod autostart;
 pub mod fonts;
 pub mod pointers;
 mod recycle;
-pub mod web;
 
+use std::sync::{Mutex, PoisonError};
+
+use lrs_control::EDITOR_MUTEX;
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
 };
@@ -14,23 +16,35 @@ use windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
-use windows::core::PCWSTR;
+use windows::core::{HSTRING, PCWSTR};
 
 pub use recycle::recycle;
 
-/// Held while the editor is open. `installer/setup.iss` waits for it, and cannot see the event.
-const OPEN: PCWSTR = windows::core::w!("Local\\lil-rusty-screen-editor-open");
+/// The installer looks for this mutex, because it cannot see the event.
+static OPEN: Mutex<Option<usize>> = Mutex::new(None);
 
 /// Whether this is the only editor in this Windows session. Otherwise the first one is asked to
 /// come to the front: it runs `show`, on a thread of its own.
 pub fn first_instance(show: impl Fn() + Send + 'static) -> bool {
     let is_first = first(windows::core::w!("Local\\lil-rusty-screen-editor"), show);
     if is_first {
-        // Never closed: Windows does it at the end of the process.
-        // SAFETY: the name is valid.
-        let _ = unsafe { CreateMutexW(None, false, OPEN) };
+        show_open(true);
     }
     is_first
+}
+
+/// Whether other programs see that the editor is open. The end of the process ends it too.
+pub fn show_open(is_open: bool) {
+    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if is_open && open.is_none() {
+        // SAFETY: the name is valid.
+        let mutex = unsafe { CreateMutexW(None, false, &HSTRING::from(EDITOR_MUTEX)) };
+        // A number, because a handle does not go to another thread.
+        *open = mutex.ok().map(|mutex| mutex.0 as usize);
+    } else if !is_open && let Some(mutex) = open.take() {
+        // SAFETY: it is open, and nobody else has it.
+        let _ = unsafe { CloseHandle(HANDLE(mutex as _)) };
+    }
 }
 
 fn first(name: PCWSTR, show: impl Fn() + Send + 'static) -> bool {
@@ -67,7 +81,7 @@ pub(crate) mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use windows::core::{HSTRING, Owned};
+    use windows::core::Owned;
 
     use super::*;
 

@@ -11,7 +11,7 @@ use windows::Win32::System::SystemServices::HEAP_OPTIMIZE_RESOURCES_INFORMATION;
 use crate::dark::Dark;
 use crate::monitor::Monitor;
 use crate::show::{Inbox, Report, Wanted};
-use crate::tray;
+use crate::{tray, updates};
 
 /// The only one that fills the inbox of the drawing loop.
 pub struct Control {
@@ -103,6 +103,9 @@ impl Control {
             let mut state = self.lock();
             let result = change(&mut state.monitor);
             self.dark.follow(state.monitor.off_when());
+            if let Some(updates) = updates::get() {
+                updates.follow(state.monitor.checks_updates());
+            }
             self.publish(&state);
             result
         };

@@ -5,6 +5,7 @@ use std::time::Duration;
 pub mod control;
 pub mod dark;
 pub mod end;
+pub mod errand;
 pub mod log;
 pub mod monitor;
 pub mod session;
@@ -12,6 +13,7 @@ pub mod setup;
 pub mod show;
 pub mod stop;
 pub mod tray;
+pub mod updates;
 pub mod watch;
 
 /// Rates need two samples, and the slowest such collector (`processes`) samples every 2 s.

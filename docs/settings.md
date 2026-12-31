@@ -22,7 +22,12 @@ monitors_off = true
 
 [sensors]
 # ping = "1.1.1.1"           # measures latency to this host
+
+[updates]
+check = true                 # asks GitHub once a day for a new version
 ```
+
+The question for a new version says nothing about you or your PC, though GitHub sees the IP address, as with any web page.
 
 `pixel_shift` moves the picture by one pixel every 3 minutes, so that it leaves fewer traces on the display.
 

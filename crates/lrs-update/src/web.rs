@@ -9,7 +9,9 @@ use windows::Win32::Networking::WinHttp::{
     WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
     WinHttpSendRequest, WinHttpSetTimeouts,
 };
-use windows::Win32::Security::Cryptography::{BCRYPT_SHA1_ALG_HANDLE, BCryptHash};
+use windows::Win32::Security::Cryptography::{
+    BCRYPT_ALG_HANDLE, BCRYPT_SHA1_ALG_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptHash,
+};
 use windows::core::{Error, HSTRING, PCWSTR, w};
 
 /// In milliseconds: to find the server and to connect to it.
@@ -34,6 +36,15 @@ impl From<String> for Problem {
 
 /// The file at `url`, or why there is none. More than `limit` bytes are an error.
 pub fn get(url: &str, limit: usize) -> Result<Vec<u8>, Problem> {
+    download(url, limit, &mut |_| {})
+}
+
+/// Like [`get`]. `progress` gets the number of bytes that are here.
+pub fn download(
+    url: &str,
+    limit: usize,
+    progress: &mut dyn FnMut(usize),
+) -> Result<Vec<u8>, Problem> {
     let Address {
         is_secure,
         host,
@@ -109,6 +120,7 @@ pub fn get(url: &str, limit: usize) -> Result<Vec<u8>, Problem> {
         if count == 0 {
             return Ok(body);
         }
+        progress(body.len());
     }
 }
 
@@ -134,9 +146,23 @@ pub fn git_hash(content: &[u8]) -> String {
     let mut object = format!("blob {}\0", content.len()).into_bytes();
     object.extend_from_slice(content);
     let mut hash = [0; 20];
+    fill(BCRYPT_SHA1_ALG_HANDLE, &object, &mut hash);
+    to_hex(&hash)
+}
+
+pub fn sha256(content: &[u8]) -> String {
+    let mut hash = [0; 32];
+    fill(BCRYPT_SHA256_ALG_HANDLE, content, &mut hash);
+    to_hex(&hash)
+}
+
+fn fill(algorithm: BCRYPT_ALG_HANDLE, content: &[u8], hash: &mut [u8]) {
     // SAFETY: the algorithm is built into Windows, and both slices are valid.
-    let result = unsafe { BCryptHash(BCRYPT_SHA1_ALG_HANDLE, None, &object, &mut hash) };
-    result.ok().expect("Windows knows SHA-1");
+    let result = unsafe { BCryptHash(algorithm, None, content, hash) };
+    result.ok().expect("Windows knows the algorithm");
+}
+
+fn to_hex(hash: &[u8]) -> String {
     hash.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02x}");
         text
@@ -193,33 +219,10 @@ impl<'a> Address<'a> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
-    use std::thread;
 
     use super::*;
-
-    /// The address of a server that answers once.
-    fn serve(status: &'static str, body: Vec<u8>) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let lines = BufReader::new(&stream).lines();
-            let request: Vec<_> = lines
-                .map_while(Result::ok)
-                .take_while(|line| !line.is_empty())
-                .collect();
-            assert!(request[0].starts_with("GET /a/b.png "), "{request:?}");
-            let length = body.len();
-            let head = format!(
-                "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
-            );
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(&body);
-        });
-        format!("http://{address}/a/b.png")
-    }
+    use crate::tests::serve;
 
     #[test]
     fn a_file_arrives_whole() {
@@ -230,12 +233,31 @@ mod tests {
             get(&serve("200 OK", body.clone()), body.len()).unwrap(),
             body
         );
-        assert!(get(&serve("200 OK", Vec::new()), 0).unwrap().is_empty());
+        assert!(get(&serve("200 OK", ""), 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn progress_grows_to_the_whole() {
+        let mut seen = Vec::new();
+        let address = serve("200 OK", vec![7; 200_000]);
+        download(&address, 200_000, &mut |bytes| seen.push(bytes)).unwrap();
+        assert!(
+            seen.is_sorted() && seen.last() == Some(&200_000),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn sha256_is_the_known_one() {
+        assert_eq!(
+            sha256(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
     }
 
     #[test]
     fn what_goes_wrong_is_told() {
-        let error = get(&serve("404 Not Found", b"no".into()), 10).unwrap_err();
+        let error = get(&serve("404 Not Found", "no"), 10).unwrap_err();
         assert_eq!(error.status, Some(404));
         let error = get(&serve("200 OK", vec![0; 11]), 10).unwrap_err();
         assert!(error.text.ends_with("larger than 10 bytes"), "{error:?}");

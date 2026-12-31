@@ -18,6 +18,8 @@ pub struct Config {
     pub pixel_shift: bool,
     pub off_when: OffWhen,
     pub ping: Option<String>,
+    /// Whether the programs ask for a new version once a day.
+    pub check_updates: bool,
 }
 
 /// When the display goes dark with the PC.
@@ -74,12 +76,13 @@ impl Default for Config {
             pixel_shift: true,
             off_when: OffWhen::default(),
             ping: None,
+            check_updates: true,
         }
     }
 }
 
 /// A name that ends a path belongs to a table that is not checked further.
-const KNOWN_KEYS: [&str; 10] = [
+const KNOWN_KEYS: [&str; 11] = [
     "theme",
     "display.model",
     "display.port",
@@ -89,6 +92,7 @@ const KNOWN_KEYS: [&str; 10] = [
     "display.off_when.locked",
     "display.off_when.monitors_off",
     "sensors.ping",
+    "updates.check",
     // Read by the editor alone.
     "editor",
 ];
@@ -99,6 +103,7 @@ struct Raw {
     theme: Option<Spanned<String>>,
     display: RawDisplay,
     sensors: RawSensors,
+    updates: RawUpdates,
 }
 
 #[derive(Default, Deserialize)]
@@ -117,6 +122,12 @@ struct RawOffWhen {
     sleep: Option<bool>,
     locked: Option<bool>,
     monitors_off: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawUpdates {
+    check: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -186,6 +197,7 @@ impl Config {
                 "" => Err("`ping` must be a host name or an address".into()),
                 _ => Ok(host),
             })?,
+            check_updates: raw.updates.check.unwrap_or(true),
         };
         Ok(Loaded { config, warnings })
     }
@@ -292,6 +304,9 @@ monitors_off = true
 [sensors]
 # ping = "1.1.1.1"
 
+[updates]
+check = true
+
 [editor]
 language = "en"
 "#;
@@ -316,6 +331,21 @@ language = "en"
     }
 
     #[test]
+    fn updates_are_checked_by_default() {
+        for (text, is_on) in [
+            ("", true),
+            ("[updates]", true),
+            ("[updates]\ncheck = true", true),
+            ("[updates]\ncheck = false", false),
+        ] {
+            let loaded = parse(text).unwrap();
+            assert_eq!(loaded.config.check_updates, is_on, "{text}");
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        }
+        assert_eq!(parse("[updates]\ncheck = 1").unwrap_err().line, Some(2));
+    }
+
+    #[test]
     fn every_key_is_read() {
         let loaded = parse(
             r#"
@@ -328,6 +358,8 @@ pixel_shift = false
 off_when = { sleep = false, locked = false, monitors_off = false }
 [sensors]
 ping = "example.org"
+[updates]
+check = false
 "#,
         );
         let expected = Config {
@@ -342,6 +374,7 @@ ping = "example.org"
                 monitors_off: false,
             },
             ping: Some("example.org".into()),
+            check_updates: false,
         };
         assert_eq!(loaded.unwrap().config, expected);
     }

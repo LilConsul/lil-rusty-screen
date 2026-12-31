@@ -4084,6 +4084,7 @@ dependencies = [
  "lrs-program",
  "lrs-sensors",
  "lrs-theme",
+ "lrs-update",
  "serde_json",
  "windows 0.101.0",
 ]
@@ -4173,6 +4174,7 @@ dependencies = [
  "lrs-program",
  "lrs-sensors",
  "lrs-theme",
+ "lrs-update",
  "raw-window-handle",
  "rust-i18n",
  "serde",
@@ -4217,6 +4219,16 @@ dependencies = [
  "png",
  "serde",
  "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "lrs-update"
+version = "0.1.0"
+dependencies = [
+ "lrs-control",
+ "serde",
+ "serde_json",
+ "windows 0.101.0",
 ]
 
 [[package]]

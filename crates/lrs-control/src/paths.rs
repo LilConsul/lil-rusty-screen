@@ -49,6 +49,11 @@ impl Paths {
         self.root.join("monitor.log")
     }
 
+    /// What both programs know about new versions.
+    pub fn updates(&self) -> PathBuf {
+        self.root.join("updates.json")
+    }
+
     pub fn themes(&self) -> PathBuf {
         self.root.join("themes")
     }

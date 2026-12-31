@@ -11,11 +11,12 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Entity, IntoElement, Pixels, Render, SharedString, Subscription, Task,
-    Window, div, px,
+    AnyElement, Context, Entity, IntoElement, Pixels, Render, ScrollHandle, SharedString,
+    Subscription, Task, Window, div, px,
 };
 use lrs_control::Config;
 use lrs_lcd::models;
+use lrs_update::Version;
 use rust_i18n::t;
 use toml_edit::Value;
 
@@ -25,6 +26,7 @@ use crate::system::autostart::{Autostart, AutostartState};
 use crate::ui::controls::{self, Built, Choice, Setting};
 use crate::ui::state::State;
 use crate::ui::style::{ROW, round, space};
+use crate::ui::updates::Updates;
 
 /// How often to look whether Windows still starts the monitor.
 const LOOK: Duration = Duration::from_secs(1);
@@ -43,6 +45,8 @@ const PING: &str = "sensors.ping";
 
 pub struct SettingsPage {
     state: Entity<State>,
+    updates: Entity<Updates>,
+    scroll: ScrollHandle,
     /// `None` where nobody asked for it, as in tests.
     autostart: Option<Autostart>,
     autostart_state: AutostartState,
@@ -57,11 +61,16 @@ pub struct SettingsPage {
     writing: Option<Task<()>>,
     /// Looks at Windows as long as the page is shown.
     watching: Option<Task<()>>,
-    _events: [Subscription; 2],
+    _events: [Subscription; 3],
 }
 
 impl SettingsPage {
-    pub fn new(state: Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        state: Entity<State>,
+        updates: Entity<Updates>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let config = state.read(cx).config().cloned().unwrap_or_default();
         let language = state.read(cx).settings().map(|s| s.language());
         let languages = i18n::languages().into_iter().map(|(code, name)| Choice {
@@ -118,6 +127,7 @@ impl SettingsPage {
         });
         Self {
             _events: [
+                cx.observe(&updates, |_, _, cx| cx.notify()),
                 cx.observe_in(&state, window, |this, _, window, cx| {
                     this.follow(window, cx)
                 }),
@@ -137,6 +147,8 @@ impl SettingsPage {
                 ),
             ],
             state,
+            updates,
+            scroll: ScrollHandle::new(),
             autostart: None,
             autostart_state: AutostartState::Off,
             language,
@@ -148,6 +160,11 @@ impl SettingsPage {
             writing: None,
             watching: None,
         }
+    }
+
+    #[cfg(test)]
+    pub fn scroll_to_end(&self) {
+        self.scroll.scroll_to_bottom();
     }
 
     pub fn set_autostart(&mut self, autostart: Autostart) {
@@ -260,6 +277,33 @@ impl SettingsPage {
                 this.write(key, (*is_on).into(), cx);
             }));
         row(label, switch, cx)
+    }
+
+    /// The version of this program, and whether there is a newer one.
+    fn version(&self, cx: &mut Context<Self>) -> AnyElement {
+        let updates = self.updates.read(cx);
+        let is_checking = updates.is_checking();
+        let answer = if is_checking {
+            Some(t!("settings.checking").into_owned().into())
+        } else {
+            updates.answer().cloned()
+        };
+        let button = Button::new("check-now")
+            .small()
+            .label(t!("settings.check-now").into_owned())
+            .disabled(is_checking)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.updates.update(cx, |updates, cx| updates.check_now(cx));
+            }));
+        let answer = answer.map(|answer| hint("update-answer", answer, cx));
+        let content = div()
+            .flex()
+            .items_center()
+            .gap(space::S)
+            .child(Version::ours().to_string())
+            .child(button);
+        let content = div().child(content).children(answer);
+        row(t!("settings.version").into_owned(), content, cx)
     }
 
     /// Whether the monitor runs, and the button that changes it.
@@ -531,12 +575,22 @@ impl Render for SettingsPage {
             ),
         ]
         .map(|(key, is_on, label)| self.switch(key, is_on, label.into_owned(), cx));
+        let updates = vec![
+            self.version(cx),
+            self.switch(
+                "updates.check",
+                config.check_updates,
+                t!("settings.check-updates").into_owned(),
+                cx,
+            ),
+        ];
         let ping = row(t!("settings.ping").into_owned(), ping, cx);
         div()
             .id("settings")
             .test_support()
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .p(space::L)
             .flex()
             .flex_col()
@@ -551,6 +605,7 @@ impl Render for SettingsPage {
             .child(group(t!("settings.display").into_owned(), display, cx))
             .child(group(t!("settings.off-when").into_owned(), off.into(), cx))
             .child(group(t!("settings.sensors").into_owned(), vec![ping], cx))
+            .child(group(t!("settings.updates").into_owned(), updates, cx))
     }
 }
 
@@ -583,6 +638,13 @@ mod tests {
             });
         }
 
+        /// The lowest group is below the window.
+        fn scroll_settings(&self, cx: &mut TestAppContext) {
+            self.rig.act(cx, |view, _, cx| {
+                view.read(cx).settings().read(cx).scroll_to_end()
+            });
+        }
+
         fn enter(&self, cx: &mut TestAppContext) {
             self.rig.act(cx, |_, window, cx| window.press("enter", cx));
         }
@@ -606,6 +668,11 @@ mod tests {
         ] {
             desk.click(key, cx);
         }
+        desk.scroll_settings(cx);
+        desk.click("updates.check", cx);
+        assert!(before.check_updates && !desk.saved().check_updates);
+        desk.click("page-editor", cx);
+        desk.click("page-settings", cx);
         desk.fill(PORT, " com7 ", cx);
         desk.enter(cx);
         desk.fill(PING, "example.com", cx);

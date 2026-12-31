@@ -360,7 +360,7 @@ impl State {
         let text = editing.document().text();
         let file = editing.folder().join(FILE);
         let written = std::fs::create_dir_all(editing.folder())
-            .and_then(|()| files::replace(&file, text.as_bytes()));
+            .and_then(|()| lrs_control::replace_file(&file, text.as_bytes()));
         if let Err(error) = written {
             self.tell(format!("{}: {error}", file.display()), cx);
             return false;

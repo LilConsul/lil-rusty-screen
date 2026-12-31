@@ -132,6 +132,10 @@ impl Monitor {
         self.config.off_when
     }
 
+    pub fn checks_updates(&self) -> bool {
+        self.config.check_updates
+    }
+
     /// Of the state that is wanted now, also if it could not be loaded.
     pub fn number(&self) -> u64 {
         self.number

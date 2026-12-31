@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::TestSupportExt;
@@ -31,6 +31,8 @@ use crate::ui::panels::properties::Properties;
 use crate::ui::pointers;
 use crate::ui::state::State;
 use crate::ui::style::space;
+use crate::ui::updates::{Ready, Updates};
+use crate::updating::Offer;
 use theme_list::{Chosen, ThemeList};
 
 mod header;
@@ -64,6 +66,9 @@ pub struct EditorWindow {
     properties: Entity<Properties>,
     themes: Entity<ThemesPage>,
     settings: Entity<SettingsPage>,
+    updates: Entity<Updates>,
+    /// The unsaved text that the user gave up for an update.
+    given_up: Option<String>,
     /// While it is open.
     theme_list: Option<(Entity<ThemeList>, Subscription)>,
     page: Page,
@@ -72,7 +77,7 @@ pub struct EditorWindow {
     /// A question is open, or its answer is being carried out.
     is_asking: bool,
     recycle: fn(&Path) -> io::Result<()>,
-    _events: [Subscription; 4],
+    _events: [Subscription; 7],
 }
 
 impl EditorWindow {
@@ -87,7 +92,8 @@ impl EditorWindow {
         let library = cx.new(|cx| Library::new(state.clone(), focus.clone(), window, cx));
         let properties = cx.new(|cx| Properties::new(state.clone(), window, cx));
         let themes = cx.new(|cx| ThemesPage::new(state.clone(), window, cx));
-        let settings = cx.new(|cx| SettingsPage::new(state.clone(), window, cx));
+        let updates = cx.new(|_| Updates::new(state.clone()));
+        let settings = cx.new(|cx| SettingsPage::new(state.clone(), updates.clone(), window, cx));
         window.focus(&focus, cx);
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -96,6 +102,16 @@ impl EditorWindow {
         });
         Self {
             _events: [
+                cx.observe(&updates, |_, _, cx| cx.notify()),
+                cx.subscribe_in(&updates, window, |this, _, Ready(setup), window, cx| {
+                    this.install_update(setup.clone(), window, cx);
+                }),
+                // The monitor may have found a new version meanwhile.
+                cx.observe_window_activation(window, |this, window, cx| {
+                    if window.is_window_active() {
+                        this.updates.update(cx, |updates, cx| updates.read(cx));
+                    }
+                }),
                 cx.observe(&state, |_, _, cx| cx.notify()),
                 cx.subscribe_in(&library, window, |this, _, Picked(item), window, cx| {
                     this.focus_page(window, cx);
@@ -117,6 +133,8 @@ impl EditorWindow {
             properties,
             themes,
             settings,
+            updates,
+            given_up: None,
             theme_list: None,
             page: Page::Editor,
             focus: cx.focus_handle(),
@@ -333,6 +351,74 @@ impl EditorWindow {
         );
     }
 
+    /// What the button about a new version does.
+    fn update_clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_asking {
+            return;
+        }
+        match self.updates.read(cx).offer() {
+            Offer::Update(_) => self.start_update(window, cx),
+            Offer::Get(_) => cx.open_url(&self.updates.read(cx).page()),
+            Offer::Failed(reason) => {
+                let question = [t!("update.failed"), reason.into()];
+                let answers = [t!("update.again"), t!("update.page"), t!("update.cancel")];
+                self.ask(
+                    question,
+                    &answers,
+                    window,
+                    cx,
+                    |this, answer, window, cx| match answer {
+                        0 => this.start_update(window, cx),
+                        1 => cx.open_url(&this.updates.read(cx).page()),
+                        _ => {}
+                    },
+                );
+            }
+            Offer::Nothing | Offer::Downloading(_) | Offer::Installing => {}
+        }
+    }
+
+    /// The editor closes at the end, so it asks about unsaved changes first.
+    fn start_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.given_up = None;
+        let download = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            this.given_up = this.unsaved(cx);
+            this.updates.update(cx, |updates, cx| updates.download(cx));
+        };
+        if self.unsaved(cx).is_none() {
+            download(self, window, cx);
+        } else {
+            self.ask_to_leave(window, cx, download);
+        }
+    }
+
+    /// Asks again if there are other unsaved changes than before the download.
+    fn install_update(&mut self, setup: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        // The button is there for another try.
+        if self.is_asking {
+            return;
+        }
+        let install = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            let updates = this.updates.clone();
+            if updates.update(cx, |updates, cx| updates.install(&setup, cx)) {
+                this.state.update(cx, |state, _| state.close());
+                window.remove_window();
+            }
+        };
+        let unsaved = self.unsaved(cx);
+        if unsaved.is_none() || unsaved == self.given_up {
+            install(self, window, cx);
+        } else {
+            self.ask_to_leave(window, cx, install);
+        }
+    }
+
+    fn unsaved(&self, cx: &App) -> Option<String> {
+        let state = self.state.read(cx);
+        let editing = state.editing().filter(|_| !state.is_saved())?;
+        Some(editing.document().text())
+    }
+
     /// `false` if the window closes later, after a question about unsaved changes.
     fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.is_asking {
@@ -414,6 +500,10 @@ impl EditorWindow {
 
     pub fn properties(&self) -> &Entity<Properties> {
         &self.properties
+    }
+
+    pub fn updates(&self) -> &Entity<Updates> {
+        &self.updates
     }
 
     pub fn settings(&self) -> &Entity<SettingsPage> {
