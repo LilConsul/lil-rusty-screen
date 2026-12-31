@@ -1,4 +1,4 @@
-//! The window: its bar and the page under it. The editor is the screen and the side column.
+//! The window: its header and the page under it. The editor is the screen and the side column.
 
 use std::borrow::Cow;
 use std::io;
@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, TitleBar};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyBinding, Pixels,
@@ -16,7 +16,6 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
-use crate::monitor::label::Label;
 use crate::monitor::link::{Connection, Order};
 use crate::storage::files::Theirs;
 use crate::system;
@@ -31,6 +30,8 @@ use crate::ui::panels::properties::Properties;
 use crate::ui::pointers;
 use crate::ui::state::State;
 use crate::ui::style::space;
+
+mod header;
 
 const CONTEXT: &str = "Editor";
 /// The two parts of the side column share a higher or lower window in this proportion.
@@ -413,29 +414,6 @@ impl EditorWindow {
         }
     }
 
-    /// What the display shows, as a colored dot and a text.
-    fn status(&self, cx: &App) -> impl IntoElement + use<> {
-        let label = self.state.read(cx).label();
-        let theme = cx.theme();
-        let color = match label {
-            Label::UpToDate => theme.success,
-            Label::Older | Label::NotShown | Label::Sending | Label::Changing => theme.warning,
-            Label::Problem(_) | Label::OtherFolder | Label::OtherVersion(_) => theme.danger,
-            Label::Dark | Label::NotRunning => theme.muted_foreground,
-        };
-        div()
-            .id("status")
-            .test_support()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(space::S)
-            .text_sm()
-            .text_color(theme.muted_foreground)
-            .child(div().flex_none().size(space::S).rounded_full().bg(color))
-            .child(div().min_w_0().text_ellipsis().child(label.text()))
-    }
-
     fn show_on_display(&self, cx: &App) {
         let state = self.state.read(cx);
         state.show_on_display();
@@ -443,103 +421,6 @@ impl EditorWindow {
             // The new one shows the draft when it runs.
             state.send(Order::Restart);
         }
-    }
-
-    fn tabs(&self, cx: &mut Context<Self>) -> Vec<Button> {
-        let pages = [
-            ("page-editor", Page::Editor, t!("bar.editor")),
-            ("page-themes", Page::Themes, t!("bar.themes")),
-            ("page-settings", Page::Settings, t!("bar.settings")),
-        ];
-        let tab = |(id, page, label): (&'static str, Page, Cow<'static, str>)| {
-            Button::new(id)
-                .small()
-                .ghost()
-                .selected(self.page == page)
-                .label(label.into_owned())
-                .on_click(cx.listener(move |this, _, window, cx| this.go(page, window, cx)))
-        };
-        pages.map(tab).into()
-    }
-
-    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let status = self.status(cx);
-        let state = self.state.read(cx);
-        let is_connected = matches!(state.news().connection, Connection::Connected(_));
-        let is_saved = state.is_saved();
-        let editing = state.editing();
-        let has_theme = editing.is_some();
-        let [can_undo, can_redo] =
-            [Editing::can_undo, Editing::can_redo].map(|can| editing.is_some_and(can));
-        let button = |id: &'static str, icon: &'static str, tooltip: String| {
-            Button::new(id)
-                .small()
-                .icon(Icon::empty().path(icon))
-                .tooltip(tooltip)
-        };
-        // The bar is the caption, where Windows moves the window and keeps the release of the mouse
-        // button. The buttons are cut out of it.
-        let buttons = || div().occlude().flex().items_center().gap(space::S);
-        div()
-            .flex_1()
-            .min_w_0()
-            .pr(space::S)
-            .flex()
-            .items_center()
-            .gap(space::S)
-            .child(
-                buttons()
-                    .children(self.tabs(cx))
-                    .when(self.page == Page::Editor, |bar| {
-                        bar.child(
-                            button("undo", "icons/undo-2.svg", t!("bar.undo").into_owned())
-                                .disabled(!can_undo)
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.step(Editing::undo, cx)),
-                                ),
-                        )
-                        .child(
-                            button("redo", "icons/redo-2.svg", t!("bar.redo").into_owned())
-                                .disabled(!can_redo)
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.step(Editing::redo, cx)),
-                                ),
-                        )
-                    }),
-            )
-            .child(div().flex_1())
-            .child(status)
-            .child(
-                buttons()
-                    .child(
-                        Button::new("reset")
-                            .small()
-                            .label(t!("bar.reset").into_owned())
-                            .tooltip(t!("bar.reset-tooltip").into_owned())
-                            .disabled(!is_connected)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.state.read(cx).send(Order::Redraw);
-                            })),
-                    )
-                    .child(
-                        Button::new("save")
-                            .small()
-                            .label(t!("bar.save").into_owned())
-                            .tooltip(t!("bar.save-tooltip").into_owned())
-                            .disabled(is_saved)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.save(window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("show")
-                            .small()
-                            .primary()
-                            .label(t!("bar.show").into_owned())
-                            .disabled(!has_theme)
-                            .on_click(cx.listener(|this, _, _, cx| this.show_on_display(cx))),
-                    ),
-            )
     }
 }
 
@@ -614,7 +495,8 @@ impl EditorWindow {
 
 impl Render for EditorWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let bar = self.bar(cx);
+        let title = self.title(cx);
+        let tools = (self.page == Page::Editor).then(|| self.tools(cx));
         let page: AnyElement = match self.page {
             Page::Editor => self.editor(cx).into_any_element(),
             Page::Themes => self.themes.clone().into_any_element(),
@@ -638,7 +520,8 @@ impl Render for EditorWindow {
             .flex_col()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(TitleBar::new().child(bar))
+            .child(TitleBar::new().child(title))
+            .children(tools)
             .child(div().flex_1().min_h_0().child(page))
             .children(notice)
             .child(pointers::settled())
@@ -1421,11 +1304,47 @@ pub(crate) mod tests {
     }
 
     #[gpui_kit::test]
+    async fn the_tools_are_only_on_the_editor_page(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        for (page, has_tools) in [
+            ("page-themes", false),
+            ("page-settings", false),
+            ("page-editor", true),
+        ] {
+            rig.act(cx, |_, window, cx| window.click(page, cx));
+            rig.act(cx, |_, window, _| {
+                for id in ["tools", "undo", "save", "show"] {
+                    assert_eq!(window.try_find(id).is_some(), has_tools, "{page}: {id}");
+                }
+                assert!(window.try_find("status").is_some());
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn a_long_name_leaves_room_for_the_buttons(cx: &mut TestAppContext) {
+        let rig = Rig::open(BOX, cx).await;
+        cx.simulate_window_resize(rig.window, SMALLEST);
+        rig.edit(cx, |editing| {
+            let name = "Wide ".repeat(12);
+            editing
+                .change(None, |document| document.set_head("name", name.into()))
+                .unwrap();
+        });
+        rig.act(cx, |_, window, _| {
+            let [name, reset, show] =
+                ["theme-name", "reset", "show"].map(|id| window.find(id).bounds());
+            assert!(name.right() <= reset.left() && show.right() <= SMALLEST.width);
+            assert!(name.size.width > px(100.0));
+        });
+    }
+
+    #[gpui_kit::test]
     async fn the_buttons_in_the_title_bar_do_not_move_the_window(cx: &mut TestAppContext) {
         let rig = Rig::open(BOX, cx).await;
         // The space between two buttons shows whether they lie in the caption; moving the window is
         // a panic in tests.
-        for id in ["page-editor", "page-themes", "save"] {
+        for id in ["page-editor", "page-themes"] {
             let button = rig.act(cx, |_, window, _| window.find(id).bounds());
             let at = point(button.right() + px(2.0), button.center().y);
             let mut cx = VisualTestContext::from_window(rig.window, cx);
