@@ -31,6 +31,10 @@ pub use collector::*;
 pub use model::*;
 pub use runtime::{Diagnostic, Sensors, Snapshot, Waker};
 
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
+
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct Options {

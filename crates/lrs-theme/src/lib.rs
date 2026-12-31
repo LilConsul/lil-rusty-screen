@@ -23,3 +23,7 @@ pub use scene::{ANIMATION, Patch, Scene};
 pub use shift::{MAX_SHIFT, first_step};
 pub use template::{Template, find};
 pub use theme::{About, Background, ElementSpec, Theme, ThemeError, system_fonts};
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
