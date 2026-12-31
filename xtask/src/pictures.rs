@@ -20,10 +20,11 @@ const SHEET: (u32, u32) = (1280, 780 + 11 * PART.1);
 const PART: (u32, u32) = (232, 136);
 const PARTS: u32 = 51;
 /// Name, left, top, width and height on the sheet, in points.
-const PIECES: [(&str, u32, u32, u32, u32); 7] = [
+const PIECES: [(&str, u32, u32, u32, u32); 8] = [
     ("start", 0, 0, 640, 390),
     ("work", 640, 0, 640, 390),
     ("end", 0, 390, 640, 390),
+    ("folder", 640 + 32, 390 + 190, 280, 32),
     ("change", 640 + 232, 390 + 158, 80, 24),
     ("go", 640 + 32, 390 + 318, 160, 40),
     ("on", 640 + 32, 390 + 242, 16, 16),
@@ -164,7 +165,7 @@ mod tests {
             picture.get_pixel(214, 101).0[0]
         };
         assert!(last("100-p00.bmp") < 100 && last("100-p50.bmp") > 200);
-        assert_eq!(fs::read_dir(&folder).unwrap().count(), 3 * (7 + 51));
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 3 * (8 + 51));
         fs::remove_dir_all(folder).unwrap();
     }
 

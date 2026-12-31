@@ -40,7 +40,7 @@ over the right and lower edge.
 | Start | Title, folder with *Change*, two check boxes, *Install* | The crab |
 | Progress | Title, one line | The percentage and a bar of 20 parts, both completely visible |
 | Problem | What `PrepareToInstall` says, *Back* | The crab |
-| End | Title, one line, *Open the editor* | The theme Crimson Hour |
+| End | Title, one line, *Open the editor*, a small *Close* **(call)** | The theme Crimson Hour |
 
 - Distances are 8 between things, 16 to 24 between groups. Corners are 4, as in the editor.
 - The title of the start page has two lines: "Small screen," and "big crab".

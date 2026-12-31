@@ -29,6 +29,8 @@ owner's settings.
 `just package` makes the installer and the portable zip in `target/installer` and needs Inno Setup. The installer and the
 monitor's `--stop` turn off the monitor that runs on this PC, so ask the owner before you run them.
 
+`just installer-pictures` draws the pictures and the icon of the installer again. Run it after a change in `installer/art`. It needs Edge.
+
 `just bump <patch|minor|major|0.2.0>` opens a pull request with a new version, and merging that publishes a release.
 With `--notes <file>` its text goes into `CHANGELOG.md` and above the list of pull requests on the release.
 `just release` publishes the version that `main` has now. Both are for the owner, who can also type `/release minor`:
@@ -86,7 +88,9 @@ running, so it changes what the display shows. Give it the same `--data`.
 - `xtask/`: the program behind `just package`, `just bump` and `just release`, also for `release.yml`. It is never published.
   A release builds the monitor with the profile `release` and the editor with `editor`, which is less optimized but much faster to build.
   There are no scripts for a particular shell: a recipe is one command, and anything longer goes here.
-- `installer/`: `setup.iss` for Inno Setup. In the portable zip, `portable.txt` makes `Paths::user` keep the user's files beside the programs. The installer
+- `installer/`: `setup.iss` for Inno Setup, with the drawn pages in `look.iss`, the folder window in `folder.iss` and every text in `texts.iss`,
+  in four languages. The pictures are cut from the sheets in `art/`, which `just installer-pictures` draws. High contrast gets the
+  standard pages, which `/PLAIN=1` shows for a try, and `/LANG=uk` another language. In the portable zip, `portable.txt` makes `Paths::user` keep the user's files beside the programs. The installer
   stops the monitor with `--stop` and never kills it; its `AppId` never changes.
   An update starts it with `/SILENT`, and with `/EDITOR=<path>` if the editor has to open again.
 - `crates/lrs-update`: asks GitHub for a newer release, remembers it in `updates.json` for both programs, and starts its installer.

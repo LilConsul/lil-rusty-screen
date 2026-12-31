@@ -43,8 +43,8 @@ document.body.innerHTML = [
   page(crab),
   page(display('')),
   page(display('<img class="theme" src="../../docs/themes/images/crimson-hour.png">')),
-  // Only the buttons are cut out of this one.
-  page('<div class="box change"></div><div class="box go"></div><div class="box check on"></div><div class="box check off"></div>'),
+  // Only the parts are cut out of this one.
+  page(folder + '<div class="box change"></div><div class="box go"></div><div class="box check on"></div><div class="box check off"></div>'),
   ...Array.from({ length: 51 }, (_, i) => `<div class="part">${page(progress(i * 2))}</div>`),
 ].join('');
 </script>

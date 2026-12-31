@@ -82,7 +82,7 @@ Only this one for now. Only one program can use a screen at a time, so close any
 
 1. Get `lil-rusty-screen-*-setup.exe` from the [latest release](https://github.com/LilConsul/lil-rusty-screen/releases/latest) and start it.
 2. In the editor, open *Themes* and press *Use on display* on the one you like.
-3. In *Settings*, turn on *Start with Windows*.
+3. If you turned off *Start with Windows* in the installer, you can turn it on in *Settings*.
 
 The program tells you about a new version and installs it when you agree. The check, once a day, can be turned off in *Settings*.
 
