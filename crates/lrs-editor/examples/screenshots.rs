@@ -13,7 +13,7 @@ use std::{fs, io, thread};
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::test::{TestEventExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, AsyncApp, Bounds, Pixels, Size, WindowBounds, WindowOptions, point, px, size,
 };
@@ -178,6 +178,8 @@ async fn save(window: AnyWindowHandle, name: &str, cx: &mut AsyncApp) -> Result<
         cx.background_executor().timer(PAUSE).await;
         let picture = cx
             .update_window(window, |_, window, cx| {
+                // The mouse of the user may be over the hidden window.
+                window.pointer_move(point(px(-1.0), px(-1.0)), None, cx);
                 window.render_frame(cx);
                 window.render_to_image()
             })
