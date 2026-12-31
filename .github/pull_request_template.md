@@ -11,3 +11,4 @@
 - [ ] `just check` passes
 - [ ] New behavior has tests, or the reason it cannot be tested is given above
 - [ ] Documentation is updated if it describes what changed
+- [ ] `just screenshots` was run if the editor looks different

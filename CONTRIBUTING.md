@@ -38,6 +38,8 @@ The console tool uses the [settings](docs/settings.md) of the monitor, except fo
 just check
 ```
 
+If the editor looks different, run `just screenshots` too and commit the pictures.
+
 CI runs `just lint` on pull requests, and `just test` on `main`
 and on pull requests into it. No display or particular GPU is needed: tests handle missing hardware,
 and `cargo run -- --fake` shows simulated sensors.
