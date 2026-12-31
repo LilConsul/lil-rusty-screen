@@ -7,6 +7,7 @@
 pub mod i18n;
 pub mod monitor;
 pub mod screen;
+pub mod search;
 pub mod storage;
 pub mod system;
 pub mod theme;

@@ -80,7 +80,7 @@ impl EditorWindow {
         let focus = canvas.read(cx).focus_handle(cx);
         let library = cx.new(|cx| Library::new(state.clone(), focus.clone(), window, cx));
         let properties = cx.new(|cx| Properties::new(state.clone(), window, cx));
-        let themes = cx.new(|cx| ThemesPage::new(state.clone(), cx));
+        let themes = cx.new(|cx| ThemesPage::new(state.clone(), window, cx));
         let settings = cx.new(|cx| SettingsPage::new(state.clone(), window, cx));
         window.focus(&focus, cx);
         let view = cx.weak_entity();

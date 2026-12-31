@@ -5,6 +5,7 @@ use lrs_theme::{Control, ElementKind, KindGroup, Property, format};
 use toml_edit::Value;
 
 use crate::i18n::name;
+use crate::search::Search;
 use crate::theme::document::{Document, for_sensor as property_for};
 
 /// What is dragged.
@@ -60,8 +61,7 @@ pub fn kinds(kinds: &'static [ElementKind]) -> Vec<KindButton> {
 
 /// The sensors with every word of `search` in the name or id, their own or that of the group.
 pub fn sensors(snapshot: &Snapshot, offers: &[Offer], search: &str) -> Vec<Section> {
-    let search = search.to_lowercase();
-    let words: Vec<_> = search.split_whitespace().collect();
+    let search = Search::new(search);
     let sections = snapshot.groups.iter().map(|group| {
         let read = group.sensors.iter().map(|sensor| Row {
             id: format!("{}/{}", group.id, sensor.id),
@@ -76,10 +76,7 @@ pub fn sensors(snapshot: &Snapshot, offers: &[Offer], search: &str) -> Vec<Secti
             value: String::new(),
             megabytes: Some(offer.megabytes),
         });
-        let is_wanted = |row: &Row| {
-            let text = format!("{} {} {}", group.name, row.name, row.id).to_lowercase();
-            words.iter().all(|word| text.contains(word))
-        };
+        let is_wanted = |row: &Row| search.finds(&[&group.name, &row.name, &row.id]);
         Section {
             id: group.id.clone(),
             name: group.name.clone(),

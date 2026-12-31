@@ -11,13 +11,13 @@ use lrs_sensors::collectors::fake::Fake;
 use lrs_sensors::{Collector, Offer, Sensors, Snapshot, default_collectors, needs_gpu_watts};
 use lrs_theme::{ElementKind, element_kinds, system_fonts};
 use rust_i18n::t;
-use toml_edit::Value;
+use toml_edit::{Array, Value};
 
 use crate::monitor::label::{Label, label};
 use crate::monitor::link::{Connection, Draft, Link, News, Order, Target};
 use crate::storage::files::{self, Outside, Theirs};
 use crate::storage::images::{self, Fit, Imported};
-use crate::storage::settings::Settings;
+use crate::storage::settings::{Part, Settings};
 use crate::storage::themes::{self, FILE};
 use crate::system::fonts::{self, Font};
 use crate::theme::document::Document;
@@ -25,6 +25,7 @@ use crate::theme::editing::Editing;
 
 /// How long the thread that waits for values may outlive the window.
 const LOOK: Duration = Duration::from_secs(1);
+const COLLAPSED: &str = "editor.collapsed";
 
 pub struct State {
     /// Or why it did not open.
@@ -129,6 +130,26 @@ impl State {
         let result = files.settings.set(key, value);
         self.follow_settings(cx);
         result
+    }
+
+    pub fn is_collapsed(&self, part: &Part) -> bool {
+        let settings = self.settings();
+        settings.is_some_and(|settings| settings.collapsed().iter().any(|known| known.is(part)))
+    }
+
+    /// Keeps it in `config.toml`, or tells why that is not possible.
+    pub fn set_collapsed(&mut self, part: &Part, is_collapsed: bool, cx: &mut Context<Self>) {
+        let settings = self.settings();
+        let mut parts = settings.map_or_else(Vec::new, |settings| settings.collapsed().to_vec());
+        parts.retain(|known| !known.is(part));
+        if is_collapsed {
+            parts.push(part.clone());
+        }
+        let names: Array = parts.iter().map(Part::to_string).collect();
+        let names = (!names.is_empty()).then(|| names.into());
+        if let Err(problem) = self.set_config(COLLAPSED, names, cx) {
+            self.tell(problem, cx);
+        }
     }
 
     pub fn settings(&self) -> Option<&Settings> {
@@ -727,6 +748,16 @@ pub(crate) mod tests {
             self.rig.act(cx, |_, window, cx| window.click(id, cx));
         }
 
+        /// Types into the search of the page *Themes*.
+        pub fn search_themes(&self, text: &str, cx: &mut TestAppContext) {
+            self.click("search-themes", cx);
+            self.rig.act(cx, |_, window, cx| {
+                window.press("ctrl-a", cx);
+                window.input(text, cx);
+            });
+            cx.run_until_parked();
+        }
+
         pub fn has_notice(&self, cx: &mut TestAppContext) -> bool {
             let is_told = self.state(cx, |state, _| state.notice.is_some());
             let is_seen = self
@@ -763,6 +794,26 @@ pub(crate) mod tests {
 
     fn named(name: &str) -> String {
         theme_text(BOX).replace("Test", name)
+    }
+
+    #[gpui_kit::test]
+    async fn collapsing_is_kept_in_the_config(cx: &mut TestAppContext) {
+        let desk = Desk::open("collapsing", cx).await;
+        let config = || fs::read_to_string(desk.paths.config()).unwrap();
+        let of = |name: &str| Part::parse(name).unwrap();
+        desk.state(cx, |state, cx| {
+            state.set_collapsed(&Part::Mine, true, cx);
+            state.set_collapsed(&of("a/b"), true, cx);
+            assert!(state.is_collapsed(&Part::Mine) && state.is_collapsed(&of("A/b")));
+        });
+        let text = config();
+        assert!(text.contains("collapsed = [\"mine\", \"a/b\"]"), "{text}");
+        let again = Settings::load(&desk.paths);
+        assert_eq!(again.collapsed(), [Part::Mine, of("a/b")]);
+        desk.state(cx, |state, cx| state.set_collapsed(&of("A/B"), false, cx));
+        assert!(config().contains("collapsed = [\"mine\"]"));
+        desk.state(cx, |state, cx| state.set_collapsed(&Part::Mine, false, cx));
+        assert!(!config().contains("collapsed"));
     }
 
     #[gpui_kit::test]
