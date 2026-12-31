@@ -225,6 +225,12 @@ pub(crate) fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPA
     {
         tray.add(window);
     }
+    // `tell` takes the lock again.
+    if message == WM_ADD
+        && let Some(updates) = updates::get()
+    {
+        updates.started();
+    }
 }
 
 /// Only the thread of the window can do this.
