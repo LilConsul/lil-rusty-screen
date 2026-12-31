@@ -8,7 +8,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Entity, EventEmitter, IntoElement, ObjectFit, Pixels, Render, RenderImage,
+    AnyElement, Context, Entity, EventEmitter, IntoElement, ObjectFit, Render, RenderImage,
     SharedString, Subscription, Task, Window, div, img, px,
 };
 use lrs_theme::About;
@@ -16,19 +16,27 @@ use rust_i18n::t;
 use toml_edit::Array;
 
 use crate::screen::picture;
+use crate::search::Search;
 use crate::storage::gallery::{self, Gallery, Installed, Listed, Repository, Step};
 use crate::storage::settings::Part;
 use crate::storage::themes;
-use crate::ui::pages::themes::{CARD_WIDTH, PICTURE_HEIGHT};
-use crate::ui::pages::{arrow, count};
+use crate::ui::pages::themes::{CARD_WIDTH, FIELD_WIDTH, PICTURE_HEIGHT};
+use crate::ui::pages::{arrow, count, is_found};
 use crate::ui::state::State;
 use crate::ui::style::{ROW, round, space};
 
 const REPOSITORIES: &str = "editor.repositories";
-const ADDRESS_WIDTH: Pixels = px(300.0);
 
 /// The folders of the user's themes are different now.
 pub struct Changed;
+
+/// What the search came to.
+pub enum Found {
+    Themes,
+    /// None yet.
+    Loading,
+    Nothing,
+}
 
 pub struct GalleryView {
     state: Entity<State>,
@@ -39,6 +47,7 @@ pub struct GalleryView {
     /// Reads `installed`.
     reading: Option<Task<()>>,
     address: Option<Address>,
+    search: Search,
     _changes: Subscription,
 }
 
@@ -83,11 +92,31 @@ impl GalleryView {
             installed: Vec::new(),
             reading: None,
             address: None,
+            search: Search::default(),
         }
     }
 
     pub fn set_gallery(&mut self, gallery: Gallery) {
         self.gallery = Some(gallery);
+    }
+
+    pub fn set_search(&mut self, search: Search, cx: &mut Context<Self>) {
+        self.search = search;
+        cx.notify();
+    }
+
+    pub fn found(&self) -> Found {
+        let mut cards = self.shelves.iter().flat_map(Shelf::cards);
+        let is_loading = |shelf: &Shelf| {
+            shelf.cards.is_none() || shelf.cards().iter().any(|card| card.content.is_none())
+        };
+        if cards.any(|card| card.is_found(&self.search)) {
+            Found::Themes
+        } else if self.shelves.iter().any(is_loading) {
+            Found::Loading
+        } else {
+            Found::Nothing
+        }
     }
 
     /// Asks GitHub for the repositories that were not asked for yet.
@@ -330,15 +359,22 @@ impl GalleryView {
         })
     }
 
-    fn shelf_view(&self, shelf: &Shelf, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// `None` if the search finds nothing there.
+    fn shelf_view(&self, shelf: &Shelf, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let is_searching = !self.search.is_empty();
+        let found = shelf.cards().iter();
+        let found: Vec<_> = found.filter(|card| card.is_found(&self.search)).collect();
+        if is_searching && found.is_empty() {
+            return None;
+        }
         let dim = cx.theme().muted_foreground;
         let name = SharedString::from(shelf.repository.to_string());
         let id = |part: &str| SharedString::from(format!("{part}-{name}"));
         let part = Part::Of(shelf.repository.clone());
-        let is_open = !self.state.read(cx).is_collapsed(&part);
-        let cards = shelf.cards.as_ref().and_then(|cards| cards.as_ref().ok());
-        let number = cards.map(|cards| count(&part, cards.len(), cx));
-        let new_versions = self.new_versions(cards.map_or(&[], Vec::as_slice));
+        let is_open = is_searching || !self.state.read(cx).is_collapsed(&part);
+        let is_listed = matches!(shelf.cards, Some(Ok(_)));
+        let number = is_listed.then(|| count(&part, found.len(), cx));
+        let new_versions = self.new_versions(shelf.cards());
         let new_versions = (new_versions > 0).then(|| {
             div()
                 .id(id("new-versions"))
@@ -347,10 +383,12 @@ impl GalleryView {
                 .text_color(cx.theme().warning)
                 .child(t!("gallery.new-versions", count = new_versions).into_owned())
         });
-        let arrow = arrow(&part, is_open).on_click(cx.listener(move |this, _, _, cx| {
-            this.state
-                .update(cx, |state, cx| state.set_collapsed(&part, is_open, cx));
-        }));
+        let arrow = arrow(&part, is_open)
+            .disabled(is_searching)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.state
+                    .update(cx, |state, cx| state.set_collapsed(&part, is_open, cx));
+            }));
         let page = shelf.repository.page();
         let title = Button::new(id("repository"))
             .small()
@@ -384,8 +422,8 @@ impl GalleryView {
             Some(Ok(cards)) if cards.is_empty() => {
                 line("empty", t!("gallery.empty").into_owned().into(), dim)
             }
-            Some(Ok(cards)) => {
-                let cards: Vec<_> = cards.iter().map(|card| self.card_view(card, cx)).collect();
+            Some(Ok(_)) => {
+                let cards: Vec<_> = found.iter().map(|card| self.card_view(card, cx)).collect();
                 let cards = div().flex().flex_wrap().gap(space::L).children(cards);
                 cards.into_any_element()
             }
@@ -399,13 +437,14 @@ impl GalleryView {
             .children(number)
             .children(new_versions)
             .children(remove);
-        div()
+        let view = div()
             .flex()
             .flex_col()
             .items_start()
             .gap(space::S)
             .child(heading)
-            .children(content)
+            .children(content);
+        Some(view.into_any_element())
     }
 
     fn new_versions(&self, cards: &[Card]) -> usize {
@@ -552,7 +591,26 @@ impl GalleryView {
     }
 }
 
+impl Shelf {
+    /// None as long as they are not known.
+    fn cards(&self) -> &[Card] {
+        match &self.cards {
+            Some(Ok(cards)) => cards,
+            _ => &[],
+        }
+    }
+}
+
 impl Card {
+    fn is_found(&self, search: &Search) -> bool {
+        let repository = self.theme.repository.to_string();
+        let content = self.content.as_ref();
+        let content = content.and_then(|content| content.as_ref().ok());
+        let name = content.map_or("", |content| &content.name);
+        let names = [name, &self.theme.folder, &repository];
+        is_found(search, &names, content.map(|content| &content.about))
+    }
+
     fn new(theme: Listed) -> Self {
         Self {
             theme,
@@ -589,7 +647,7 @@ impl Render for GalleryView {
         let shelves = std::mem::take(&mut self.shelves);
         let views: Vec<_> = shelves
             .iter()
-            .map(|shelf| self.shelf_view(shelf, cx).into_any_element())
+            .filter_map(|shelf| self.shelf_view(shelf, cx))
             .collect();
         self.shelves = shelves;
         let address = self.address.as_ref().map(|address| {
@@ -599,7 +657,7 @@ impl Render for GalleryView {
                 .gap(space::S)
                 .child(
                     div()
-                        .w(ADDRESS_WIDTH)
+                        .w(FIELD_WIDTH)
                         .h(ROW)
                         .child(Input::new(&address.input).id("gallery-address").small()),
                 )
@@ -838,6 +896,84 @@ mod tests {
         );
         press(&desk, "remove-a/b", cx);
         assert!(!config().contains("a/b") && config().contains("mine"));
+    }
+
+    fn crimson() -> String {
+        let about = "author = \"Ann\"\ndescription = \"A rainy night\"\n";
+        theme_text(about).replace("Test", "Crimson")
+    }
+
+    #[gpui_kit::test]
+    async fn the_search_looks_everywhere(cx: &mut TestAppContext) {
+        let github = GitHub::new("search-everywhere");
+        let (red, other) = (crimson(), theme_text(""));
+        let blue = "themes/blue/theme.toml";
+        github.put(&Repository::ours(), &[(RED, &red), (blue, &other)]);
+        let theirs = Repository::parse("a/b").unwrap();
+        github.put(&theirs, &[("themes/green/theme.toml", &other)]);
+        let desk = open("search-everywhere", &github, cx).await;
+        let start = "theme = \"a\"\n\n[editor]\nrepositories = [\"a/b\"]\ncollapsed = [\"mine\", \"a/b\"]\n";
+        fs::write(desk.paths.config(), start).unwrap();
+        desk.look(cx);
+        press(&desk, "page-themes", cx);
+        github.asked();
+
+        let [red, blue] = ["red", "blue"].map(|folder| format!("gallery-{OURS}/{folder}"));
+        let all = [&*red, &*blue, "gallery-a/b/green", "theme-a", "theme-b"];
+        let seen = |cx: &mut TestAppContext| -> Vec<&str> {
+            let all = all.into_iter();
+            all.filter(|id| sees(&desk, id, cx)).collect()
+        };
+        assert_eq!(seen(cx), all[..2]);
+        for text in ["CRIM", "night rainy", "ann", "red"] {
+            desk.search_themes(text, cx);
+            assert_eq!(seen(cx), all[..1], "{text}");
+            assert!(!sees(&desk, "collapse-a/b", cx) && !sees(&desk, "collapse-mine", cx));
+        }
+        desk.search_themes("a/b", cx);
+        assert_eq!(seen(cx), all[2..3]);
+        desk.search_themes("test", cx);
+        assert_eq!(seen(cx), all[1..]);
+        // What was found is in sight, whatever the arrow says.
+        press(&desk, "collapse-mine", cx);
+        assert_eq!(seen(cx), all[1..]);
+        assert!(!sees(&desk, "nothing-found", cx));
+        desk.search_themes("zzz", cx);
+        assert!(seen(cx).is_empty() && sees(&desk, "nothing-found", cx));
+        desk.rig.act(cx, |_, window, cx| window.press("escape", cx));
+        for _ in 0..2 {
+            assert_eq!(seen(cx), all[..2]);
+            assert!(sees(&desk, "collapse-a/b", cx) && sees(&desk, "collapse-mine", cx));
+            assert!(!sees(&desk, "nothing-found", cx));
+            desk.search_themes("  ", cx);
+        }
+        assert_eq!(github.asked(), 0);
+        assert_eq!(fs::read_to_string(desk.paths.config()).unwrap(), start);
+    }
+
+    #[gpui_kit::test]
+    async fn a_theme_that_is_still_loading_is_found_later(cx: &mut TestAppContext) {
+        let github = GitHub::new("search-loading");
+        github.put(&Repository::ours(), &[(RED, &crimson())]);
+        let desk = open("search-loading", &github, cx).await;
+        press(&desk, "page-themes", cx);
+        let swap = |content: Option<Result<Content, SharedString>>, cx: &mut TestAppContext| {
+            desk.rig.act(cx, |view, _, cx| {
+                let gallery = view.read(cx).themes().read(cx).gallery().clone();
+                gallery.update(cx, |gallery, cx| {
+                    let cards = gallery.shelves[0].cards.as_mut().unwrap();
+                    cx.notify();
+                    std::mem::replace(&mut cards.as_mut().unwrap()[0].content, content)
+                })
+            })
+        };
+        let content = swap(None, cx);
+        desk.search_themes("crim", cx);
+        let card = format!("gallery-{OURS}/red");
+        assert!(sees(&desk, "still-looking", cx) && !sees(&desk, &card, cx));
+        assert!(!sees(&desk, "nothing-found", cx));
+        swap(content, cx);
+        assert!(!sees(&desk, "still-looking", cx) && sees(&desk, &card, cx));
     }
 
     /// The only test that needs a network.

@@ -37,6 +37,8 @@ properties.delete: "Delete (Del)"
 properties.turn-into: "Turn into"
 properties.choose-picture: "Choose a picture"
 
+themes.search: "Search themes"
+themes.nothing-found: "No such theme"
 themes.mine: "My themes"
 themes.collapse: "Hide the themes"
 themes.expand: "Show the themes"

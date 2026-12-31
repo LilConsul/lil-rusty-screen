@@ -748,6 +748,16 @@ pub(crate) mod tests {
             self.rig.act(cx, |_, window, cx| window.click(id, cx));
         }
 
+        /// Types into the search of the page *Themes*.
+        pub fn search_themes(&self, text: &str, cx: &mut TestAppContext) {
+            self.click("search-themes", cx);
+            self.rig.act(cx, |_, window, cx| {
+                window.press("ctrl-a", cx);
+                window.input(text, cx);
+            });
+            cx.run_until_parked();
+        }
+
         pub fn has_notice(&self, cx: &mut TestAppContext) -> bool {
             let is_told = self.state(cx, |state, _| state.notice.is_some());
             let is_seen = self

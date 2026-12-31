@@ -14,16 +14,18 @@ use gpui_kit::{
 };
 use lrs_control::Paths;
 use lrs_lcd::{Size, models};
+use lrs_theme::About;
 use rust_i18n::t;
 use toml_edit::Value;
 
 use crate::screen::picture;
+use crate::search::Search;
 use crate::storage::gallery::Gallery;
 use crate::storage::settings::Part;
 use crate::storage::themes::{self, Stamp};
 use crate::ui::controls::{self, Built, Choice, Setting};
-use crate::ui::pages::gallery::{Changed, GalleryView, by_line};
-use crate::ui::pages::{arrow, count};
+use crate::ui::pages::gallery::{Changed, Found, GalleryView, by_line};
+use crate::ui::pages::{arrow, count, is_found};
 use crate::ui::state::State;
 use crate::ui::style::{ROW, round, space};
 
@@ -32,6 +34,8 @@ const LOOK: Duration = Duration::from_secs(1);
 pub const CARD_WIDTH: Pixels = px(260.0);
 /// Of the place for a picture, upright or on its side.
 pub const PICTURE_HEIGHT: Pixels = px(200.0);
+/// Of the fields above the cards.
+pub const FIELD_WIDTH: Pixels = px(300.0);
 const FORM_WIDTH: Pixels = px(420.0);
 const LABEL_WIDTH: Pixels = px(90.0);
 const UPRIGHT: &str = "upright";
@@ -48,11 +52,13 @@ pub struct ThemesPage {
     cards: Vec<Card>,
     form: Option<Form>,
     renaming: Option<Renaming>,
+    search: Search,
+    search_field: Entity<InputState>,
     gallery: Entity<GalleryView>,
     _added: Option<Subscription>,
     /// Looks at the disk as long as the page is shown.
     watching: Option<Task<()>>,
-    _changes: Subscription,
+    _changes: [Subscription; 3],
 }
 
 struct Card {
@@ -67,6 +73,7 @@ struct Card {
 struct Content {
     name: SharedString,
     size: Size,
+    about: About,
     /// The version and the author.
     by_line: Option<SharedString>,
     image: Option<Arc<RenderImage>>,
@@ -99,13 +106,42 @@ impl Card {
         let name = self.content().map(|content| content.name.clone());
         name.unwrap_or_else(|| self.folder.clone().into())
     }
+
+    fn is_found(&self, search: &Search) -> bool {
+        let about = self.content().map(|content| &content.about);
+        is_found(search, &[&self.name(), &self.folder], about)
+    }
 }
 
 impl ThemesPage {
-    pub fn new(state: Entity<State>, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let gallery = cx.new(|cx| GalleryView::new(state.clone(), cx));
+        let search_field = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("themes.search"))
+                .clean_on_escape()
+        });
+        let typed = |this: &mut Self,
+                     field: Entity<InputState>,
+                     event: &InputEvent,
+                     cx: &mut Context<_>| {
+            if matches!(event, InputEvent::Change) {
+                this.search = Search::new(&field.read(cx).value());
+                let search = this.search.clone();
+                this.gallery
+                    .update(cx, |gallery, cx| gallery.set_search(search, cx));
+                cx.notify();
+            }
+        };
         Self {
-            _changes: cx.observe(&state, |_, _, cx| cx.notify()),
-            gallery: cx.new(|cx| GalleryView::new(state.clone(), cx)),
+            _changes: [
+                cx.observe(&state, |_, _, cx| cx.notify()),
+                cx.observe(&gallery, |_, _, cx| cx.notify()),
+                cx.subscribe(&search_field, typed),
+            ],
+            search: Search::default(),
+            search_field,
+            gallery,
             _added: None,
             state,
             cards: Vec::new(),
@@ -124,6 +160,11 @@ impl ThemesPage {
             }
         });
         self._added = Some(added);
+    }
+
+    #[cfg(test)]
+    pub fn gallery(&self) -> &Entity<GalleryView> {
+        &self.gallery
     }
 
     #[cfg(test)]
@@ -214,6 +255,7 @@ impl ThemesPage {
                 name: drawn.name.into(),
                 size: drawn.size,
                 by_line: by_line(&drawn.about).map(SharedString::from),
+                about: drawn.about,
                 image: image.map(Arc::new),
             })
         });
@@ -406,6 +448,38 @@ impl ThemesPage {
             self.show(window, cx);
         }
         cx.notify();
+    }
+
+    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let new = Button::new("new")
+            .small()
+            .icon(Icon::empty().path("icons/plus.svg"))
+            .label(t!("themes.new").into_owned())
+            .disabled(self.form.is_some())
+            .on_click(cx.listener(|this, _, window, cx| this.start_form(window, cx)));
+        let search = Input::new(&self.search_field)
+            .id("search-themes")
+            .small()
+            .cleanable(true);
+        div()
+            .flex()
+            .items_center()
+            .gap(space::L)
+            .child(new)
+            .child(div().w(FIELD_WIDTH).h(ROW).child(search))
+    }
+
+    /// Why no theme is in sight during a search, unless the gallery has some.
+    fn nothing(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let is_loading = self.cards.iter().any(|card| card.content.is_none());
+        let (id, text) = match self.gallery.read(cx).found() {
+            Found::Themes => return None,
+            Found::Nothing if !is_loading => ("nothing-found", t!("themes.nothing-found")),
+            _ => ("still-looking", t!("gallery.loading")),
+        };
+        let line = div().id(id).test_support().text_sm();
+        let dim = cx.theme().muted_foreground;
+        Some(line.text_color(dim).child(text.into_owned()))
     }
 
     fn form(&self, form: &Form, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -714,24 +788,29 @@ fn forget(content: Option<Result<Content, SharedString>>, window: &mut Window, c
 impl Render for ThemesPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
-        let is_open = !state.is_collapsed(&Part::Mine);
+        let is_searching = !self.search.is_empty();
+        let is_open = is_searching || !state.is_collapsed(&Part::Mine);
         let (active, others): (Vec<_>, Vec<_>) = self
             .cards
             .iter()
+            .filter(|card| card.is_found(&self.search))
             .partition(|card| is_active(state, &card.folder));
+        let number = active.len() + others.len();
         let heading = div()
             .flex()
             .items_center()
             .gap(space::S)
             .child(
-                arrow(&Part::Mine, is_open).on_click(cx.listener(move |this, _, _, cx| {
-                    this.state.update(cx, |state, cx| {
-                        state.set_collapsed(&Part::Mine, is_open, cx)
-                    });
-                })),
+                arrow(&Part::Mine, is_open)
+                    .disabled(is_searching)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.update(cx, |state, cx| {
+                            state.set_collapsed(&Part::Mine, is_open, cx)
+                        });
+                    })),
             )
             .child(t!("themes.mine").into_owned())
-            .child(count(&Part::Mine, self.cards.len(), cx));
+            .child(count(&Part::Mine, number, cx));
         let cards = is_open.then(|| {
             let cards = active.into_iter().chain(others);
             let cards: Vec<_> = cards.map(|card| self.card(card, cx)).collect();
@@ -744,6 +823,8 @@ impl Render for ThemesPage {
             .gap(space::S)
             .child(heading)
             .children(cards);
+        let is_shown = number > 0 || !is_searching;
+        let nothing = (!is_shown).then(|| self.nothing(cx)).flatten();
         let form = self.form.as_ref().map(|form| self.form(form, cx));
         div()
             .id("themes")
@@ -755,16 +836,10 @@ impl Render for ThemesPage {
             .flex_col()
             .items_start()
             .gap(space::L)
-            .child(
-                Button::new("new")
-                    .small()
-                    .icon(Icon::empty().path("icons/plus.svg"))
-                    .label(t!("themes.new").into_owned())
-                    .disabled(form.is_some())
-                    .on_click(cx.listener(|this, _, window, cx| this.start_form(window, cx))),
-            )
+            .child(self.tools(cx))
             .children(form)
-            .child(mine)
+            .children(is_shown.then_some(mine))
+            .children(nothing)
             .child(self.gallery.clone())
     }
 }
@@ -1079,6 +1154,20 @@ mod tests {
         desk.press("page-editor", cx);
         let text = fs::read_to_string(desk.paths.theme("b").join(themes::FILE)).unwrap();
         assert!(text.contains("Ours"));
+    }
+
+    #[gpui_kit::test]
+    async fn a_theme_renamed_out_of_the_search_is_saved(cx: &mut TestAppContext) {
+        let desk = Desk::open("rename-found", cx).await;
+        desk.press("page-themes", cx);
+        desk.search_themes("test", cx);
+        assert!(desk.sees("theme-a", cx) && desk.sees("theme-b", cx));
+        desk.press("rename-b", cx);
+        desk.type_name("Yours", cx);
+        cx.run_until_parked();
+        let text = fs::read_to_string(desk.paths.theme("b").join(themes::FILE)).unwrap();
+        assert!(text.contains("Yours"));
+        assert!(desk.sees("theme-a", cx) && !desk.sees("theme-b", cx));
     }
 
     #[gpui_kit::test]
