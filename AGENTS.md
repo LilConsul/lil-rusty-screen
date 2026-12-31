@@ -75,6 +75,7 @@ running, so it changes what the display shows. Give it the same `--data`.
   properties, and anything unknown gets a text field. For a new `Control`, add a file in
   `src/ui/controls/` and a branch in `build`. Texts go through `t!` with their key in
   `locales/en.yml`; a language is one more file there, and the *Settings* page lists it by itself.
+  Every search field uses `src/search.rs`.
   Icons are listed in `src/ui/icons.rs`. A pointer that Windows or GPUI lacks is in
   `src/screen/pointer.rs` and drawn in `src/system/pointers/drawing.rs`; a view asks for it through
   `src/ui/pointers.rs` while it is painted. Distances and corners come only from `src/ui/style.rs`
