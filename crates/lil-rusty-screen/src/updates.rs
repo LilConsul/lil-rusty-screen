@@ -127,6 +127,12 @@ impl Updates {
         self.lock().is_on = is_on;
     }
 
+    /// The first look comes late, but who just tried an update is waiting. If Windows cannot show it
+    /// yet, that look tells it.
+    pub fn started(&self) {
+        self.tell_failed();
+    }
+
     /// Now and then. Asks GitHub at most once a day.
     pub fn look(self: &Arc<Self>, now: SystemTime) -> Option<JoinHandle<()>> {
         self.tell_failed();
@@ -594,5 +600,27 @@ mod tests {
         rig.look(day(5));
         rig.look(day(5));
         assert_eq!(rig.told(), ["The update to 0.2.0 failed"]);
+    }
+
+    #[test]
+    fn a_failed_update_is_told_at_the_start() {
+        let rig = Rig::new("failed-start", true);
+        rig.updates.follow(false);
+        let started = Started {
+            version: NEW,
+            by_editor: false,
+        };
+        let file = rig.folder.0.join("updates.json");
+        Known::change(&file, |known| known.started = Some(started)).unwrap();
+
+        rig.seen.is_hidden.store(true, Ordering::Relaxed);
+        rig.updates.started();
+        assert_eq!(Known::load(&file).started, Some(started));
+
+        rig.seen.is_hidden.store(false, Ordering::Relaxed);
+        rig.updates.started();
+        rig.updates.started();
+        assert_eq!(rig.told(), ["The update to 0.2.0 failed"]);
+        assert_eq!(rig.sent(), 0);
     }
 }

@@ -5,6 +5,7 @@ use std::process::Command;
 use std::{env, fs};
 
 use crate::Result;
+use crate::pictures::cut;
 use crate::process::{command, run, run_together};
 
 const NAME: &str = "lil-rusty-screen";
@@ -52,13 +53,9 @@ pub fn package(root: &Path) -> Result {
         fs::copy(built.join(&file), folder.join(&file))?;
     }
 
-    let mut installer = command(root, &compiler.display().to_string(), &["/Q"]);
-    installer
-        .arg(format!("/DVersion={VERSION}"))
-        .arg(format!("/DPrograms={}", folder.display()))
-        .arg(format!("/DOutput={}", output.display()))
-        .arg("installer/setup.iss");
-    run(&mut installer)?;
+    let pictures = root.join("target/pictures/cut");
+    cut(root, &pictures)?;
+    run(&mut installer(root, &compiler, &folder, &pictures, &output))?;
     zip(root, &output)?;
     fs::remove_dir_all(folder)?;
 
@@ -71,6 +68,23 @@ pub fn package(root: &Path) -> Result {
         );
     }
     Ok(())
+}
+
+fn installer(
+    root: &Path,
+    compiler: &Path,
+    programs: &Path,
+    pictures: &Path,
+    output: &Path,
+) -> Command {
+    let mut installer = command(root, &compiler.display().to_string(), &["/Q"]);
+    installer
+        .arg(format!("/DVersion={VERSION}"))
+        .arg(format!("/DPrograms={}", programs.display()))
+        .arg(format!("/DPictures={}", pictures.display()))
+        .arg(format!("/DOutput={}", output.display()))
+        .arg("installer/setup.iss");
+    installer
 }
 
 fn build(root: &Path, program: &Program) -> Command {
@@ -109,7 +123,33 @@ fn inno_setup() -> Option<PathBuf> {
     all.into_iter()
         .chain([user])
         .flatten()
-        .flat_map(|folder| ["Inno Setup 6", "Inno Setup 7"].map(|name| folder.join(name)))
-        .map(|folder| folder.join("ISCC.exe"))
+        // The script calls Windows with pointers of 32 bits, as the setups of version 6 have.
+        .map(|folder| folder.join(r"Inno Setup 6\ISCC.exe"))
         .find(|compiler| compiler.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::root;
+
+    /// A text that is missing in a language is an error too.
+    #[test]
+    fn the_installer_compiles() {
+        let Some(compiler) = inno_setup() else {
+            assert!(env::var_os("CI").is_none(), "no Inno Setup");
+            eprintln!("skipped: no Inno Setup");
+            return;
+        };
+        let folder = env::temp_dir().join(format!("lrs-installer-{}", std::process::id()));
+        let pictures = folder.join("pictures");
+        cut(root(), &pictures).unwrap();
+        for program in PROGRAMS {
+            fs::write(folder.join(format!("{}.exe", program.name)), "").unwrap();
+        }
+        let mut installer = installer(root(), &compiler, &folder, &pictures, &folder);
+        // Without an output, which takes long.
+        run(installer.arg("/O-")).unwrap();
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

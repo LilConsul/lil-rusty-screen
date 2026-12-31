@@ -53,6 +53,10 @@ build:
 package:
     cargo run --quiet --locked -p xtask -- package
 
+# Draw the pictures and the icon of the installer again, after a change in installer/art. Needs Edge
+installer-pictures:
+    cargo run --quiet --locked -p xtask -- pictures
+
 # Open a pull request with a new version: patch, minor, major or a number. Merging it releases it
 bump version *args:
     cargo run --quiet --locked -p xtask -- bump {{version}} {{args}}

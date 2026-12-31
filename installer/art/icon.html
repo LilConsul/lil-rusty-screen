@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>The icon of the installer, in every size below each other. `just installer-pictures` makes setup.ico of it</title>
+<style>
+body { margin: 0 }
+svg { display: block }
+</style>
+<body>
+<script>
+const tile = (r, inner) => `<rect width="256" height="256" rx="${r}" fill="#ffad60"/>${inner}`;
+// The crab with an arrow on its screen.
+const large = tile(48, `<image href="crab.png" x="13" y="20" width="230"/>
+  <rect x="87" y="93" width="83" height="74" rx="5" fill="#1a0510"/>
+  <path d="M128 100v34m-17-13l17 17 17-17M107 155h42" fill="none" stroke="#fff0ee" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>`);
+// Of the same crab, only what can still be seen. One pixel of the 16 is 16 wide.
+const small = tile(40, `<path d="M32 112v48M224 112v48" stroke="#1a0510" stroke-width="32"/>
+  <circle cx="88" cy="40" r="24" fill="#1a0510"/><circle cx="168" cy="40" r="24" fill="#1a0510"/>
+  <rect x="48" y="64" width="160" height="176" rx="16" fill="#e0203f"/>
+  <path d="M112 80h32v64h32l-48 48-48-48h32zM80 208h96v16H80z" fill="#fff"/>`);
+document.body.innerHTML = [16, 20, 24, 32, 48, 64, 256].map(size =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 256 256">${size < 48 ? small : large}</svg>`).join('');
+</script>
