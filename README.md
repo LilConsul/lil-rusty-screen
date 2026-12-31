@@ -84,6 +84,8 @@ Only this one for now. Only one program can use a screen at a time, so close any
 2. In the editor, open *Themes* and press *Use on display* on the one you like.
 3. In *Settings*, turn on *Start with Windows*.
 
+The program tells you about a new version and installs it when you agree. The check, once a day, can be turned off in *Settings*.
+
 The files are not signed, so Windows may ask before the first start: press *More info*, then *Run anyway*. GitHub Actions
 builds them from this repository.
 
