@@ -37,6 +37,10 @@ test:
 docs:
     cargo test -p lrs-theme --test component_docs --test theme_docs --locked -- --ignored
 
+# Take the screenshots of the editor in docs again, without showing a window
+screenshots:
+    cargo run --locked -p lrs-editor --example screenshots
+
 # Format the code
 fmt:
     cargo fmt --all

@@ -297,7 +297,6 @@ impl State {
         .detach();
     }
 
-    #[cfg(test)]
     pub fn set_news(&mut self, news: News, cx: &mut Context<Self>) {
         self.news = news;
         cx.notify();

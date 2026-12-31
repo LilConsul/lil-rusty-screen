@@ -80,7 +80,7 @@ Rules:
 - Sensors have made-up names and values, so nothing of the owner's PC gets into the pictures **(call)**.
 - Its files are in a temporary folder with copies of `themes/`. It does not read the user's settings, connect to a
   monitor, open a port or ask GitHub, and it works while the editor is open.
-- A window may appear for a moment.
+- The window is never shown.
 - The names of the files never change. The READMEs show what is on `main`, so new pictures appear on crates.io
   without a release.
 
