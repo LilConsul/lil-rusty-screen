@@ -7,7 +7,8 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Div, IntoElement, Pixels, SharedString, StyleRefinement, TestSupportExt, div, px,
+    AnyElement, App, Context, Div, IntoElement, Pixels, SharedString, StyleRefinement,
+    TestSupportExt, div, px, relative,
 };
 use rust_i18n::t;
 
@@ -16,7 +17,8 @@ use crate::monitor::label::Label;
 use crate::monitor::link::{Connection, Order};
 use crate::theme::editing::Editing;
 use crate::ui::pages::Page;
-use crate::ui::style::space;
+use crate::ui::style::{ROW, round, space};
+use crate::updating::Offer;
 
 const HEIGHT: Pixels = px(36.0);
 
@@ -35,6 +37,7 @@ impl EditorWindow {
             .child(buttons().occlude().children(self.tabs(cx)))
             .child(div().flex_1())
             .child(self.status(cx))
+            .children(self.update_button(cx))
     }
 
     /// What acts on the open theme.
@@ -179,6 +182,57 @@ impl EditorWindow {
             .text_color(theme.muted_foreground)
             .child(div().flex_none().size(space::S).rounded_full().bg(color))
             .child(div().min_w_0().text_ellipsis().child(label.text()))
+    }
+
+    fn update_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let offer = self.updates.read(cx).offer();
+        let (text, percent) = match &offer {
+            Offer::Nothing => return None,
+            Offer::Update(version) => (t!("update.to", version = version), None),
+            Offer::Get(version) => (t!("update.get", version = version), None),
+            Offer::Failed(_) => (t!("update.failed"), None),
+            Offer::Downloading(percent) => {
+                (t!("update.downloading", percent = percent), Some(*percent))
+            }
+            Offer::Installing => (t!("update.installing"), Some(100)),
+        };
+        let text = text.into_owned();
+        let theme = cx.theme();
+        let Some(percent) = percent else {
+            let button = Button::new("update").small().outline().label(text);
+            let button = match offer {
+                Offer::Failed(_) => button.danger(),
+                _ => button.primary(),
+            };
+            let button = button.on_click(cx.listener(|this, _, window, cx| {
+                this.update_clicked(window, cx);
+            }));
+            return Some(buttons().occlude().child(button).into_any_element());
+        };
+        let done = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .h_full()
+            .w(relative(f32::from(percent) / 100.0))
+            .bg(theme.primary.opacity(0.35));
+        let progress = div()
+            .id("update")
+            .test_support()
+            .flex_none()
+            .relative()
+            .overflow_hidden()
+            .h(ROW)
+            .px(space::S)
+            .flex()
+            .items_center()
+            .rounded(round::S)
+            .border_1()
+            .border_color(theme.primary)
+            .text_sm()
+            .child(done)
+            .child(div().relative().child(text));
+        Some(progress.into_any_element())
     }
 
     fn tabs(&self, cx: &mut Context<Self>) -> Vec<Button> {

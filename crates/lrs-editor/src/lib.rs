@@ -12,6 +12,7 @@ pub mod storage;
 pub mod system;
 pub mod theme;
 pub mod ui;
+pub mod updating;
 
 use lrs_control::Paths;
 
@@ -21,16 +22,23 @@ pub struct Options {
     pub paths: Paths,
     /// Simulated sensors instead of real hardware.
     pub fake: bool,
+    /// Where to ask for the newest version.
+    pub address: String,
 }
 
 impl Options {
     pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
         let mut data = None;
         let mut fake = false;
+        let mut address = lrs_update::ADDRESS.to_owned();
         while let Some(arg) = args.next() {
             match &*arg {
                 "--data" => data = Some(args.next().ok_or("--data needs a folder")?),
                 "--fake" => fake = true,
+                // To try an update before it is public.
+                "--updates" if cfg!(debug_assertions) => {
+                    address = args.next().ok_or("--updates needs an address")?;
+                }
                 _ => return Err(format!("unknown argument: {arg}")),
             }
         }
@@ -41,7 +49,11 @@ impl Options {
             }
             None => Paths::user().map_err(|error| error.to_string())?,
         };
-        Ok(Self { paths, fake })
+        Ok(Self {
+            paths,
+            fake,
+            address,
+        })
     }
 }
 

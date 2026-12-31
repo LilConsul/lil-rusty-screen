@@ -7,6 +7,7 @@ pub mod panels;
 pub mod pointers;
 pub mod state;
 pub mod style;
+pub mod updates;
 pub mod window;
 
 use async_channel::Receiver;
@@ -22,6 +23,7 @@ use crate::monitor::link::Target;
 use crate::storage::gallery::Gallery;
 use crate::storage::settings::Settings;
 use crate::system::autostart::Autostart;
+use crate::updating::Source;
 use style::round;
 use window::EditorWindow;
 
@@ -119,6 +121,8 @@ pub fn open(options: Options, asked_to_show: Receiver<()>, cx: &mut App) {
         themes.update(cx, |themes, cx| {
             themes.set_gallery(Gallery::of_github(), window, cx);
         });
+        let source = Source::of_github(&options.paths, options.address);
+        let updates = view.read(cx).updates().clone();
         let state = view.read(cx).state().clone();
         state.update(cx, |state, cx| {
             state.use_files(options.paths.clone());
@@ -126,6 +130,7 @@ pub fn open(options: Options, asked_to_show: Receiver<()>, cx: &mut App) {
             state.read_fonts(cx);
             state.connect(Target::of(options.paths, options.fake), cx);
         });
+        updates.update(cx, |updates, cx| updates.follow(source, cx));
         view.update(cx, |view, cx| view.watch_files(window, cx));
         view
     });
